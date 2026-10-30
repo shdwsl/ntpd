@@ -1,0 +1,17 @@
+[package]
+name = "ntpd-index"
+version.workspace = true
+edition.workspace = true
+description = "ntpd index: SQLite cache of pages, blocks and references, full-text search"
+
+[lib]
+name = "ntpd_index"
+
+[dependencies]
+ntpd-model = { path = "../model" }
+ntpd-syntax.workspace = true
+rusqlite = { version = "0.41", features = ["bundled"] }
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"

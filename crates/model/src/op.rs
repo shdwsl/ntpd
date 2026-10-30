@@ -62,7 +62,7 @@ impl Graph {
                 let key = tree.key;
                 self.insert_tree(at.page, at.parent, tree);
                 self.siblings_mut(at.page, at.parent).insert(at.index, key);
-                self.dirty.insert(at.page);
+                self.touch(at.page);
                 Ok(Op::DeleteBlock { block: key })
             }
 
@@ -71,7 +71,7 @@ impl Graph {
                 let tree = self.tree(block)?;
                 self.siblings_mut(at.page, at.parent).remove(at.index);
                 self.remove_tree(block);
-                self.dirty.insert(at.page);
+                self.touch(at.page);
                 Ok(Op::InsertBlock { at, tree })
             }
 
@@ -91,15 +91,16 @@ impl Graph {
                 if from.page != to.page {
                     self.set_page(block, to.page);
                 }
-                self.dirty.insert(from.page);
-                self.dirty.insert(to.page);
+                self.touch(from.page);
+                self.touch(to.page);
                 Ok(Op::MoveBlock { block, to: from })
             }
 
             Op::SetContent { block, content } => {
                 let b = self.blocks.get_mut(&block).ok_or(Error::NoBlock(block))?;
                 let old = std::mem::replace(&mut b.content, ntpd_syntax::normalize_content(&content));
-                self.dirty.insert(b.page);
+                let page = b.page;
+                self.touch(page);
                 Ok(Op::SetContent { block, content: old })
             }
 
@@ -107,7 +108,8 @@ impl Graph {
                 let properties = clean_properties(properties)?;
                 let b = self.blocks.get_mut(&block).ok_or(Error::NoBlock(block))?;
                 let old = std::mem::replace(&mut b.properties, properties);
-                self.dirty.insert(b.page);
+                let page = b.page;
+                self.touch(page);
                 Ok(Op::SetProperties { block, properties: old })
             }
 
@@ -126,7 +128,7 @@ impl Graph {
                 if let Some(id) = id {
                     self.ids.insert(id, block);
                 }
-                self.dirty.insert(page);
+                self.touch(page);
                 Ok(Op::SetBlockId { block, id: old })
             }
 
@@ -145,11 +147,11 @@ impl Graph {
                 if let Some(p) = &path {
                     self.orphaned.remove(p);
                 }
-                self.pages.insert(page, Page { name, kind, frontmatter, roots, path });
+                self.pages.insert(page, Page { name, kind, frontmatter, roots, path, file_hash: None });
                 for t in blocks {
                     self.insert_tree(page, None, t);
                 }
-                self.dirty.insert(page);
+                self.touch(page);
                 Ok(Op::DeletePage { page })
             }
 
@@ -163,6 +165,8 @@ impl Graph {
                 let p = self.pages.remove(&page).expect("checked");
                 self.names.remove(&name_key(&p.name));
                 self.dirty.remove(&page);
+                self.changed.insert(page);
+                self.removed.insert(name_key(&p.name));
                 if let Some(path) = &p.path {
                     self.orphaned.insert(path.clone());
                 }
@@ -180,7 +184,7 @@ impl Graph {
                 check_frontmatter(&frontmatter)?;
                 let p = self.pages.get_mut(&page).ok_or(Error::NoPage(page))?;
                 let old = std::mem::replace(&mut p.frontmatter, frontmatter);
-                self.dirty.insert(page);
+                self.touch(page);
                 Ok(Op::SetFrontmatter { page, frontmatter: old })
             }
         }

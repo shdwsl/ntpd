@@ -16,7 +16,7 @@ mod store;
 pub use names::{name_to_path, path_to_name};
 pub use ntpd_syntax::{BlockId, Frontmatter};
 pub use op::{Op, Position, Tree};
-pub use store::{LoadWarning, SaveReport};
+pub use store::{LoadWarning, Reload, SaveReport};
 
 use history::History;
 use serde::{Deserialize, Serialize};
@@ -56,6 +56,8 @@ pub struct Page {
     pub roots: Vec<BlockKey>,
     /// File relative to the graph root; assigned from the name on first save.
     pub path: Option<PathBuf>,
+    /// Hash of the file text as last read or written, to tell our own writes from external edits.
+    pub(crate) file_hash: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -108,6 +110,21 @@ pub struct Graph {
     dirty: HashSet<PageKey>,
     /// Files of deleted pages, removed on save.
     orphaned: HashSet<PathBuf>,
+    /// Pages changed since the last [`Graph::take_changes`] (for the index).
+    changed: HashSet<PageKey>,
+    /// Lowercased names of pages deleted since the last [`Graph::take_changes`].
+    removed: HashSet<String>,
+    /// Applying changes that came from the files: they don't need saving.
+    quiet: bool,
+}
+
+/// What changed since the last call to [`Graph::take_changes`].
+#[derive(Debug, Default)]
+pub struct Changes {
+    /// Existing pages whose content changed (or that were created).
+    pub pages: Vec<PageKey>,
+    /// Lowercased names of pages that no longer exist.
+    pub removed: Vec<String>,
 }
 
 impl Graph {
@@ -279,6 +296,35 @@ impl Graph {
 
     pub fn dirty_pages(&self) -> impl Iterator<Item = PageKey> + '_ {
         self.dirty.iter().copied()
+    }
+
+    pub fn take_changes(&mut self) -> Changes {
+        let mut pages: Vec<_> = self.changed.drain().filter(|k| self.pages.contains_key(k)).collect();
+        pages.sort();
+        let mut removed: Vec<_> = self.removed.drain().filter(|n| !self.names.contains_key(n)).collect();
+        removed.sort();
+        Changes { pages, removed }
+    }
+
+    pub(crate) fn touch(&mut self, page: PageKey) {
+        self.changed.insert(page);
+        if !self.quiet {
+            self.dirty.insert(page);
+        }
+    }
+
+    /// Blocks of the page in document order (parents before children). The position in this
+    /// list is how the index addresses blocks, since keys don't outlive the process.
+    pub fn blocks_in_order(&self, page: PageKey) -> Result<Vec<BlockKey>> {
+        fn walk(g: &Graph, ks: &[BlockKey], out: &mut Vec<BlockKey>) {
+            for &k in ks {
+                out.push(k);
+                walk(g, &g.blocks[&k].children, out);
+            }
+        }
+        let mut out = Vec::new();
+        walk(self, &self.pages.get(&page).ok_or(Error::NoPage(page))?.roots, &mut out);
+        Ok(out)
     }
 }
 

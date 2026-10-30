@@ -349,3 +349,58 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn external_changes() {
+    use ntpd_model::Reload;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "pages/a.md", "- one ^abc123\n");
+    let (mut g, _) = Graph::open(root).unwrap();
+    let a = g.page_by_name("a").unwrap();
+    let rel = Path::new("pages/a.md");
+    g.take_changes();
+
+    // Our own write is recognized.
+    g.transact(edit::append(&g, a, "two").unwrap().ops).unwrap();
+    g.save().unwrap();
+    assert_eq!(g.reload_file(rel).unwrap().0, Reload::Unchanged);
+
+    // An external edit replaces the page (ids of the page itself stay valid), is undoable,
+    // and isn't saved back.
+    write(root, "pages/a.md", "- one edited ^abc123\n  - child\n");
+    g.take_changes();
+    assert_eq!(g.reload_file(rel).unwrap().0, Reload::Updated(a));
+    assert_eq!(text(&g, a), "- one edited ^abc123\n  - child\n");
+    assert_eq!(g.take_changes().pages, [a]);
+    assert_eq!(g.dirty_pages().count(), 0);
+    g.undo().unwrap();
+    assert_eq!(text(&g, a), "- one ^abc123\n- two\n");
+    g.redo().unwrap();
+
+    // Unsaved changes win over the file.
+    g.transact(edit::append(&g, a, "mine").unwrap().ops).unwrap();
+    write(root, "pages/a.md", "- theirs\n");
+    assert_eq!(g.reload_file(rel).unwrap().0, Reload::Conflict(a));
+    g.save().unwrap();
+
+    // New and deleted files.
+    write(root, "pages/Projects/b.md", "- b\n");
+    let (r, _) = g.reload_file(Path::new("pages/Projects/b.md")).unwrap();
+    let Reload::Updated(b) = r else { panic!("{r:?}") };
+    assert_eq!(g.page(b).unwrap().name, "Projects/b");
+    std::fs::remove_file(root.join("pages/Projects/b.md")).unwrap();
+    assert_eq!(g.reload_file(Path::new("pages/Projects/b.md")).unwrap().0, Reload::Removed);
+    assert_eq!(g.page_by_name("projects/b"), None);
+    assert_eq!(g.take_changes().removed, ["projects/b"]);
+
+    // A page we emptied (and whose file we removed) isn't deleted by the watcher event.
+    for k in g.children(a, None).unwrap().to_vec() {
+        g.transact(vec![Op::DeleteBlock { block: k }]).unwrap();
+    }
+    g.save().unwrap();
+    assert_eq!(g.reload_file(rel).unwrap().0, Reload::Unchanged);
+    assert!(g.page(a).is_some());
+
+    assert_eq!(g.reload_file(Path::new(".ntpd/config.toml")).unwrap().0, Reload::Ignored);
+}
