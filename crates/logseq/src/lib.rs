@@ -161,13 +161,13 @@ pub fn convert(db: &Db, id_taken: impl Fn(&BlockId) -> bool) -> Converted {
     let mut at: HashMap<String, usize> = HashMap::new();
     for (eid, e) in pages {
         let mut blocks = c.children(eid);
-        // A lone empty block is Logseq's placeholder, not content.
-        if let [b] = blocks.as_slice()
-            && b.content.is_empty()
-            && b.properties.is_empty()
-            && b.children.is_empty()
-            && b.id.is_none()
-        {
+        // Empty blocks alone are Logseq's placeholders, not content.
+        if blocks.iter().all(|b| {
+            b.content.is_empty()
+                && b.properties.is_empty()
+                && b.children.is_empty()
+                && b.id.is_none()
+        }) {
             blocks.clear();
         }
         let frontmatter = c.page_frontmatter(e);

@@ -81,7 +81,7 @@ export function Backlinks(props: { name: string }) {
           {(g) => (
             <div class="ref-group">
               <a class="ref-page" onClick={() => openPage(g.page)}>
-                {g.page}
+                {isDay(g.page) ? formatDay(g.page) : g.page}
               </a>
               <For each={g.blocks}>{(b) => <Block block={b} page={g.page} readonly />}</For>
             </div>
@@ -156,6 +156,8 @@ export function Journals() {
     </div>
   );
 }
+
+const isDay = (name: string) => /^\d{4}-\d{2}-\d{2}$/.test(name);
 
 function formatDay(day: string) {
   const d = new Date(`${day}T00:00:00`);

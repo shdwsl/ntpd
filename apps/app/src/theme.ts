@@ -1,0 +1,23 @@
+// Follows the system: light/dark and the accent colour come from the OS (on Linux through the
+// desktop portal, see src-tauri/src/appearance.rs). There are no theme settings on purpose.
+
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+
+interface Appearance {
+  dark: boolean | null;
+  accent: string | null;
+}
+
+function apply(a: Appearance) {
+  const root = document.documentElement;
+  if (a.dark === null) delete root.dataset.theme;
+  else root.dataset.theme = a.dark ? "dark" : "light";
+  if (a.accent) root.style.setProperty("--accent", a.accent);
+  else root.style.removeProperty("--accent");
+}
+
+export function followSystemAppearance() {
+  invoke<Appearance>("system_appearance").then(apply, () => {});
+  void listen<Appearance>("appearance", (e) => apply(e.payload));
+}

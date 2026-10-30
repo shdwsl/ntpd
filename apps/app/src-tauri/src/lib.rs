@@ -1,6 +1,8 @@
 //! Tauri shell over `ntpd-api`: commands mirror `Core` methods, background threads do autosave
 //! and file watching, and the UI hears about changes through the `graph-changed` event.
 
+mod appearance;
+
 use ntpd_api::{BlockId, BlockView, Core, EditCmd, Outcome, PageSummary, PageView, RefGroup, SearchResult, Watcher};
 use serde::Serialize;
 use std::path::PathBuf;
@@ -152,6 +154,11 @@ async fn redo(state: State<'_, App>) -> Res<Outcome> {
     state.with(|c| c.redo())
 }
 
+#[tauri::command]
+async fn system_appearance() -> appearance::Appearance {
+    appearance::current()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -159,6 +166,10 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(App::default())
         .setup(|app| {
+            let handle = app.handle().clone();
+            appearance::watch(move |a| {
+                let _ = handle.emit("appearance", a);
+            });
             // Autosave.
             let core = Arc::clone(&app.state::<App>().core);
             std::thread::spawn(move || {
@@ -182,6 +193,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            system_appearance,
             open_graph,
             pages,
             page,

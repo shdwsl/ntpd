@@ -1,21 +1,48 @@
-import { createEffect, createSignal, Match, onCleanup, onMount, Show, Switch } from "solid-js";
+import { createEffect, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, type GraphInfo } from "./api";
 import { normalKey, resetNormalMode, visual } from "./keys";
+import { IconBack, IconCalendar, IconFolder, IconPages, IconSearch, IconSidebar } from "./icons";
 import { AllPages, BlockScreen, Journals, PageScreen } from "./Page";
 import { Search } from "./Search";
-import { back, editing, error, navigate, refresh, route, select, selection, setError, setGraphRoot } from "./state";
+import {
+  back,
+  editing,
+  error,
+  loadRecent,
+  navigate,
+  openPage,
+  recent,
+  refresh,
+  route,
+  select,
+  selection,
+  setError,
+  setGraphRoot,
+} from "./state";
+
+const SIDEBAR_KEY = "sidebar-open";
 
 export default function App() {
   const [graph, setGraph] = createSignal<GraphInfo | null>(null);
   const [loading, setLoading] = createSignal(true);
   const [searching, setSearching] = createSignal(false);
+  const [sidebar, setSidebarSignal] = createSignal(readSidebar());
+  const setSidebar = (open: boolean) => {
+    setSidebarSignal(open);
+    try {
+      localStorage.setItem(SIDEBAR_KEY, String(open));
+    } catch {
+      // Not critical.
+    }
+  };
 
   const openGraph = async (path: string | null) => {
     try {
       const info = await api.openGraph(path);
       setGraphRoot(info?.root ?? "");
+      loadRecent();
       setGraph(info);
       if (info?.warnings.length) setError(`Предупреждения при загрузке:\n${info.warnings.join("\n")}`);
       navigate({ kind: "journals" });
@@ -82,41 +109,69 @@ export default function App() {
       }
     >
       {(g) => (
-        <div class="app">
+        <div class="app" classList={{ "sidebar-closed": !sidebar() }}>
           <nav class="sidebar">
-            <button class="search-button" onClick={() => setSearching(true)}>
-              Поиск <kbd>Ctrl K</kbd>
-            </button>
-            <a classList={{ active: route().kind === "journals" }} onClick={() => navigate({ kind: "journals" })}>
+            <div class="graph-name" title={`${g().root}\nНажмите, чтобы открыть другой граф`} onClick={() => void pickGraph()}>
+              <span class="graph-avatar">{graphName(g().root).slice(0, 1).toUpperCase()}</span>
+              <span class="graph-title">{graphName(g().root)}</span>
+              <IconFolder />
+            </div>
+            <a class="nav-item" classList={{ active: route().kind === "journals" }} onClick={() => navigate({ kind: "journals" })}>
+              <IconCalendar />
               Журналы
             </a>
-            <a classList={{ active: route().kind === "pages" }} onClick={() => navigate({ kind: "pages" })}>
+            <a class="nav-item" classList={{ active: route().kind === "pages" }} onClick={() => navigate({ kind: "pages" })}>
+              <IconPages />
               Все страницы
             </a>
-            <div class="graph-info">
-              <span title={g().root}>{g().root.split(/[\\/]/).pop()}</span>
-              <a onClick={() => void pickGraph()}>другой граф…</a>
-            </div>
+            <Show when={recent().length > 0}>
+              <div class="nav-header">Недавние</div>
+              <For each={recent()}>
+                {(name) => (
+                  <a
+                    class="nav-item recent"
+                    classList={{ active: (() => { const r = route(); return r.kind === "page" && r.name === name; })() }}
+                    onClick={() => openPage(name)}
+                  >
+                    {name}
+                  </a>
+                )}
+              </For>
+            </Show>
           </nav>
-          <main
-            classList={{ visual: visual() }}
-            onMouseDown={(e) => !(e.target as HTMLElement).closest(".block") && select(null)}
-          >
-            <Switch>
-              <Match when={route().kind === "journals"}>
-                <Journals />
-              </Match>
-              <Match when={route().kind === "pages"}>
-                <AllPages />
-              </Match>
-              <Match when={(() => { const r = route(); return r.kind === "page" ? r.name : null; })()}>
-                {(name) => <PageScreen name={name()} />}
-              </Match>
-              <Match when={(() => { const r = route(); return r.kind === "block" ? r : null; })()}>
-                {(r) => <BlockScreen page={r().page} block={r().block} />}
-              </Match>
-            </Switch>
-          </main>
+          <div class="main-col">
+            <header class="header">
+              <button class="icon-button" title="Боковая панель" onClick={() => setSidebar(!sidebar())}>
+                <IconSidebar />
+              </button>
+              <button class="icon-button" title="Поиск (Ctrl K)" onClick={() => setSearching(true)}>
+                <IconSearch />
+              </button>
+              <span class="spacer" />
+              <button class="icon-button" title="Назад (Alt ←)" onClick={back}>
+                <IconBack />
+              </button>
+            </header>
+            <main
+              classList={{ visual: visual() }}
+              onMouseDown={(e) => !(e.target as HTMLElement).closest(".block") && select(null)}
+            >
+              <Switch>
+                <Match when={route().kind === "journals"}>
+                  <Journals />
+                </Match>
+                <Match when={route().kind === "pages"}>
+                  <AllPages />
+                </Match>
+                <Match when={(() => { const r = route(); return r.kind === "page" ? r.name : null; })()}>
+                  {(name) => <PageScreen name={name()} />}
+                </Match>
+                <Match when={(() => { const r = route(); return r.kind === "block" ? r : null; })()}>
+                  {(r) => <BlockScreen page={r().page} block={r().block} />}
+                </Match>
+              </Switch>
+            </main>
+          </div>
           <Show when={searching()}>
             <Search onClose={() => setSearching(false)} />
           </Show>
@@ -129,4 +184,14 @@ export default function App() {
       )}
     </Show>
   );
+}
+
+const graphName = (root: string) => root.split(/[\\/]/).filter(Boolean).pop() ?? root;
+
+function readSidebar() {
+  try {
+    return localStorage.getItem(SIDEBAR_KEY) !== "false";
+  } catch {
+    return true;
+  }
 }

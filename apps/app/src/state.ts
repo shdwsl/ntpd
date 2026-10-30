@@ -20,6 +20,7 @@ export { route };
 
 export function navigate(r: Route) {
   backStack.push(route());
+  if (r.kind === "page") remember(r.name);
   setEditing(null);
   select(null);
   setRouteSignal(r);
@@ -33,6 +34,30 @@ export function openPage(name: string) {
 export function back() {
   const r = backStack.pop();
   if (r) setRouteSignal(r);
+}
+
+// --- recent pages (sidebar), per graph ---
+
+const [recent, setRecent] = createSignal<string[]>([]);
+export { recent };
+const recentKey = () => `recent:${graphRoot()}`;
+
+export function loadRecent() {
+  try {
+    setRecent(JSON.parse(localStorage.getItem(recentKey()) ?? "[]"));
+  } catch {
+    setRecent([]);
+  }
+}
+
+function remember(name: string) {
+  const next = [name, ...recent().filter((n) => n.toLowerCase() !== name.toLowerCase())].slice(0, 12);
+  setRecent(next);
+  try {
+    localStorage.setItem(recentKey(), JSON.stringify(next));
+  } catch {
+    // Not critical.
+  }
 }
 
 /** Bumped after every change; page views refetch on it. */
