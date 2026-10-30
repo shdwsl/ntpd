@@ -1,0 +1,21 @@
+[package]
+name = "ntpd-api"
+version.workspace = true
+edition.workspace = true
+description = "ntpd core facade: commands, views and events over model + index; autosave, file watching"
+
+[lib]
+name = "ntpd_api"
+
+[dependencies]
+ntpd-model = { path = "../model" }
+ntpd-index = { path = "../index" }
+ntpd-syntax.workspace = true
+serde.workspace = true
+thiserror = "2"
+jiff = "0.2"
+notify-debouncer-mini = "0.7"
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile = "3"

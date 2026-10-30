@@ -26,6 +26,9 @@ pub enum Op {
         path: Option<PathBuf>,
     },
     DeletePage { page: PageKey },
+    /// The file moves to the path of the new name on the next save. References to the page
+    /// are not touched here (that's a separate set of `SetContent` ops).
+    RenamePage { page: PageKey, name: String },
     SetFrontmatter { page: PageKey, frontmatter: Option<Frontmatter> },
 }
 
@@ -178,6 +181,26 @@ impl Graph {
                     blocks,
                     path: p.path,
                 })
+            }
+
+            Op::RenamePage { page, name } => {
+                let name = check_name(&name)?;
+                let p = self.pages.get(&page).ok_or(Error::NoPage(page))?;
+                if self.names.get(&name_key(&name)).is_some_and(|&k| k != page) {
+                    return Err(Error::NameTaken(name));
+                }
+                let old_key = name_key(&p.name);
+                self.names.remove(&old_key);
+                self.names.insert(name_key(&name), page);
+                self.removed.insert(old_key);
+                let p = self.pages.get_mut(&page).expect("checked");
+                let old = std::mem::replace(&mut p.name, name);
+                if let Some(path) = p.path.take() {
+                    self.orphaned.insert(path);
+                }
+                p.file_hash = None;
+                self.touch(page);
+                Ok(Op::RenamePage { page, name: old })
             }
 
             Op::SetFrontmatter { page, frontmatter } => {

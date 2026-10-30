@@ -5,14 +5,25 @@ use crate::Op;
 pub(crate) struct History {
     undo: Vec<Vec<Op>>,
     redo: Vec<Vec<Op>>,
+    /// Group of the last recorded change; a change in the same group joins it.
+    group: Option<u64>,
 }
 
 impl History {
     const LIMIT: usize = 500;
 
-    /// A new user change: becomes undoable and invalidates redo.
-    pub fn record(&mut self, inverse: Vec<Op>) {
-        self.push_undo(inverse);
+    /// A new user change: becomes undoable and invalidates redo. Consecutive changes with the
+    /// same `group` are one undo step (typing in a block).
+    pub fn record(&mut self, inverse: Vec<Op>, group: Option<u64>) {
+        match self.undo.last_mut() {
+            // Undoing the merged step reverts the new change first, then the earlier ones.
+            Some(last) if group.is_some() && group == self.group && self.redo.is_empty() => {
+                let earlier = std::mem::replace(last, inverse);
+                last.extend(earlier);
+            }
+            _ => self.push_undo(inverse),
+        }
+        self.group = group;
         self.redo.clear();
     }
 
@@ -28,10 +39,12 @@ impl History {
     }
 
     pub fn take_undo(&mut self) -> Option<Vec<Op>> {
+        self.group = None;
         self.undo.pop()
     }
 
     pub fn take_redo(&mut self) -> Option<Vec<Op>> {
+        self.group = None;
         self.redo.pop()
     }
 

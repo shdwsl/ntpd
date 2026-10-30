@@ -404,3 +404,58 @@ fn external_changes() {
 
     assert_eq!(g.reload_file(Path::new(".ntpd/config.toml")).unwrap().0, Reload::Ignored);
 }
+
+#[test]
+fn rename_moves_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "pages/old.md", "- x\n");
+    write(root, "pages/other.md", "- y\n");
+    let (mut g, _) = Graph::open(root).unwrap();
+    let p = g.page_by_name("old").unwrap();
+    let rename = |name: &str| Op::RenamePage { page: p, name: name.into() };
+    assert_eq!(g.transact(vec![rename("Other")]), Err(Error::NameTaken("Other".into())));
+
+    g.transact(vec![rename("Projects/New?")]).unwrap();
+    assert_eq!(g.page_by_name("old"), None);
+    assert_eq!(g.page_by_name("projects/new?"), Some(p));
+    g.save().unwrap();
+    assert!(!root.join("pages/old.md").exists());
+    assert_eq!(std::fs::read_to_string(root.join("pages/Projects/New.md")).unwrap(), "---\ntitle: Projects/New?\n---\n- x\n");
+
+    g.undo().unwrap();
+    g.save().unwrap();
+    assert!(!root.join("pages/Projects").exists());
+    assert_eq!(std::fs::read_to_string(root.join("pages/old.md")).unwrap(), "- x\n");
+}
+
+#[test]
+fn grouped_typing_is_one_undo_step() {
+    let (mut g, p) = graph("- a");
+    let a = find(&g, p, "a");
+    for (i, s) in ["ab", "abc", "abcd"].into_iter().enumerate() {
+        let group = if i < 3 { Some(a.0) } else { None };
+        g.transact_grouped(vec![Op::SetContent { block: a, content: s.into() }], group).unwrap();
+    }
+    g.transact(vec![Op::SetContent { block: a, content: "other".into() }]).unwrap();
+    g.undo().unwrap();
+    assert_eq!(g.block(a).unwrap().content, "abcd");
+    g.undo().unwrap();
+    assert_eq!(g.block(a).unwrap().content, "a");
+    g.redo().unwrap();
+    assert_eq!(g.block(a).unwrap().content, "abcd");
+}
+
+#[test]
+fn undone_rename_overwrites_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "pages/old.md", "- x\n");
+    let (mut g, _) = Graph::open(root).unwrap();
+    let p = g.page_by_name("old").unwrap();
+    g.transact(vec![Op::RenamePage { page: p, name: "new".into() }]).unwrap();
+    g.undo().unwrap();
+    let report = g.save().unwrap();
+    assert_eq!(report.written, [Path::new("pages/old.md")]);
+    assert!(report.removed.is_empty(), "{report:?}");
+}

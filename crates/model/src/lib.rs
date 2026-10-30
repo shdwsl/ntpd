@@ -246,9 +246,15 @@ impl Graph {
 
     /// Applies `ops` atomically and records them for undo. On error nothing changes.
     pub fn transact(&mut self, ops: Vec<Op>) -> Result<()> {
+        self.transact_grouped(ops, None)
+    }
+
+    /// Like [`Graph::transact`], but consecutive transactions with the same `group` make one
+    /// undo step. The caller picks groups, e.g. "typing in block X within a few seconds".
+    pub fn transact_grouped(&mut self, ops: Vec<Op>, group: Option<u64>) -> Result<()> {
         let inverse = self.apply_all(ops)?;
         if !inverse.is_empty() {
-            self.history.record(inverse);
+            self.history.record(inverse, group);
         }
         Ok(())
     }

@@ -1,0 +1,129 @@
+use ntpd_api::{AUTOSAVE_DELAY, Core, EditCmd, Focus, PageKind};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+fn write(root: &Path, rel: &str, s: &str) {
+    let p = root.join(rel);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, s).unwrap();
+}
+
+fn read(root: &Path, rel: &str) -> String {
+    std::fs::read_to_string(root.join(rel)).unwrap()
+}
+
+#[test]
+fn journal_typing_and_autosave() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (mut core, _) = Core::open(root).unwrap();
+    assert_eq!(read(root, ".ntpd/.gitignore"), "cache.db*\n");
+
+    let day = core.journal_name(Some("2026-10-30")).unwrap();
+    assert!(!core.page(&day).unwrap().exists);
+    let t0 = Instant::now();
+    let out = core.run_at(EditCmd::Append { page: day.clone(), content: "привет 👋".into() }, t0).unwrap();
+    let block = out.focus.unwrap().block;
+    // UTF-16 offsets: "привет 👋" is 9 units (the emoji takes two).
+    assert_eq!(out.focus, Some(Focus { block, offset: 9 }));
+    assert_eq!(out.changed, std::slice::from_ref(&day));
+    assert_eq!(core.page(&day).unwrap().kind, PageKind::Journal);
+
+    // Typing within a few seconds is one undo step.
+    for (i, text) in ["привет 👋 м", "привет 👋 ми", "привет 👋 мир"].into_iter().enumerate() {
+        let at = t0 + Duration::from_millis(500 * i as u64);
+        core.run_at(EditCmd::SetContent { block, content: text.into() }, at).unwrap();
+    }
+    let out = core.run_at(EditCmd::Split { block, at: 9 }, t0 + Duration::from_secs(2)).unwrap();
+    let second = out.focus.unwrap().block;
+    assert_eq!(out.focus, Some(Focus { block: second, offset: 0 }));
+    core.undo().unwrap();
+    core.undo().unwrap();
+    assert_eq!(core.page(&day).unwrap().blocks[0].content, "привет 👋");
+
+    // Autosave waits for the delay after the first unsaved change.
+    assert!(core.has_unsaved());
+    assert!(core.tick(Instant::now()).unwrap().is_none());
+    let report = core.tick(Instant::now() + AUTOSAVE_DELAY).unwrap().unwrap();
+    assert_eq!(report.written, [PathBuf::from("journals/2026-10-30.md")]);
+    assert_eq!(read(root, "journals/2026-10-30.md"), "- привет 👋\n");
+    assert!(!core.has_unsaved());
+}
+
+#[test]
+fn rename_rewrites_references() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "pages/Dune.md", "- book about [[dune]] itself\n");
+    write(root, "pages/notes.md", "- read [[Dune]] #dune\n  rel:: [[Dune]]\n- unrelated\n");
+    let (mut core, _) = Core::open(root).unwrap();
+
+    assert_eq!(core.backlinks("dune").unwrap().len(), 1, "own references aren't backlinks");
+    let out = core.run(EditCmd::RenamePage { from: "dune".into(), to: "Dune Messiah".into() }).unwrap();
+    assert_eq!(out.removed, ["dune"]);
+    core.save().unwrap();
+    assert!(!root.join("pages/Dune.md").exists());
+    assert_eq!(read(root, "pages/Dune Messiah.md"), "- book about [[Dune Messiah]] itself\n");
+    assert_eq!(read(root, "pages/notes.md"), "- read [[Dune Messiah]] #[[Dune Messiah]]\n  rel:: [[Dune Messiah]]\n- unrelated\n");
+    assert_eq!(core.backlinks("dune messiah").unwrap()[0].page, "notes");
+
+    core.undo().unwrap();
+    core.save().unwrap();
+    assert_eq!(read(root, "pages/notes.md"), "- read [[Dune]] #dune\n  rel:: [[Dune]]\n- unrelated\n");
+    assert!(root.join("pages/Dune.md").exists());
+}
+
+#[test]
+fn search_and_block_refs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "pages/a.md", "- первый блок\n- второй\n");
+    let (mut core, _) = Core::open(root).unwrap();
+    let hit = &core.search("перв", 10).unwrap()[0];
+    assert_eq!(hit.page, "a");
+    let block = hit.block;
+
+    let id = core.run(EditCmd::RefBlock { block }).unwrap().block_id.unwrap();
+    core.run(EditCmd::Append { page: "b".into(), content: format!("см. (({id}))") }).unwrap();
+    let refs = core.block_backlinks(&id).unwrap();
+    assert_eq!(refs[0].page, "b");
+    // Asking again doesn't change anything.
+    assert_eq!(core.run(EditCmd::RefBlock { block }).unwrap().block_id, Some(id));
+}
+
+#[test]
+fn edit_commands_serialize_for_the_ui() {
+    let cmd: EditCmd = serde_json::from_str(r#"{"cmd":"split","block":7,"at":3}"#).unwrap();
+    assert!(matches!(cmd, EditCmd::Split { at: 3, .. }));
+}
+
+#[test]
+fn watcher_picks_up_external_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_owned();
+    write(&root, "pages/a.md", "- one\n");
+    let (core, _) = Core::open(&root).unwrap();
+    let core = std::sync::Arc::new(std::sync::Mutex::new(core));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let c = core.clone();
+    let _w = ntpd_api::watch(&root, move |paths| {
+        let r = c.lock().unwrap().files_changed(&paths).unwrap();
+        let _ = tx.send(r.changed);
+    })
+    .unwrap();
+
+    // Our own save is not reported as a change.
+    {
+        let mut c = core.lock().unwrap();
+        c.run(EditCmd::Append { page: "a".into(), content: "two".into() }).unwrap();
+        c.save().unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(800));
+    let own: Vec<_> = rx.try_iter().flatten().collect();
+    assert!(own.is_empty(), "{own:?}");
+
+    write(&root, "pages/a.md", "- edited elsewhere\n");
+    let changed = rx.recv_timeout(Duration::from_secs(5)).expect("watcher event");
+    assert_eq!(changed, ["a"]);
+    assert_eq!(core.lock().unwrap().page("a").unwrap().blocks[0].content, "edited elsewhere");
+}

@@ -266,25 +266,28 @@ impl Graph {
     pub fn save(&mut self) -> io::Result<SaveReport> {
         let root = self.root.clone().ok_or_else(|| io::Error::other("graph has no directory"))?;
         let mut report = SaveReport::default();
+        let mut dirty: Vec<_> = self.dirty.iter().copied().filter(|k| self.pages.contains_key(k)).collect();
+        dirty.sort();
+        self.dirty.retain(|k| self.pages.contains_key(k));
+        for &key in &dirty {
+            if self.pages[&key].path.is_none() {
+                let path = self.free_path(&root, key);
+                self.pages.get_mut(&key).expect("exists").path = Some(path);
+            }
+        }
+
         // Bookkeeping is cleared per file, so after an I/O error the rest is retried next time.
+        // A file that a page is about to be written to (e.g. a rename undone) is just overwritten.
+        let targets: HashSet<PathBuf> = dirty.iter().filter_map(|k| self.pages[k].path.clone()).collect();
         let orphaned: Vec<_> = self.orphaned.iter().cloned().collect();
         for rel in orphaned {
-            if remove(&root, &rel)? {
+            if !targets.contains(&rel) && remove(&root, &rel)? {
                 report.removed.push(rel.clone());
             }
             self.orphaned.remove(&rel);
         }
-        let mut dirty: Vec<_> = self.dirty.iter().copied().collect();
-        dirty.sort();
+
         for key in dirty {
-            let Some(page) = self.pages.get(&key) else {
-                self.dirty.remove(&key);
-                continue;
-            };
-            if page.path.is_none() {
-                let path = self.free_path(&root, key);
-                self.pages.get_mut(&key).expect("exists").path = Some(path);
-            }
             let rel = self.pages[&key].path.clone().expect("assigned");
             let syntax = self.page_to_syntax(key).expect("page exists");
             let file = root.join(&rel);
@@ -306,6 +309,7 @@ impl Graph {
 
     /// Path for a page that has none yet: by its name, with ` 2`, ` 3`… if another page or
     /// an existing file already has it (compared case-insensitively, as macOS and Windows do).
+    /// Files of deleted pages don't count: they are about to go.
     fn free_path(&self, root: &Path, key: PageKey) -> PathBuf {
         let page = &self.pages[&key];
         let taken: HashSet<String> = self
@@ -321,7 +325,10 @@ impl Graph {
                 1 => base.clone(),
                 n => PathBuf::from(format!("{} {n}.md", stem.display())),
             })
-            .find(|p| !taken.contains(&p.to_string_lossy().to_lowercase()) && !root.join(p).exists())
+            .find(|p| {
+                !taken.contains(&p.to_string_lossy().to_lowercase())
+                    && (self.orphaned.contains(p) || !root.join(p).exists())
+            })
             .expect("some suffix is free")
     }
 }

@@ -1,0 +1,12 @@
+[package]
+name = "ntpd-cli"
+version.workspace = true
+edition.workspace = true
+description = "ntpd in the terminal: a REPL over the core for trying it without the UI"
+
+[[bin]]
+name = "ntpd"
+path = "src/main.rs"
+
+[dependencies]
+ntpd-api = { path = "../../crates/api" }

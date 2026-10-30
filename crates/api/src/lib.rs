@@ -1,0 +1,321 @@
+//! The core as clients see it (ARCHITECTURE §1.2): one [`Core`] per open graph, with queries
+//! returning serializable views and edit commands returning an [`Outcome`]. Clients (Tauri,
+//! CLI) hold it behind a mutex, call [`Core::tick`] periodically for autosave, and feed
+//! [`watch`] events to [`Core::files_changed`].
+//!
+//! Text offsets at this boundary are UTF-16 code units, as in JS editors.
+
+mod rename;
+mod views;
+mod watch;
+
+pub use ntpd_model::{BlockId, BlockKey, LoadWarning, PageKind, SaveReport};
+pub use views::{BlockView, FileReport, Focus, Outcome, PageSummary, PageView, RefGroup, SearchResult};
+pub use watch::{Watcher, watch};
+
+use ntpd_index::Index;
+use ntpd_model::{Graph, Op, Position, Tree, edit};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// Unsaved changes are written this long after the last edit.
+pub const AUTOSAVE_DELAY: Duration = Duration::from_millis(1000);
+/// Edits of one block's text closer than this are one undo step.
+const TYPING_GROUP: Duration = Duration::from_secs(3);
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Model(#[from] ntpd_model::Error),
+    #[error(transparent)]
+    Index(#[from] ntpd_index::Error),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error("no page named {0:?}")]
+    NoPage(String),
+    #[error("invalid date {0:?}")]
+    BadDate(String),
+}
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// Edit commands, as sent by the UI.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum EditCmd {
+    CreatePage { name: String },
+    DeletePage { name: String },
+    /// New block at the end of the page; creates the page if needed (a journal if the
+    /// name is a date).
+    Append { page: String, content: String },
+    InsertAfter { block: BlockKey, content: String },
+    Split { block: BlockKey, at: usize },
+    Indent { block: BlockKey },
+    Outdent { block: BlockKey },
+    MoveUp { block: BlockKey },
+    MoveDown { block: BlockKey },
+    Join { block: BlockKey },
+    Delete { blocks: Vec<BlockKey> },
+    SetContent { block: BlockKey, content: String },
+    SetProperties { block: BlockKey, properties: Vec<(String, String)> },
+    /// Gives the block an id (for `((id))`), returned in [`Outcome::block_id`].
+    RefBlock { block: BlockKey },
+    /// Renames the page and rewrites references to it.
+    RenamePage { from: String, to: String },
+}
+
+pub struct Core {
+    graph: Graph,
+    index: Index,
+    /// When the oldest unsaved change was made.
+    dirty_since: Option<Instant>,
+    /// Block being typed in, when, and its undo group.
+    typing: Option<(BlockKey, Instant, u64)>,
+    next_group: u64,
+}
+
+impl Core {
+    /// Opens the graph at `root` and its index (`.ntpd/cache.db`, git-ignored).
+    pub fn open(root: impl Into<PathBuf>) -> Result<(Self, Vec<LoadWarning>)> {
+        let root = root.into();
+        let (graph, warnings) = Graph::open(&root)?;
+        let ntpd = root.join(".ntpd");
+        std::fs::create_dir_all(&ntpd)?;
+        let ignore = ntpd.join(".gitignore");
+        if !ignore.exists() {
+            std::fs::write(&ignore, "cache.db*\n")?;
+        }
+        let mut index = Index::open(&ntpd.join("cache.db"))?;
+        index.sync(&graph)?;
+        let mut core = Self { graph, index, dirty_since: None, typing: None, next_group: 1 };
+        core.graph.take_changes();
+        Ok((core, warnings))
+    }
+
+    pub fn graph(&self) -> &Graph {
+        &self.graph
+    }
+
+    pub fn root(&self) -> &Path {
+        self.graph.root().expect("opened from a directory")
+    }
+
+    // --- queries ---
+
+    pub fn pages(&self) -> Vec<PageSummary> {
+        let mut out: Vec<_> =
+            self.graph.pages().map(|(_, p)| PageSummary { name: p.name.clone(), kind: p.kind }).collect();
+        out.sort_by_key(|p| p.name.to_lowercase());
+        out
+    }
+
+    /// The page by name; a page that doesn't exist yet is shown empty (`exists: false`).
+    pub fn page(&self, name: &str) -> Result<PageView> {
+        match self.graph.page_by_name(name) {
+            Some(key) => views::page(&self.graph, key),
+            None => Ok(PageView { name: name.trim().to_owned(), kind: kind_for(name), exists: false, blocks: vec![] }),
+        }
+    }
+
+    /// Name of the journal page for a date (`YYYY-MM-DD`), today if `None`.
+    pub fn journal_name(&self, date: Option<&str>) -> Result<String> {
+        let date = match date {
+            Some(d) => d.parse::<jiff::civil::Date>().map_err(|_| Error::BadDate(d.to_owned()))?,
+            None => jiff::Zoned::now().date(),
+        };
+        Ok(date.to_string())
+    }
+
+    /// Blocks on other pages that refer to this one, with their children, grouped by page.
+    pub fn backlinks(&self, name: &str) -> Result<Vec<RefGroup>> {
+        let refs = self.index.backlinks(name)?;
+        let own = self.graph.page_by_name(name);
+        views::ref_groups(&self.graph, refs.iter().filter(|r| self.graph.page_by_name(&r.page) != own))
+    }
+
+    pub fn block_backlinks(&self, id: &BlockId) -> Result<Vec<RefGroup>> {
+        views::ref_groups(&self.graph, self.index.block_backlinks(id)?.iter())
+    }
+
+    pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchResult>> {
+        Ok(self
+            .index
+            .search(query, limit)?
+            .into_iter()
+            .filter_map(|h| {
+                Some(SearchResult { block: h.block.resolve(&self.graph)?, page: h.block.page, snippet: h.snippet })
+            })
+            .collect())
+    }
+
+    pub fn find_pages(&self, query: &str, limit: usize) -> Result<Vec<String>> {
+        Ok(self.index.find_pages(query, limit)?)
+    }
+
+    pub fn missing_pages(&self) -> Result<Vec<String>> {
+        Ok(self.index.missing_pages()?)
+    }
+
+    // --- changes ---
+
+    pub fn run(&mut self, cmd: EditCmd) -> Result<Outcome> {
+        self.run_at(cmd, Instant::now())
+    }
+
+    pub fn run_at(&mut self, cmd: EditCmd, now: Instant) -> Result<Outcome> {
+        let g = &self.graph;
+        let mut group = None;
+        let mut block_id = None;
+        let e = match cmd {
+            EditCmd::CreatePage { name } => edit::create_page(g, &name, kind_for(&name))?.1,
+            EditCmd::DeletePage { name } => {
+                let page = g.page_by_name(&name).ok_or(Error::NoPage(name))?;
+                edit::Edit { ops: vec![Op::DeletePage { page }], focus: None }
+            }
+            EditCmd::Append { page, content } => match g.page_by_name(&page) {
+                Some(p) => edit::append(g, p, &content)?,
+                None => {
+                    let (p, mut e) = edit::create_page(g, &page, kind_for(&page))?;
+                    let key = g.new_block_key();
+                    let tree = Tree::leaf(key, content.as_str());
+                    e.ops.push(Op::InsertBlock { at: Position { page: p, parent: None, index: 0 }, tree });
+                    e.focus = Some((key, content.len()));
+                    e
+                }
+            },
+            EditCmd::InsertAfter { block, content } => edit::insert_after(g, block, &content)?,
+            EditCmd::Split { block, at } => {
+                let content = &g.block(block).ok_or(ntpd_model::Error::NoBlock(block))?.content;
+                edit::split(g, block, utf16_to_byte(content, at))?
+            }
+            EditCmd::Indent { block } => edit::indent(g, block)?,
+            EditCmd::Outdent { block } => edit::outdent(g, block)?,
+            EditCmd::MoveUp { block } => edit::move_up(g, block)?,
+            EditCmd::MoveDown { block } => edit::move_down(g, block)?,
+            EditCmd::Join { block } => edit::join_with_previous(g, block)?,
+            EditCmd::Delete { blocks } => edit::delete(g, &blocks)?,
+            EditCmd::SetContent { block, content } => {
+                group = Some(match self.typing {
+                    Some((b, at, grp)) if b == block && now.duration_since(at) < TYPING_GROUP => grp,
+                    _ => {
+                        self.next_group += 1;
+                        self.next_group
+                    }
+                });
+                edit::Edit { ops: vec![Op::SetContent { block, content }], focus: None }
+            }
+            EditCmd::SetProperties { block, properties } => {
+                edit::Edit { ops: vec![Op::SetProperties { block, properties }], focus: None }
+            }
+            EditCmd::RefBlock { block } => {
+                let (id, op) = g.ensure_id(block)?;
+                block_id = Some(id);
+                edit::Edit { ops: op.into_iter().collect(), focus: None }
+            }
+            EditCmd::RenamePage { from, to } => rename::rename(g, &self.index, &from, &to)?,
+        };
+        let typing = match (group, &e.ops[..]) {
+            (Some(grp), [Op::SetContent { block, .. }]) => Some((*block, now, grp)),
+            _ => None,
+        };
+        self.graph.transact_grouped(e.ops, group)?;
+        self.typing = typing;
+        let focus = e.focus.map(|(block, at)| self.focus(block, at));
+        let mut out = self.after_change(now)?;
+        out.focus = focus;
+        out.block_id = block_id;
+        Ok(out)
+    }
+
+    pub fn undo(&mut self) -> Result<Outcome> {
+        self.typing = None;
+        self.graph.undo()?;
+        self.after_change(Instant::now())
+    }
+
+    pub fn redo(&mut self) -> Result<Outcome> {
+        self.typing = None;
+        self.graph.redo()?;
+        self.after_change(Instant::now())
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.graph.can_undo()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.graph.can_redo()
+    }
+
+    /// Writes unsaved changes now.
+    pub fn save(&mut self) -> Result<SaveReport> {
+        let report = self.graph.save()?;
+        self.dirty_since = None;
+        Ok(report)
+    }
+
+    /// Autosave: writes changes once [`AUTOSAVE_DELAY`] has passed since they were made.
+    pub fn tick(&mut self, now: Instant) -> Result<Option<SaveReport>> {
+        match self.dirty_since {
+            Some(t) if now.duration_since(t) >= AUTOSAVE_DELAY => self.save().map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    pub fn has_unsaved(&self) -> bool {
+        self.dirty_since.is_some()
+    }
+
+    /// Files changed on disk (paths relative to the graph root), e.g. from [`watch`].
+    pub fn files_changed(&mut self, paths: &[PathBuf]) -> Result<FileReport> {
+        let mut report = FileReport::default();
+        for rel in paths {
+            let (r, warnings) = self.graph.reload_file(rel)?;
+            report.warnings.extend(warnings);
+            if let ntpd_model::Reload::Conflict(p) = r {
+                report.conflicts.push(self.graph.page(p).expect("exists").name.clone());
+            }
+        }
+        let out = self.after_change(Instant::now())?;
+        report.changed = out.changed;
+        report.removed = out.removed;
+        Ok(report)
+    }
+
+    fn after_change(&mut self, now: Instant) -> Result<Outcome> {
+        let changes = self.graph.take_changes();
+        self.index.apply(&self.graph, &changes)?;
+        if self.graph.dirty_pages().next().is_some() {
+            self.dirty_since.get_or_insert(now);
+        }
+        let changed = changes.pages.iter().filter_map(|&p| self.graph.page(p)).map(|p| p.name.clone()).collect();
+        Ok(Outcome { focus: None, changed, removed: changes.removed, block_id: None })
+    }
+
+    fn focus(&self, block: BlockKey, byte_offset: usize) -> Focus {
+        let content = self.graph.block(block).map_or("", |b| b.content.as_str());
+        Focus { block, offset: byte_to_utf16(content, byte_offset) }
+    }
+}
+
+/// Dates are journals.
+fn kind_for(name: &str) -> PageKind {
+    let n = name.trim();
+    if n.len() == 10 && n.parse::<jiff::civil::Date>().is_ok() { PageKind::Journal } else { PageKind::Page }
+}
+
+pub(crate) fn utf16_to_byte(s: &str, units: usize) -> usize {
+    let mut n = 0;
+    for (i, c) in s.char_indices() {
+        if n >= units {
+            return i;
+        }
+        n += c.len_utf16();
+    }
+    s.len()
+}
+
+pub(crate) fn byte_to_utf16(s: &str, byte: usize) -> usize {
+    s[..byte.min(s.len())].encode_utf16().count()
+}
