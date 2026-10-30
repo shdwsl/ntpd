@@ -1,0 +1,14 @@
+[package]
+name = "ntpd-syntax"
+version.workspace = true
+edition.workspace = true
+description = "ntpd page format: outline Markdown parser and canonical serializer"
+
+[lib]
+name = "ntpd_syntax"
+
+[dependencies]
+serde_yaml_ng = "0.10"
+
+[dev-dependencies]
+proptest = "1"

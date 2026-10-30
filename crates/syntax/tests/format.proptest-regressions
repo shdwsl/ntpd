@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 732a8e9d3de7c85da0a2a68ec2e6e41fb644330b277e859c0d7c2ddd50d235b0 # shrinks to mut blocks = [Block { id: None, content: "", properties: [], children: [Block { id: None, content: "", properties: [], children: [Block { id: None, content: "\n- dash", properties: [], children: [] }] }] }]
