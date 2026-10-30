@@ -11,6 +11,7 @@ name = "ntpd_api"
 ntpd-model = { path = "../model" }
 ntpd-index = { path = "../index" }
 ntpd-schema = { path = "../schema" }
+ntpd-query = { path = "../query" }
 ntpd-syntax.workspace = true
 serde.workspace = true
 thiserror = "2"

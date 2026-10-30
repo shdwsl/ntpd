@@ -1,0 +1,212 @@
+use ntpd_model::{BlockKey, Graph};
+use ntpd_query::{Env, ItemRef, Limits, Output, parse_block, run};
+use ntpd_schema::Schema;
+use std::time::Duration;
+
+fn graph() -> (tempfile::TempDir, Graph) {
+    let dir = tempfile::tempdir().unwrap();
+    let files = [
+        (
+            "pages/Media.md",
+            "---\nkind: type\nproperties:\n  rating: number\n---\n",
+        ),
+        (
+            "pages/Book.md",
+            "---\nkind: type\nextends: Media\nproperties:\n  status: { values: [want, reading, read] }\n---\n",
+        ),
+        (
+            "pages/Dune.md",
+            "---\ntags: [Book]\nrating: 5\nstatus: read\n---\n",
+        ),
+        (
+            "journals/2026-10-30.md",
+            "- Solaris #Book\n  rating:: 4\n  status:: reading\n- Alien #Media\n  rating:: 3\n- TODO buy milk\n- DONE call mom\n- plain\n",
+        ),
+    ];
+    for (p, t) in files {
+        let path = dir.path().join(p);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, t).unwrap();
+    }
+    let (g, _) = Graph::open(dir.path()).unwrap();
+    (dir, g)
+}
+
+fn names(g: &Graph, out: &Output) -> Vec<String> {
+    let Output::Items { items } = out else {
+        panic!("not items: {out:?}")
+    };
+    items.iter().map(|r| name(g, *r)).collect()
+}
+
+fn name(g: &Graph, r: ItemRef) -> String {
+    match r {
+        ItemRef::Page(p) => g.page(p).unwrap().name.clone(),
+        ItemRef::Block(b) => g.block(b).unwrap().content.clone(),
+    }
+}
+
+fn q(g: &Graph, src: &str) -> Result<Output, String> {
+    let s = Schema::build(g);
+    let search = |text: &str| -> Vec<BlockKey> {
+        let p = g.page_by_name("2026-10-30").unwrap();
+        g.blocks_in_order(p)
+            .unwrap()
+            .into_iter()
+            .filter(|b| g.block(*b).unwrap().content.contains(text))
+            .collect()
+    };
+    run(
+        &Env {
+            graph: g,
+            schema: &s,
+            this: None,
+            search: &search,
+        },
+        src,
+        Limits::default(),
+    )
+}
+
+#[test]
+fn objects_where_sort() {
+    let (_d, g) = graph();
+    let out = q(&g, r#"return objects("Media"):sort("-rating")"#).unwrap();
+    assert_eq!(names(&g, &out), ["Dune", "Solaris #Book", "Alien #Media"]);
+    let out = q(
+        &g,
+        r#"return objects("Media"):where{ rating = { gte = 4 } }:sort("name")"#,
+    )
+    .unwrap();
+    assert_eq!(names(&g, &out), ["Dune", "Solaris #Book"]);
+    let out = q(
+        &g,
+        r#"return objects("Book", { exact = true }):where{ status = "reading" }"#,
+    )
+    .unwrap();
+    assert_eq!(names(&g, &out), ["Solaris #Book"]);
+    let out = q(&g, r#"return blocks():where{ type = "Media" }"#).unwrap();
+    assert_eq!(names(&g, &out), ["Solaris #Book", "Alien #Media"]);
+    let out = q(
+        &g,
+        r#"return objects("Media"):where(any{ { rating = 3 }, { status = "read" } })"#,
+    )
+    .unwrap();
+    assert_eq!(
+        names(&g, &out),
+        ["Alien #Media", "Dune"],
+        "pages in name order; the journal comes first"
+    );
+}
+
+#[test]
+fn tasks_filter_and_aggregates() {
+    let (_d, g) = graph();
+    let out = q(&g, r#"return tasks():where{ category = "todo" }"#).unwrap();
+    assert_eq!(names(&g, &out), ["TODO buy milk"]);
+    let out = q(
+        &g,
+        r#"return tasks():filter(function(t) return t.name:find("mom") ~= nil end)"#,
+    )
+    .unwrap();
+    assert_eq!(names(&g, &out), ["DONE call mom"]);
+    assert_eq!(
+        q(&g, r#"return objects("Media"):avg("rating")"#).unwrap(),
+        Output::Text { text: "4".into() }
+    );
+    assert_eq!(
+        q(&g, r#"return objects("Media"):count()"#).unwrap(),
+        Output::Text { text: "3".into() }
+    );
+    let out = q(&g, r#"return search("milk")"#).unwrap();
+    assert_eq!(names(&g, &out), ["TODO buy milk"]);
+}
+
+#[test]
+fn groups_follow_enum_order() {
+    let (_d, g) = graph();
+    let Output::Groups { key, groups } =
+        q(&g, r#"return objects("Book"):group("status")"#).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(key, "status");
+    let keys: Vec<&str> = groups.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(keys, ["reading", "read"], "in the order of the enum values");
+    let Output::Groups { groups, .. } = q(&g, r#"return tasks():group("status")"#).unwrap() else {
+        panic!()
+    };
+    assert_eq!(
+        groups.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
+        ["TODO", "DONE"]
+    );
+}
+
+#[test]
+fn sandbox_and_limits() {
+    let (_d, g) = graph();
+    let s = Schema::build(&g);
+    let search = |_: &str| vec![];
+    let env = Env {
+        graph: &g,
+        schema: &s,
+        this: None,
+        search: &search,
+    };
+    let slow = run(
+        &env,
+        "while true do end",
+        Limits {
+            time: Duration::from_millis(50),
+            ..Limits::default()
+        },
+    );
+    assert!(slow.unwrap_err().contains("longer than 50 ms"));
+    let big = run(
+        &env,
+        "local t = {} for i = 1, 1e8 do t[i] = i end",
+        Limits {
+            memory: 8 << 20,
+            ..Limits::default()
+        },
+    );
+    assert!(big.is_err());
+    assert!(
+        run(&env, "return io.open('/etc/passwd')", Limits::default()).is_err(),
+        "no io"
+    );
+    assert!(
+        run(&env, "os.execute('true')", Limits::default()).is_err(),
+        "no os.execute"
+    );
+    // Globals can't be replaced for later queries in the same run.
+    assert!(
+        run(
+            &env,
+            "objects = nil return pages():count()",
+            Limits::default()
+        )
+        .is_ok()
+    );
+    let err = run(
+        &env,
+        "return objects('Book'):where{ rating = { almost = 1 } }",
+        Limits::default(),
+    )
+    .unwrap_err();
+    assert!(err.contains("unknown condition 'almost'"), "{err}");
+}
+
+#[test]
+fn parses_query_blocks() {
+    assert_eq!(
+        parse_block("```query view=table\nreturn pages()\n```"),
+        Some(("return pages()".into(), Some("table".into())))
+    );
+    assert_eq!(
+        parse_block("```query\na\nb\n```"),
+        Some(("a\nb".into(), None))
+    );
+    assert_eq!(parse_block("```queryx\n```"), None);
+    assert_eq!(parse_block("text"), None);
+}

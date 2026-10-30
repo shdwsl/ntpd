@@ -157,3 +157,81 @@ pub(crate) fn ref_groups<'a>(
     }
     Ok(out)
 }
+
+/// One result of a query, with what collection views need.
+#[derive(Clone, Debug, Serialize)]
+pub struct ItemView {
+    /// `page` or `block`.
+    pub kind: &'static str,
+    pub page: String,
+    pub block: Option<BlockKey>,
+    /// Page name, or the block's first line without its marker.
+    pub name: String,
+    pub content: String,
+    pub status: Option<String>,
+    pub types: Vec<String>,
+    /// Block properties, or page frontmatter.
+    pub properties: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum QueryResult {
+    Items {
+        items: Vec<ItemView>,
+    },
+    Groups {
+        key: String,
+        groups: Vec<(String, Vec<ItemView>)>,
+    },
+    Text {
+        text: String,
+    },
+    Error {
+        message: String,
+    },
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct QueryView {
+    /// `view=` of the query block: `table`, `list`, `kanban`, `gallery`.
+    pub view: Option<String>,
+    pub result: QueryResult,
+}
+
+pub(crate) fn item(g: &Graph, s: &Schema, r: ntpd_query::ItemRef) -> Option<ItemView> {
+    Some(match r {
+        ntpd_query::ItemRef::Page(pk) => {
+            let p = g.page(pk)?;
+            ItemView {
+                kind: "page",
+                page: p.name.clone(),
+                block: None,
+                name: p.name.clone(),
+                content: String::new(),
+                status: None,
+                types: s.page_types(p.frontmatter.as_ref()),
+                properties: frontmatter_properties(p.frontmatter.as_ref()),
+            }
+        }
+        ntpd_query::ItemRef::Block(bk) => {
+            let b = g.block(bk)?;
+            let status = ["TODO", "DOING", "DONE", "CANCELED"].into_iter().find(|m| {
+                b.content
+                    .strip_prefix(m)
+                    .is_some_and(|r| r.is_empty() || r.starts_with(' '))
+            });
+            let text = status.map_or(b.content.as_str(), |m| b.content[m.len()..].trim_start());
+            ItemView {
+                kind: "block",
+                page: g.page(b.page).map(|p| p.name.clone()).unwrap_or_default(),
+                block: Some(bk),
+                name: text.lines().next().unwrap_or("").to_owned(),
+                content: b.content.clone(),
+                status: status.map(str::to_owned),
+                types: s.block_types(&b.content, &b.properties),
+                properties: b.properties.clone(),
+            }
+        }
+    })
+}

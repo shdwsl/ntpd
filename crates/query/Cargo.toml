@@ -1,0 +1,18 @@
+[package]
+name = "ntpd-query"
+version.workspace = true
+edition.workspace = true
+description = "ntpd query blocks: Luau sandbox with objects()/pages()/tasks() and a query builder"
+
+[lib]
+name = "ntpd_query"
+
+[dependencies]
+ntpd-model = { path = "../model" }
+ntpd-schema = { path = "../schema" }
+ntpd-syntax.workspace = true
+mlua = { version = "0.12", features = ["luau", "vendored"] }
+serde.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

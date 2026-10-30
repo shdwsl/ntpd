@@ -300,3 +300,40 @@ fn objects_follow_type_pages() {
     .unwrap();
     assert_eq!(core.page("Solaris").unwrap().types, ["Book"]);
 }
+
+#[test]
+fn query_blocks() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "pages/Book.md",
+        "---\nkind: type\nproperties:\n  rating: number\n---\n",
+    );
+    write(
+        root,
+        "pages/Dune.md",
+        "- Dune #Book\n  rating:: 5\n- Solaris #Book\n  rating:: 4\n",
+    );
+    write(
+        root,
+        "pages/Reading.md",
+        "-\n  ```query view=table\n  return objects(\"Book\"):sort(\"rating\")\n  ```\n- ```query\n  return nope(\n  ```\n",
+    );
+    let (core, _) = Core::open(root).unwrap();
+    let page = core.page("Reading").unwrap();
+    let v = core.query(page.blocks[0].key).unwrap();
+    assert_eq!(v.view.as_deref(), Some("table"));
+    let ntpd_api::QueryResult::Items { items } = v.result else {
+        panic!("{:?}", v.result)
+    };
+    let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
+    assert_eq!(names, ["Solaris #Book", "Dune #Book"]);
+    assert_eq!(items[0].properties, [("rating".to_owned(), "4".to_owned())]);
+    let bad = core.query(page.blocks[1].key).unwrap();
+    assert!(
+        matches!(bad.result, ntpd_api::QueryResult::Error { .. }),
+        "{:?}",
+        bad.result
+    );
+}

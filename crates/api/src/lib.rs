@@ -13,7 +13,8 @@ pub use ntpd_model::edit::Placement;
 pub use ntpd_model::{BlockId, BlockKey, LoadWarning, PageKind, SaveReport};
 pub use ntpd_schema::{PropSpec, PropType, Schema, TypeDef};
 pub use views::{
-    BlockView, FileReport, Focus, Outcome, PageSummary, PageView, RefGroup, SearchResult,
+    BlockView, FileReport, Focus, ItemView, Outcome, PageSummary, PageView, QueryResult, QueryView,
+    RefGroup, SearchResult,
 };
 pub use watch::{Watcher, watch};
 
@@ -255,6 +256,59 @@ impl Core {
             &self.schema,
             self.index.block_backlinks(id)?.iter(),
         )
+    }
+
+    /// Runs the query block `block` (a ```` ```query ```` fence). Script errors are part of the
+    /// result, shown in the block.
+    pub fn query(&self, block: BlockKey) -> Result<QueryView> {
+        let b = self
+            .graph
+            .block(block)
+            .ok_or(ntpd_model::Error::NoBlock(block))?;
+        let Some((source, view)) = ntpd_query::parse_block(&b.content) else {
+            return Ok(QueryView {
+                view: None,
+                result: QueryResult::Error {
+                    message: "not a query block".into(),
+                },
+            });
+        };
+        let search = |text: &str| -> Vec<BlockKey> {
+            self.index
+                .search(text, 200)
+                .map(|hits| {
+                    hits.into_iter()
+                        .filter_map(|h| h.block.resolve(&self.graph))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let env = ntpd_query::Env {
+            graph: &self.graph,
+            schema: &self.schema,
+            this: Some(block),
+            search: &search,
+        };
+        let items = |refs: Vec<ntpd_query::ItemRef>| -> Vec<ItemView> {
+            refs.into_iter()
+                .filter_map(|r| views::item(&self.graph, &self.schema, r))
+                .collect()
+        };
+        let result = match ntpd_query::run(&env, &source, ntpd_query::Limits::default()) {
+            Ok(ntpd_query::Output::Items { items: refs }) => {
+                QueryResult::Items { items: items(refs) }
+            }
+            Ok(ntpd_query::Output::Groups { key, groups }) => QueryResult::Groups {
+                key,
+                groups: groups
+                    .into_iter()
+                    .map(|(k, refs)| (k, items(refs)))
+                    .collect(),
+            },
+            Ok(ntpd_query::Output::Text { text }) => QueryResult::Text { text },
+            Err(message) => QueryResult::Error { message },
+        };
+        Ok(QueryView { view, result })
     }
 
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchResult>> {
