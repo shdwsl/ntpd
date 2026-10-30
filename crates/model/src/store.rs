@@ -1,6 +1,8 @@
 //! Loading a graph directory and writing changed pages back.
 
-use crate::{BlockId, Frontmatter, Graph, Op, PageKey, PageKind, Position, TITLE, Tree, name_key, names};
+use crate::{
+    BlockId, Frontmatter, Graph, Op, PageKey, PageKind, Position, TITLE, Tree, name_key, names,
+};
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -37,7 +39,9 @@ struct PageFile {
 
 /// FNV-1a: stable across builds, unlike `DefaultHasher`.
 pub(crate) fn hash(text: &str) -> u64 {
-    text.bytes().fold(0xcbf29ce484222325, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
+    text.bytes().fold(0xcbf29ce484222325, |h, b| {
+        (h ^ b as u64).wrapping_mul(0x100000001b3)
+    })
 }
 
 #[derive(Debug, Default)]
@@ -68,15 +72,31 @@ impl Graph {
         Ok((g, warnings))
     }
 
-    fn load_file(&mut self, kind: PageKind, rel: PathBuf, text: &str, warnings: &mut Vec<LoadWarning>) {
+    fn load_file(
+        &mut self,
+        kind: PageKind,
+        rel: PathBuf,
+        text: &str,
+        warnings: &mut Vec<LoadWarning>,
+    ) {
         let mut file_warnings = Vec::new();
         let file = self.read_file(kind, &rel, text, None, &mut file_warnings);
         // A skipped file gets one warning saying why, not the details of its content.
-        let Some(file) = file else { return warnings.extend(file_warnings) };
+        let Some(file) = file else {
+            return warnings.extend(file_warnings);
+        };
         if let Some(other) = self.page_by_name(&file.name) {
             let other = self.pages[&other].path.clone().unwrap_or_default();
-            let message = format!("page name {:?} is taken by {}; file skipped", file.name, other.display());
-            warnings.push(LoadWarning { path: rel, line: 0, message });
+            let message = format!(
+                "page name {:?} is taken by {}; file skipped",
+                file.name,
+                other.display()
+            );
+            warnings.push(LoadWarning {
+                path: rel,
+                line: 0,
+                message,
+            });
             return;
         }
         warnings.extend(file_warnings);
@@ -91,7 +111,11 @@ impl Graph {
         };
         match self.apply(op) {
             Ok(_) => self.pages.get_mut(&page).expect("created").file_hash = Some(hash(text)),
-            Err(e) => warnings.push(LoadWarning { path: rel, line: 0, message: format!("not loaded: {e}") }),
+            Err(e) => warnings.push(LoadWarning {
+                path: rel,
+                line: 0,
+                message: format!("not loaded: {e}"),
+            }),
         }
     }
 
@@ -105,7 +129,13 @@ impl Graph {
         page: Option<PageKey>,
         warnings: &mut Vec<LoadWarning>,
     ) -> Option<PageFile> {
-        let mut warn = |line, message: String| warnings.push(LoadWarning { path: rel.to_owned(), line, message });
+        let mut warn = |line, message: String| {
+            warnings.push(LoadWarning {
+                path: rel.to_owned(),
+                line,
+                message,
+            })
+        };
         let parsed = ntpd_syntax::parse(text);
         for w in parsed.warnings {
             warn(w.line, format!("{:?}", w.kind));
@@ -121,15 +151,35 @@ impl Graph {
         if matches!(&frontmatter, Some(Frontmatter::Map(m)) if m.is_empty()) {
             frontmatter = None;
         }
-        let from_path = rel.strip_prefix(kind.dir()).ok().and_then(names::path_to_name);
-        let Some(name) = title.as_ref().and_then(|t| t.as_str()).or(from_path.as_deref()).map(str::to_owned) else {
-            warn(0, "no page name: file path isn't valid UTF-8; file skipped".into());
+        let from_path = rel
+            .strip_prefix(kind.dir())
+            .ok()
+            .and_then(names::path_to_name);
+        let Some(name) = title
+            .as_ref()
+            .and_then(|t| t.as_str())
+            .or(from_path.as_deref())
+            .map(str::to_owned)
+        else {
+            warn(
+                0,
+                "no page name: file path isn't valid UTF-8; file skipped".into(),
+            );
             return None;
         };
 
         let mut seen = HashSet::new();
-        let blocks = parsed.page.blocks.into_iter().map(|b| self.import(b, page, &mut seen, &mut warn)).collect();
-        Some(PageFile { name, frontmatter, blocks })
+        let blocks = parsed
+            .page
+            .blocks
+            .into_iter()
+            .map(|b| self.import(b, page, &mut seen, &mut warn))
+            .collect();
+        Some(PageFile {
+            name,
+            frontmatter,
+            blocks,
+        })
     }
 
     /// Gives parsed blocks keys; drops ids already used on another page.
@@ -141,10 +191,16 @@ impl Graph {
         warn: &mut impl FnMut(usize, String),
     ) -> Tree {
         let id = b.id.filter(|id| {
-            let elsewhere = self.ids.get(id).is_some_and(|k| Some(self.blocks[k].page) != page);
+            let elsewhere = self
+                .ids
+                .get(id)
+                .is_some_and(|k| Some(self.blocks[k].page) != page);
             let free = !elsewhere && seen.insert(id.clone());
             if !free {
-                warn(0, format!("block id {id} is used on another page; dropped here"));
+                warn(
+                    0,
+                    format!("block id {id} is used on another page; dropped here"),
+                );
             }
             free
         });
@@ -153,24 +209,39 @@ impl Graph {
             id,
             content: b.content,
             properties: b.properties,
-            children: b.children.into_iter().map(|c| self.import(c, page, seen, warn)).collect(),
+            children: b
+                .children
+                .into_iter()
+                .map(|c| self.import(c, page, seen, warn))
+                .collect(),
         }
     }
 
     /// Picks up a file changed outside the app (editor, `git pull`). Our own writes are
     /// recognized by hash and ignored. The change is one undo step, like any other.
     pub fn reload_file(&mut self, rel: &Path) -> io::Result<(Reload, Vec<LoadWarning>)> {
-        let root = self.root.clone().ok_or_else(|| io::Error::other("graph has no directory"))?;
+        let root = self
+            .root
+            .clone()
+            .ok_or_else(|| io::Error::other("graph has no directory"))?;
         let mut warnings = Vec::new();
         let kind = match rel.components().next().and_then(|c| c.as_os_str().to_str()) {
             Some("pages") => PageKind::Page,
             Some("journals") => PageKind::Journal,
             _ => return Ok((Reload::Ignored, warnings)),
         };
-        if names::path_to_name(rel).is_none() || rel.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')) {
+        if names::path_to_name(rel).is_none()
+            || rel
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+        {
             return Ok((Reload::Ignored, warnings));
         }
-        let existing = self.pages.iter().find(|(_, p)| p.path.as_deref() == Some(rel)).map(|(k, _)| *k);
+        let existing = self
+            .pages
+            .iter()
+            .find(|(_, p)| p.path.as_deref() == Some(rel))
+            .map(|(k, _)| *k);
 
         let text = match std::fs::read_to_string(root.join(rel)) {
             Ok(t) => Some(t),
@@ -185,7 +256,8 @@ impl Graph {
             if self.dirty.contains(&page) {
                 return Ok((Reload::Conflict(page), warnings));
             }
-            self.transact_external(vec![Op::DeletePage { page }]).expect("page exists");
+            self.transact_external(vec![Op::DeletePage { page }])
+                .expect("page exists");
             // The file is already gone; nothing to remove on save.
             self.orphaned.remove(rel);
             return Ok((Reload::Removed, warnings));
@@ -207,18 +279,41 @@ impl Graph {
         let page = match existing {
             Some(page) => {
                 if name_key(&file.name) != name_key(&self.pages[&page].name) {
-                    let message = format!("title changed to {:?}; renaming isn't supported yet, kept the old name", file.name);
-                    warnings.push(LoadWarning { path: rel.to_owned(), line: 0, message });
+                    let message = format!(
+                        "title changed to {:?}; renaming isn't supported yet, kept the old name",
+                        file.name
+                    );
+                    warnings.push(LoadWarning {
+                        path: rel.to_owned(),
+                        line: 0,
+                        message,
+                    });
                 }
-                let mut ops: Vec<Op> =
-                    self.pages[&page].roots.iter().map(|&block| Op::DeleteBlock { block }).collect();
-                ops.extend(file.blocks.into_iter().enumerate().map(|(index, tree)| Op::InsertBlock {
-                    at: Position { page, parent: None, index },
-                    tree,
+                let mut ops: Vec<Op> = self.pages[&page]
+                    .roots
+                    .iter()
+                    .map(|&block| Op::DeleteBlock { block })
+                    .collect();
+                ops.extend(file.blocks.into_iter().enumerate().map(|(index, tree)| {
+                    Op::InsertBlock {
+                        at: Position {
+                            page,
+                            parent: None,
+                            index,
+                        },
+                        tree,
+                    }
                 }));
-                ops.push(Op::SetFrontmatter { page, frontmatter: file.frontmatter });
+                ops.push(Op::SetFrontmatter {
+                    page,
+                    frontmatter: file.frontmatter,
+                });
                 if let Err(e) = self.transact_external(ops) {
-                    warnings.push(LoadWarning { path: rel.to_owned(), line: 0, message: format!("not reloaded: {e}") });
+                    warnings.push(LoadWarning {
+                        path: rel.to_owned(),
+                        line: 0,
+                        message: format!("not reloaded: {e}"),
+                    });
                     return Ok((Reload::Ignored, warnings));
                 }
                 page
@@ -226,8 +321,16 @@ impl Graph {
             None => {
                 if let Some(other) = self.page_by_name(&file.name) {
                     let other = self.pages[&other].path.clone().unwrap_or_default();
-                    let message = format!("page name {:?} is taken by {}; file skipped", file.name, other.display());
-                    warnings.push(LoadWarning { path: rel.to_owned(), line: 0, message });
+                    let message = format!(
+                        "page name {:?} is taken by {}; file skipped",
+                        file.name,
+                        other.display()
+                    );
+                    warnings.push(LoadWarning {
+                        path: rel.to_owned(),
+                        line: 0,
+                        message,
+                    });
                     return Ok((Reload::Ignored, warnings));
                 }
                 let page = self.new_page_key();
@@ -240,7 +343,11 @@ impl Graph {
                     path: Some(rel.to_owned()),
                 };
                 if let Err(e) = self.transact_external(vec![op]) {
-                    warnings.push(LoadWarning { path: rel.to_owned(), line: 0, message: format!("not loaded: {e}") });
+                    warnings.push(LoadWarning {
+                        path: rel.to_owned(),
+                        line: 0,
+                        message: format!("not loaded: {e}"),
+                    });
                     return Ok((Reload::Ignored, warnings));
                 }
                 page
@@ -264,9 +371,17 @@ impl Graph {
 
     /// Writes changed pages and removes files of deleted ones. Empty pages have no file.
     pub fn save(&mut self) -> io::Result<SaveReport> {
-        let root = self.root.clone().ok_or_else(|| io::Error::other("graph has no directory"))?;
+        let root = self
+            .root
+            .clone()
+            .ok_or_else(|| io::Error::other("graph has no directory"))?;
         let mut report = SaveReport::default();
-        let mut dirty: Vec<_> = self.dirty.iter().copied().filter(|k| self.pages.contains_key(k)).collect();
+        let mut dirty: Vec<_> = self
+            .dirty
+            .iter()
+            .copied()
+            .filter(|k| self.pages.contains_key(k))
+            .collect();
         dirty.sort();
         self.dirty.retain(|k| self.pages.contains_key(k));
         for &key in &dirty {
@@ -278,7 +393,10 @@ impl Graph {
 
         // Bookkeeping is cleared per file, so after an I/O error the rest is retried next time.
         // A file that a page is about to be written to (e.g. a rename undone) is just overwritten.
-        let targets: HashSet<PathBuf> = dirty.iter().filter_map(|k| self.pages[k].path.clone()).collect();
+        let targets: HashSet<PathBuf> = dirty
+            .iter()
+            .filter_map(|k| self.pages[k].path.clone())
+            .collect();
         let orphaned: Vec<_> = self.orphaned.iter().cloned().collect();
         for rel in orphaned {
             if !targets.contains(&rel) && remove(&root, &rel)? {
@@ -342,7 +460,10 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
     };
     for e in entries {
         let path = e?.path();
-        if path.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')) {
+        if path
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+        {
             continue;
         }
         if path.is_dir() {

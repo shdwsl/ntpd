@@ -6,22 +6,41 @@ use ntpd_model::{Graph, Op, edit::Edit};
 use ntpd_syntax::RefKind;
 
 pub(crate) fn rename(g: &Graph, index: &Index, from: &str, to: &str) -> Result<Edit> {
-    let page = g.page_by_name(from).ok_or_else(|| Error::NoPage(from.to_owned()))?;
+    let page = g
+        .page_by_name(from)
+        .ok_or_else(|| Error::NoPage(from.to_owned()))?;
     let old_name = g.page(page).expect("exists").name.clone();
     let to = to.trim();
-    let mut ops = vec![Op::RenamePage { page, name: to.to_owned() }];
+    let mut ops = vec![Op::RenamePage {
+        page,
+        name: to.to_owned(),
+    }];
 
-    let mut blocks: Vec<_> = index.backlinks(&old_name)?.iter().filter_map(|r| r.resolve(g)).collect();
+    let mut blocks: Vec<_> = index
+        .backlinks(&old_name)?
+        .iter()
+        .filter_map(|r| r.resolve(g))
+        .collect();
     blocks.dedup();
     for key in blocks {
         let b = g.block(key).expect("resolved");
         let content = rewrite(&b.content, &old_name, to);
         if content != b.content {
-            ops.push(Op::SetContent { block: key, content });
+            ops.push(Op::SetContent {
+                block: key,
+                content,
+            });
         }
-        let properties: Vec<_> = b.properties.iter().map(|(k, v)| (k.clone(), rewrite(v, &old_name, to))).collect();
+        let properties: Vec<_> = b
+            .properties
+            .iter()
+            .map(|(k, v)| (k.clone(), rewrite(v, &old_name, to)))
+            .collect();
         if properties != b.properties {
-            ops.push(Op::SetProperties { block: key, properties });
+            ops.push(Op::SetProperties {
+                block: key,
+                properties,
+            });
         }
     }
     Ok(Edit { ops, focus: None })
@@ -60,7 +79,11 @@ mod tests {
     #[test]
     fn rewrites_all_forms() {
         assert_eq!(
-            rewrite("see [[Dune]], #dune and #[[DUNE]] but not `[[Dune]]` or [[Dune 2]]", "dune", "Dune Messiah"),
+            rewrite(
+                "see [[Dune]], #dune and #[[DUNE]] but not `[[Dune]]` or [[Dune 2]]",
+                "dune",
+                "Dune Messiah"
+            ),
             "see [[Dune Messiah]], #[[Dune Messiah]] and #[[Dune Messiah]] but not `[[Dune]]` or [[Dune 2]]"
         );
         assert_eq!(rewrite("#old.", "old", "new"), "#new.");

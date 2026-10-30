@@ -1,0 +1,17 @@
+[package]
+name = "ntpd-schema"
+version.workspace = true
+edition.workspace = true
+description = "ntpd types: type and property definitions from page frontmatter, inheritance, objects"
+
+[lib]
+name = "ntpd_schema"
+
+[dependencies]
+ntpd-model = { path = "../model" }
+ntpd-syntax.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+serde_json.workspace = true

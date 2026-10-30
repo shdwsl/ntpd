@@ -10,7 +10,11 @@ fn main() {
         for p in 0..2000 {
             let mut s = String::new();
             for b in 0..50 {
-                s.push_str(&format!("- block {b} of page {p} links [[page {}]] #tag{}\n  - nested text {b}\n", (p * 7 + b) % 2000, b % 10));
+                s.push_str(&format!(
+                    "- block {b} of page {p} links [[page {}]] #tag{}\n  - nested text {b}\n",
+                    (p * 7 + b) % 2000,
+                    b % 10
+                ));
             }
             std::fs::write(root.join(format!("pages/page {p}.md")), s).unwrap();
         }

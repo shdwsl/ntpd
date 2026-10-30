@@ -102,7 +102,9 @@ impl Index {
     }
 
     fn init(db: Connection) -> Result<Self> {
-        db.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
+        db.execute_batch(
+            "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;",
+        )?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if version != SCHEMA_VERSION {
             // A cache: on any schema change, start over.
@@ -125,7 +127,11 @@ impl Index {
         for (key, page) in g.pages() {
             let name_key = name_key(&page.name);
             let indexed: Option<i64> = tx
-                .query_row("SELECT hash FROM pages WHERE name_key = ?", [&name_key], |r| r.get(0))
+                .query_row(
+                    "SELECT hash FROM pages WHERE name_key = ?",
+                    [&name_key],
+                    |r| r.get(0),
+                )
                 .optional()?;
             if indexed != Some(page_hash(g, key)? as i64) {
                 index_page(&tx, g, key)?;
@@ -133,8 +139,10 @@ impl Index {
             }
             live.insert(name_key);
         }
-        let all: Vec<String> =
-            tx.prepare("SELECT name_key FROM pages")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        let all: Vec<String> = tx
+            .prepare("SELECT name_key FROM pages")?
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
         for n in all.iter().filter(|n| !live.contains(*n)) {
             remove_page(&tx, n)?;
             stats.removed += 1;
@@ -182,7 +190,12 @@ impl Index {
              ORDER BY p.name_key, b.pos"
         );
         let mut stmt = self.db.prepare(&sql)?;
-        let rows = stmt.query_map([target], |r| Ok(BlockRef { page: r.get(0)?, pos: r.get::<_, i64>(1)? as usize }))?;
+        let rows = stmt.query_map([target], |r| {
+            Ok(BlockRef {
+                page: r.get(0)?,
+                pos: r.get::<_, i64>(1)? as usize,
+            })
+        })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
@@ -198,7 +211,9 @@ impl Index {
 
     /// Full-text search over block content; every word must match (as a prefix).
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
-        let Some(fts) = fts_query(query) else { return Ok(vec![]) };
+        let Some(fts) = fts_query(query) else {
+            return Ok(vec![]);
+        };
         let mut stmt = self.db.prepare(
             "SELECT p.name, b.pos, snippet(blocks_fts, 0, char(1), char(2), '…', 16)
              FROM blocks_fts f JOIN blocks b ON b.id = f.rowid JOIN pages p ON p.id = b.page
@@ -206,7 +221,10 @@ impl Index {
         )?;
         let rows = stmt.query_map(params![fts, limit as i64], |r| {
             Ok(SearchHit {
-                block: BlockRef { page: r.get(0)?, pos: r.get::<_, i64>(1)? as usize },
+                block: BlockRef {
+                    page: r.get(0)?,
+                    pos: r.get::<_, i64>(1)? as usize,
+                },
                 snippet: split_snippet(&r.get::<_, String>(2)?),
             })
         })?;
@@ -217,7 +235,12 @@ impl Index {
     /// For `[[` autocomplete and page search.
     pub fn find_pages(&self, query: &str, limit: usize) -> Result<Vec<String>> {
         let q = name_key(query);
-        let like = format!("%{}%", q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+        let like = format!(
+            "%{}%",
+            q.replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_")
+        );
         let mut stmt = self.db.prepare(
             "SELECT name FROM pages WHERE name_key LIKE ?1 ESCAPE '\\'
              ORDER BY instr(name_key, ?2) != 1, length(name_key), name_key LIMIT ?3",
@@ -242,23 +265,34 @@ fn index_page(tx: &rusqlite::Transaction, g: &Graph, key: PageKey) -> Result<()>
     let page_id = tx.last_insert_rowid();
 
     let order = g.blocks_in_order(key)?;
-    let pos_of: std::collections::HashMap<BlockKey, usize> = order.iter().enumerate().map(|(i, &k)| (k, i)).collect();
+    let pos_of: std::collections::HashMap<BlockKey, usize> =
+        order.iter().enumerate().map(|(i, &k)| (k, i)).collect();
     let mut insert_block = tx.prepare_cached(
         "INSERT INTO blocks (page, pos, parent_pos, short_id, content) VALUES (?, ?, ?, ?, ?)",
     )?;
-    let mut insert_fts = tx.prepare_cached("INSERT INTO blocks_fts (rowid, content) VALUES (?, ?)")?;
-    let mut insert_prop = tx.prepare_cached("INSERT INTO properties (block, key, value) VALUES (?, ?, ?)")?;
-    let mut insert_ref = tx.prepare_cached("INSERT INTO refs (block, kind, target) VALUES (?, ?, ?)")?;
+    let mut insert_fts =
+        tx.prepare_cached("INSERT INTO blocks_fts (rowid, content) VALUES (?, ?)")?;
+    let mut insert_prop =
+        tx.prepare_cached("INSERT INTO properties (block, key, value) VALUES (?, ?, ?)")?;
+    let mut insert_ref =
+        tx.prepare_cached("INSERT INTO refs (block, kind, target) VALUES (?, ?, ?)")?;
     for (pos, &k) in order.iter().enumerate() {
         let b = g.block(k).expect("listed");
         let parent_pos = b.parent.map(|p| pos_of[&p] as i64);
-        insert_block.execute(params![page_id, pos as i64, parent_pos, b.id.as_ref().map(|i| i.as_str()), b.content])?;
+        insert_block.execute(params![
+            page_id,
+            pos as i64,
+            parent_pos,
+            b.id.as_ref().map(|i| i.as_str()),
+            b.content
+        ])?;
         let id = tx.last_insert_rowid();
         insert_fts.execute(params![id, b.content])?;
         for (key, value) in &b.properties {
             insert_prop.execute(params![id, key, value])?;
         }
-        let texts = std::iter::once(b.content.as_str()).chain(b.properties.iter().map(|(_, v)| v.as_str()));
+        let texts =
+            std::iter::once(b.content.as_str()).chain(b.properties.iter().map(|(_, v)| v.as_str()));
         for r in texts.flat_map(ntpd_syntax::refs) {
             let (kind, target) = match r.kind {
                 RefKind::Page => ("page", name_key(r.target)),
@@ -287,7 +321,9 @@ fn page_hash(g: &Graph, key: PageKey) -> Result<u64> {
     let text = ntpd_syntax::serialize(&g.page_to_syntax(key)?);
     let input = format!("{}\0{:?}\0{text}", page.name, page.kind);
     // FNV-1a; SQLite integers are signed, so the top bit is dropped.
-    let h = input.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+    let h = input.bytes().fold(0xcbf29ce484222325u64, |h, b| {
+        (h ^ b as u64).wrapping_mul(0x100000001b3)
+    });
     Ok(h >> 1)
 }
 
@@ -297,7 +333,10 @@ fn name_key(name: &str) -> String {
 
 /// Words as quoted FTS5 prefix terms, so user input can't form FTS syntax.
 fn fts_query(query: &str) -> Option<String> {
-    let terms: Vec<String> = query.split_whitespace().map(|w| format!("\"{}\"*", w.replace('"', "\"\""))).collect();
+    let terms: Vec<String> = query
+        .split_whitespace()
+        .map(|w| format!("\"{}\"*", w.replace('"', "\"\"")))
+        .collect();
     (!terms.is_empty()).then(|| terms.join(" "))
 }
 

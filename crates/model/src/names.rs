@@ -12,7 +12,10 @@ const MAX_SEGMENT: usize = 200;
 pub fn name_to_path(name: &str) -> PathBuf {
     let mut parts: Vec<String> = name.split('/').map(segment).collect();
     // Not `set_extension`: it would replace the `.0` of `v1.0`.
-    parts.last_mut().expect("split yields a part").push_str(".md");
+    parts
+        .last_mut()
+        .expect("split yields a part")
+        .push_str(".md");
     parts.iter().collect()
 }
 
@@ -35,11 +38,16 @@ pub fn path_to_name(rel: &Path) -> Option<String> {
 fn segment(s: &str) -> String {
     let kept: String = s
         .chars()
-        .filter(|&c| !matches!(c, '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') && !c.is_control())
+        .filter(|&c| {
+            !matches!(c, '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') && !c.is_control()
+        })
         .collect();
     let mut out = kept.split_whitespace().collect::<Vec<_>>().join(" ");
     // Hidden files; Windows drops trailing dots and spaces.
-    out = out.trim_start_matches('.').trim_end_matches(['.', ' ']).to_owned();
+    out = out
+        .trim_start_matches('.')
+        .trim_end_matches(['.', ' '])
+        .to_owned();
     if out.len() > MAX_SEGMENT {
         let mut end = MAX_SEGMENT;
         while !out.is_char_boundary(end) {
@@ -51,7 +59,11 @@ fn segment(s: &str) -> String {
     if out.is_empty() {
         out.push('_');
     }
-    let base = out.split('.').next().unwrap_or_default().to_ascii_lowercase();
+    let base = out
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     let reserved = matches!(base.as_str(), "con" | "prn" | "aux" | "nul")
         || (base.len() == 4
             && (base.starts_with("com") || base.starts_with("lpt"))
@@ -92,7 +104,10 @@ mod tests {
         for name in ["Dune", "Projects/ntpd", "v1.0", "100%"] {
             assert_eq!(path_to_name(&name_to_path(name)).as_deref(), Some(name));
         }
-        assert_eq!(path_to_name(Path::new("What Why.md")).as_deref(), Some("What Why"));
+        assert_eq!(
+            path_to_name(Path::new("What Why.md")).as_deref(),
+            Some("What Why")
+        );
         assert_eq!(path_to_name(Path::new("notes.txt")), None);
     }
 }

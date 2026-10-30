@@ -3,7 +3,10 @@
 
 mod appearance;
 
-use ntpd_api::{BlockId, BlockView, Core, EditCmd, Outcome, PageSummary, PageView, RefGroup, SearchResult, Watcher};
+use ntpd_api::{
+    BlockId, BlockView, Core, EditCmd, Outcome, PageSummary, PageView, RefGroup, SearchResult,
+    Watcher,
+};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -47,14 +50,21 @@ struct GraphChanged {
 /// Opens a graph folder. Without a path: `NTPD_GRAPH`, then the last opened graph.
 /// Returns `None` if there is nothing to open (the UI then asks for a folder).
 #[tauri::command]
-async fn open_graph(app: AppHandle, state: State<'_, App>, path: Option<String>) -> Res<Option<GraphInfo>> {
+async fn open_graph(
+    app: AppHandle,
+    state: State<'_, App>,
+    path: Option<String>,
+) -> Res<Option<GraphInfo>> {
     let last = last_graph_file(&app);
     let path = match path {
         Some(p) => PathBuf::from(p),
         None => match std::env::var_os("NTPD_GRAPH")
             .map(PathBuf::from)
-            .or_else(|| last.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).map(|s| PathBuf::from(s.trim())))
-        {
+            .or_else(|| {
+                last.as_ref()
+                    .and_then(|f| std::fs::read_to_string(f).ok())
+                    .map(|s| PathBuf::from(s.trim()))
+            }) {
             Some(p) if p.is_dir() => p,
             _ => return Ok(None),
         },
@@ -69,7 +79,9 @@ async fn open_graph(app: AppHandle, state: State<'_, App>, path: Option<String>)
     let (core, warnings) = Core::open(&path).map_err(err)?;
     let root = core.root().display().to_string();
     // Images in notes can show files from the graph's assets folder, and nothing else.
-    let _ = app.asset_protocol_scope().allow_directory(core.root().join("assets"), true);
+    let _ = app
+        .asset_protocol_scope()
+        .allow_directory(core.root().join("assets"), true);
     *state.core.lock().unwrap() = Some(core);
     if let Some(f) = last {
         let _ = std::fs::create_dir_all(f.parent().expect("config dir"));
@@ -85,7 +97,11 @@ async fn open_graph(app: AppHandle, state: State<'_, App>, path: Option<String>)
             Ok(r) if !(r.changed.is_empty() && r.removed.is_empty() && r.conflicts.is_empty()) => {
                 let _ = handle.emit(
                     "graph-changed",
-                    GraphChanged { changed: r.changed, removed: r.removed, conflicts: r.conflicts },
+                    GraphChanged {
+                        changed: r.changed,
+                        removed: r.removed,
+                        conflicts: r.conflicts,
+                    },
                 );
             }
             Ok(_) => {}
@@ -95,12 +111,18 @@ async fn open_graph(app: AppHandle, state: State<'_, App>, path: Option<String>)
     .map_err(err)?;
     *state.watcher.lock().unwrap() = Some(watcher);
 
-    let warnings = warnings.iter().map(|w| format!("{}:{}: {}", w.path.display(), w.line, w.message)).collect();
+    let warnings = warnings
+        .iter()
+        .map(|w| format!("{}:{}: {}", w.path.display(), w.line, w.message))
+        .collect();
     Ok(Some(GraphInfo { root, warnings }))
 }
 
 fn last_graph_file(app: &AppHandle) -> Option<PathBuf> {
-    app.path().app_config_dir().ok().map(|d| d.join("last-graph"))
+    app.path()
+        .app_config_dir()
+        .ok()
+        .map(|d| d.join("last-graph"))
 }
 
 #[tauri::command]
@@ -118,6 +140,12 @@ async fn journal_name(state: State<'_, App>, date: Option<String>) -> Res<String
     state.with(|c| c.journal_name(date.as_deref()))
 }
 
+/// Types and property definitions (`ntpd_schema::Schema`).
+#[tauri::command]
+async fn schema(state: State<'_, App>) -> Res<serde_json::Value> {
+    state.with(|c| Ok(serde_json::to_value(c.schema()).expect("schema serializes")))
+}
+
 #[tauri::command]
 async fn backlinks(state: State<'_, App>, name: String) -> Res<Vec<RefGroup>> {
     state.with(|c| c.backlinks(&name))
@@ -125,7 +153,9 @@ async fn backlinks(state: State<'_, App>, name: String) -> Res<Vec<RefGroup>> {
 
 #[tauri::command]
 async fn block_by_id(state: State<'_, App>, id: String) -> Res<Option<(String, BlockView)>> {
-    let Some(id) = BlockId::new(&id) else { return Ok(None) };
+    let Some(id) = BlockId::new(&id) else {
+        return Ok(None);
+    };
     state.with(|c| c.block_by_id(&id))
 }
 
@@ -199,6 +229,7 @@ pub fn run() {
             page,
             journal_name,
             backlinks,
+            schema,
             block_by_id,
             search,
             find_pages,

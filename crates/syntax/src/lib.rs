@@ -74,7 +74,9 @@ impl BlockId {
     }
 
     pub fn is_valid(s: &str) -> bool {
-        s.len() == Self::LEN && s.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_lowercase())
+        s.len() == Self::LEN
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase())
     }
 
     pub fn as_str(&self) -> &str {

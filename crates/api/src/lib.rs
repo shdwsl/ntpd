@@ -11,11 +11,15 @@ mod watch;
 
 pub use ntpd_model::edit::Placement;
 pub use ntpd_model::{BlockId, BlockKey, LoadWarning, PageKind, SaveReport};
-pub use views::{BlockView, FileReport, Focus, Outcome, PageSummary, PageView, RefGroup, SearchResult};
+pub use ntpd_schema::{PropSpec, PropType, Schema, TypeDef};
+pub use views::{
+    BlockView, FileReport, Focus, Outcome, PageSummary, PageView, RefGroup, SearchResult,
+};
 pub use watch::{Watcher, watch};
 
 use ntpd_index::Index;
-use ntpd_model::{Graph, Op, Position, Tree, edit};
+use ntpd_model::{Frontmatter, Graph, Op, Position, Tree, edit};
+use ntpd_syntax::{Mapping, Value};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -37,6 +41,8 @@ pub enum Error {
     NoPage(String),
     #[error("invalid date {0:?}")]
     BadDate(String),
+    #[error("frontmatter must be a YAML mapping: {0}")]
+    BadFrontmatter(String),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -45,31 +51,88 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum EditCmd {
-    CreatePage { name: String },
-    DeletePage { name: String },
+    CreatePage {
+        name: String,
+    },
+    DeletePage {
+        name: String,
+    },
     /// New block at the end of the page; creates the page if needed (a journal if the
     /// name is a date).
-    Append { page: String, content: String },
-    InsertAfter { block: BlockKey, content: String },
-    InsertBefore { block: BlockKey, content: String },
+    Append {
+        page: String,
+        content: String,
+    },
+    InsertAfter {
+        block: BlockKey,
+        content: String,
+    },
+    InsertBefore {
+        block: BlockKey,
+        content: String,
+    },
     /// Drag and drop.
-    Move { block: BlockKey, target: BlockKey, placement: edit::Placement },
-    Split { block: BlockKey, at: usize },
-    Indent { block: BlockKey },
-    Outdent { block: BlockKey },
-    MoveUp { block: BlockKey },
-    MoveDown { block: BlockKey },
-    Join { block: BlockKey },
-    Delete { blocks: Vec<BlockKey> },
-    SetContent { block: BlockKey, content: String },
-    SetProperties { block: BlockKey, properties: Vec<(String, String)> },
+    Move {
+        block: BlockKey,
+        target: BlockKey,
+        placement: edit::Placement,
+    },
+    Split {
+        block: BlockKey,
+        at: usize,
+    },
+    Indent {
+        block: BlockKey,
+    },
+    Outdent {
+        block: BlockKey,
+    },
+    MoveUp {
+        block: BlockKey,
+    },
+    MoveDown {
+        block: BlockKey,
+    },
+    Join {
+        block: BlockKey,
+    },
+    Delete {
+        blocks: Vec<BlockKey>,
+    },
+    SetContent {
+        block: BlockKey,
+        content: String,
+    },
+    SetProperties {
+        block: BlockKey,
+        properties: Vec<(String, String)>,
+    },
     /// Gives the block an id (for `((id))`), returned in [`Outcome::block_id`].
-    RefBlock { block: BlockKey },
+    RefBlock {
+        block: BlockKey,
+    },
     /// Renames the page and rewrites references to it.
-    RenamePage { from: String, to: String },
+    RenamePage {
+        from: String,
+        to: String,
+    },
+    /// Replaces the page's frontmatter (YAML text; empty removes it). Creates the page if needed.
+    SetFrontmatter {
+        page: String,
+        frontmatter: String,
+    },
+    /// Sets one frontmatter key (`None` removes it). The value is read as a YAML scalar, so
+    /// `1965` stays a number; `tags` takes a comma-separated list.
+    SetPageProperty {
+        page: String,
+        key: String,
+        value: Option<String>,
+    },
     /// Several commands as one undo step, each seeing the result of the previous ones
     /// (e.g. indenting a selection). Stops at the first error; earlier ones stay applied.
-    Batch { cmds: Vec<EditCmd> },
+    Batch {
+        cmds: Vec<EditCmd>,
+    },
 }
 
 pub struct Core {
@@ -80,6 +143,8 @@ pub struct Core {
     /// Block being typed in, when, and its undo group.
     typing: Option<(BlockKey, Instant, u64)>,
     next_group: u64,
+    /// Rebuilt after every change (cheap: only frontmatter is read).
+    schema: Schema,
 }
 
 impl Core {
@@ -95,13 +160,26 @@ impl Core {
         }
         let mut index = Index::open(&ntpd.join("cache.db"))?;
         index.sync(&graph)?;
-        let mut core = Self { graph, index, dirty_since: None, typing: None, next_group: 1 };
+        let schema = Schema::build(&graph);
+        let mut core = Self {
+            graph,
+            index,
+            dirty_since: None,
+            typing: None,
+            next_group: 1,
+            schema,
+        };
         core.graph.take_changes();
         Ok((core, warnings))
     }
 
     pub fn graph(&self) -> &Graph {
         &self.graph
+    }
+
+    /// Types and property definitions of the graph.
+    pub fn schema(&self) -> &Schema {
+        &self.schema
     }
 
     pub fn root(&self) -> &Path {
@@ -111,8 +189,14 @@ impl Core {
     // --- queries ---
 
     pub fn pages(&self) -> Vec<PageSummary> {
-        let mut out: Vec<_> =
-            self.graph.pages().map(|(_, p)| PageSummary { name: p.name.clone(), kind: p.kind }).collect();
+        let mut out: Vec<_> = self
+            .graph
+            .pages()
+            .map(|(_, p)| PageSummary {
+                name: p.name.clone(),
+                kind: p.kind,
+            })
+            .collect();
         out.sort_by_key(|p| p.name.to_lowercase());
         out
     }
@@ -120,15 +204,24 @@ impl Core {
     /// The page by name; a page that doesn't exist yet is shown empty (`exists: false`).
     pub fn page(&self, name: &str) -> Result<PageView> {
         match self.graph.page_by_name(name) {
-            Some(key) => views::page(&self.graph, key),
-            None => Ok(PageView { name: name.trim().to_owned(), kind: kind_for(name), exists: false, blocks: vec![] }),
+            Some(key) => views::page(&self.graph, &self.schema, key),
+            None => Ok(PageView {
+                name: name.trim().to_owned(),
+                kind: kind_for(name),
+                exists: false,
+                blocks: vec![],
+                types: vec![],
+                properties: vec![],
+            }),
         }
     }
 
     /// Name of the journal page for a date (`YYYY-MM-DD`), today if `None`.
     pub fn journal_name(&self, date: Option<&str>) -> Result<String> {
         let date = match date {
-            Some(d) => d.parse::<jiff::civil::Date>().map_err(|_| Error::BadDate(d.to_owned()))?,
+            Some(d) => d
+                .parse::<jiff::civil::Date>()
+                .map_err(|_| Error::BadDate(d.to_owned()))?,
             None => jiff::Zoned::now().date(),
         };
         Ok(date.to_string())
@@ -138,19 +231,30 @@ impl Core {
     pub fn backlinks(&self, name: &str) -> Result<Vec<RefGroup>> {
         let refs = self.index.backlinks(name)?;
         let own = self.graph.page_by_name(name);
-        views::ref_groups(&self.graph, refs.iter().filter(|r| self.graph.page_by_name(&r.page) != own))
+        views::ref_groups(
+            &self.graph,
+            &self.schema,
+            refs.iter()
+                .filter(|r| self.graph.page_by_name(&r.page) != own),
+        )
     }
 
     /// The block with this id and the name of its page — for showing `((id))`.
     pub fn block_by_id(&self, id: &BlockId) -> Result<Option<(String, BlockView)>> {
-        let Some(key) = self.graph.block_by_id(id) else { return Ok(None) };
+        let Some(key) = self.graph.block_by_id(id) else {
+            return Ok(None);
+        };
         let page = self.graph.block(key).expect("indexed").page;
         let name = self.graph.page(page).expect("exists").name.clone();
-        Ok(Some((name, views::block(&self.graph, key)?)))
+        Ok(Some((name, views::block(&self.graph, &self.schema, key)?)))
     }
 
     pub fn block_backlinks(&self, id: &BlockId) -> Result<Vec<RefGroup>> {
-        views::ref_groups(&self.graph, self.index.block_backlinks(id)?.iter())
+        views::ref_groups(
+            &self.graph,
+            &self.schema,
+            self.index.block_backlinks(id)?.iter(),
+        )
     }
 
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchResult>> {
@@ -159,7 +263,11 @@ impl Core {
             .search(query, limit)?
             .into_iter()
             .filter_map(|h| {
-                Some(SearchResult { block: h.block.resolve(&self.graph)?, page: h.block.page, snippet: h.snippet })
+                Some(SearchResult {
+                    block: h.block.resolve(&self.graph)?,
+                    page: h.block.page,
+                    snippet: h.snippet,
+                })
             })
             .collect())
     }
@@ -200,7 +308,12 @@ impl Core {
     }
 
     /// `forced_group` puts the command into that undo step.
-    fn run_grouped(&mut self, cmd: EditCmd, now: Instant, forced_group: Option<u64>) -> Result<Outcome> {
+    fn run_grouped(
+        &mut self,
+        cmd: EditCmd,
+        now: Instant,
+        forced_group: Option<u64>,
+    ) -> Result<Outcome> {
         let g = &self.graph;
         let mut group = None;
         let mut block_id = None;
@@ -208,7 +321,10 @@ impl Core {
             EditCmd::CreatePage { name } => edit::create_page(g, &name, kind_for(&name))?.1,
             EditCmd::DeletePage { name } => {
                 let page = g.page_by_name(&name).ok_or(Error::NoPage(name))?;
-                edit::Edit { ops: vec![Op::DeletePage { page }], focus: None }
+                edit::Edit {
+                    ops: vec![Op::DeletePage { page }],
+                    focus: None,
+                }
             }
             EditCmd::Append { page, content } => match g.page_by_name(&page) {
                 Some(p) => edit::append(g, p, &content)?,
@@ -216,16 +332,30 @@ impl Core {
                     let (p, mut e) = edit::create_page(g, &page, kind_for(&page))?;
                     let key = g.new_block_key();
                     let tree = Tree::leaf(key, content.as_str());
-                    e.ops.push(Op::InsertBlock { at: Position { page: p, parent: None, index: 0 }, tree });
+                    e.ops.push(Op::InsertBlock {
+                        at: Position {
+                            page: p,
+                            parent: None,
+                            index: 0,
+                        },
+                        tree,
+                    });
                     e.focus = Some((key, content.len()));
                     e
                 }
             },
             EditCmd::InsertAfter { block, content } => edit::insert_after(g, block, &content)?,
             EditCmd::InsertBefore { block, content } => edit::insert_before(g, block, &content)?,
-            EditCmd::Move { block, target, placement } => edit::move_to(g, block, target, placement)?,
+            EditCmd::Move {
+                block,
+                target,
+                placement,
+            } => edit::move_to(g, block, target, placement)?,
             EditCmd::Split { block, at } => {
-                let content = &g.block(block).ok_or(ntpd_model::Error::NoBlock(block))?.content;
+                let content = &g
+                    .block(block)
+                    .ok_or(ntpd_model::Error::NoBlock(block))?
+                    .content;
                 edit::split(g, block, utf16_to_byte(content, at))?
             }
             EditCmd::Indent { block } => edit::indent(g, block)?,
@@ -236,28 +366,87 @@ impl Core {
             EditCmd::Delete { blocks } => edit::delete(g, &blocks)?,
             EditCmd::SetContent { block, content } => {
                 group = Some(match self.typing {
-                    Some((b, at, grp)) if b == block && now.duration_since(at) < TYPING_GROUP => grp,
+                    Some((b, at, grp)) if b == block && now.duration_since(at) < TYPING_GROUP => {
+                        grp
+                    }
                     _ => {
                         self.next_group += 1;
                         self.next_group
                     }
                 });
-                edit::Edit { ops: vec![Op::SetContent { block, content }], focus: None }
+                edit::Edit {
+                    ops: vec![Op::SetContent { block, content }],
+                    focus: None,
+                }
             }
-            EditCmd::SetProperties { block, properties } => {
-                edit::Edit { ops: vec![Op::SetProperties { block, properties }], focus: None }
-            }
+            EditCmd::SetProperties { block, properties } => edit::Edit {
+                ops: vec![Op::SetProperties { block, properties }],
+                focus: None,
+            },
             EditCmd::RefBlock { block } => {
                 let (id, op) = g.ensure_id(block)?;
                 block_id = Some(id);
-                edit::Edit { ops: op.into_iter().collect(), focus: None }
+                edit::Edit {
+                    ops: op.into_iter().collect(),
+                    focus: None,
+                }
             }
             EditCmd::RenamePage { from, to } => rename::rename(g, &self.index, &from, &to)?,
+            EditCmd::SetFrontmatter { page, frontmatter } => {
+                let fm = if frontmatter.trim().is_empty() {
+                    None
+                } else {
+                    match serde_yaml_ng::from_str::<Value>(&frontmatter) {
+                        Ok(Value::Mapping(m)) => Some(Frontmatter::Map(m)),
+                        Ok(_) => return Err(Error::BadFrontmatter("not a mapping".into())),
+                        Err(e) => return Err(Error::BadFrontmatter(e.to_string())),
+                    }
+                };
+                set_frontmatter(g, &page, fm)?
+            }
+            EditCmd::SetPageProperty { page, key, value } => {
+                let mut m = match g
+                    .page_by_name(&page)
+                    .and_then(|p| g.page(p))
+                    .and_then(|p| p.frontmatter.clone())
+                {
+                    Some(Frontmatter::Map(m)) => m,
+                    Some(Frontmatter::Raw(_)) => {
+                        return Err(Error::BadFrontmatter("it isn't a mapping".into()));
+                    }
+                    None => Mapping::new(),
+                };
+                match value {
+                    None => {
+                        m.remove(key.as_str());
+                    }
+                    Some(v) => {
+                        let value = if key == "tags" {
+                            Value::Sequence(
+                                v.split(',')
+                                    .map(|t| t.trim())
+                                    .filter(|t| !t.is_empty())
+                                    .map(Value::from)
+                                    .collect(),
+                            )
+                        } else {
+                            match serde_yaml_ng::from_str::<Value>(&v) {
+                                Ok(x @ (Value::Number(_) | Value::Bool(_))) => x,
+                                _ => Value::String(v),
+                            }
+                        };
+                        m.insert(Value::String(key), value);
+                    }
+                }
+                set_frontmatter(g, &page, (!m.is_empty()).then_some(Frontmatter::Map(m)))?
+            }
             EditCmd::Batch { cmds } => return self.run_at(EditCmd::Batch { cmds }, now),
         };
         let group = forced_group.or(group);
         let typing = match (group, &e.ops[..]) {
-            (Some(grp), [Op::SetContent { block, .. }]) if forced_group.is_none() => Some((*block, now, grp)),
+            (Some(grp), [Op::SetContent { block, .. }]) if forced_group.is_none() => {
+                Some((*block, now, grp))
+            }
             _ => None,
         };
         self.graph.transact_grouped(e.ops, group)?;
@@ -315,7 +504,9 @@ impl Core {
             let (r, warnings) = self.graph.reload_file(rel)?;
             report.warnings.extend(warnings);
             if let ntpd_model::Reload::Conflict(p) = r {
-                report.conflicts.push(self.graph.page(p).expect("exists").name.clone());
+                report
+                    .conflicts
+                    .push(self.graph.page(p).expect("exists").name.clone());
             }
         }
         let out = self.after_change(Instant::now())?;
@@ -326,24 +517,62 @@ impl Core {
 
     fn after_change(&mut self, now: Instant) -> Result<Outcome> {
         let changes = self.graph.take_changes();
+        if !changes.pages.is_empty() || !changes.removed.is_empty() {
+            self.schema = Schema::build(&self.graph);
+        }
         self.index.apply(&self.graph, &changes)?;
         if self.graph.dirty_pages().next().is_some() {
             self.dirty_since.get_or_insert(now);
         }
-        let changed = changes.pages.iter().filter_map(|&p| self.graph.page(p)).map(|p| p.name.clone()).collect();
-        Ok(Outcome { focus: None, changed, removed: changes.removed, block_id: None })
+        let changed = changes
+            .pages
+            .iter()
+            .filter_map(|&p| self.graph.page(p))
+            .map(|p| p.name.clone())
+            .collect();
+        Ok(Outcome {
+            focus: None,
+            changed,
+            removed: changes.removed,
+            block_id: None,
+        })
     }
 
     fn focus(&self, block: BlockKey, byte_offset: usize) -> Focus {
         let content = self.graph.block(block).map_or("", |b| b.content.as_str());
-        Focus { block, offset: byte_to_utf16(content, byte_offset) }
+        Focus {
+            block,
+            offset: byte_to_utf16(content, byte_offset),
+        }
     }
+}
+
+/// Sets the frontmatter of a page, creating the page (in the same step) if it doesn't exist.
+fn set_frontmatter(g: &Graph, name: &str, fm: Option<Frontmatter>) -> Result<edit::Edit> {
+    if let Some(page) = g.page_by_name(name) {
+        return Ok(edit::Edit {
+            ops: vec![Op::SetFrontmatter {
+                page,
+                frontmatter: fm,
+            }],
+            focus: None,
+        });
+    }
+    let (_, mut e) = edit::create_page(g, name, kind_for(name))?;
+    if let Some(Op::CreatePage { frontmatter, .. }) = e.ops.first_mut() {
+        *frontmatter = fm;
+    }
+    Ok(e)
 }
 
 /// Dates are journals.
 fn kind_for(name: &str) -> PageKind {
     let n = name.trim();
-    if n.len() == 10 && n.parse::<jiff::civil::Date>().is_ok() { PageKind::Journal } else { PageKind::Page }
+    if n.len() == 10 && n.parse::<jiff::civil::Date>().is_ok() {
+        PageKind::Journal
+    } else {
+        PageKind::Page
+    }
 }
 
 pub(crate) fn utf16_to_byte(s: &str, units: usize) -> usize {

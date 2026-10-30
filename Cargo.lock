@@ -2299,9 +2299,11 @@ dependencies = [
  "notify-debouncer-mini",
  "ntpd-index",
  "ntpd-model",
+ "ntpd-schema",
  "ntpd-syntax",
  "serde",
  "serde_json",
+ "serde_yaml_ng",
  "tempfile",
  "thiserror 2.0.21",
 ]
@@ -2370,6 +2372,17 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ntpd-schema"
+version = "0.1.0"
+dependencies = [
+ "ntpd-model",
+ "ntpd-syntax",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

@@ -7,8 +7,8 @@
 //! - task status → `TODO`/`DOING`/`DONE`/`CANCELED`; code and quote blocks → fences and `>`;
 //! - user properties → `key:: value` (key from the property name); values that are pages
 //!   become `[[links]]`;
-//! - user tags and properties get pages whose frontmatter has a `logseq:` section with what
-//!   Logseq knew about them (parent tag, properties, type, choices), for the type schema later;
+//! - user tags become types (`kind: type`, `extends`, `properties`) and user properties
+//!   property pages (`kind: property`, `type`, `values`, `many`), see `ntpd-schema`;
 //! - asset files → `assets/` in the graph, referenced relative to the graph root.
 //!
 //! Existing pages are never overwritten: a page whose name is taken is skipped and reported.
@@ -606,42 +606,33 @@ impl<'a> Conv<'a> {
         for (k, v) in self.properties(e) {
             m.insert(Value::String(k), Value::String(v));
         }
+        // User tags become types and user properties property pages (ARCHITECTURE §5).
         let ident = e.str("db/ident").unwrap_or("");
-        let mut ls = Mapping::new();
         if ident.starts_with("user.class/") {
-            ls.insert("kind".into(), "tag".into());
+            m.insert("kind".into(), "type".into());
             let parents: Vec<Value> = e
                 .refs("logseq.property.class/extends")
                 .filter(|p| self.db.get(*p).is_some_and(|pe| !builtin(pe)))
-                .filter_map(|p| {
-                    self.names
-                        .get(&p)
-                        .map(|n| Value::String(format!("[[{n}]]")))
-                })
+                .filter_map(|p| self.names.get(&p).map(|n| Value::String(n.clone())))
                 .collect();
             if !parents.is_empty() {
-                ls.insert("extends".into(), Value::Sequence(parents));
+                m.insert("extends".into(), Value::Sequence(parents));
             }
+            // Keys only: their definitions are on the property pages.
             let props: Vec<Value> = e
                 .refs("logseq.property.class/properties")
                 .filter_map(|p| self.db.get(p).and_then(|pe| pe.str("db/ident")))
                 .filter_map(|i| self.keys.get(i).cloned().map(Value::String))
                 .collect();
             if !props.is_empty() {
-                ls.insert("properties".into(), Value::Sequence(props));
+                m.insert("properties".into(), Value::Sequence(props));
             }
         } else if ident.starts_with("user.property/") {
-            ls.insert("kind".into(), "property".into());
-            ls.insert(
+            m.insert("kind".into(), "property".into());
+            m.insert(
                 "key".into(),
                 self.keys.get(ident).cloned().unwrap_or_default().into(),
             );
-            if let Some(t) = e.str("logseq.property/type") {
-                ls.insert("type".into(), t.into());
-            }
-            if e.str("db/cardinality") == Some("db.cardinality/many") {
-                ls.insert("cardinality".into(), "many".into());
-            }
             let me = self.by_ident.get(ident).copied();
             let mut choices: Vec<(&str, &str)> = self
                 .db
@@ -656,16 +647,26 @@ impl<'a> Conv<'a> {
                 })
                 .collect();
             choices.sort();
+            let ty = match e.str("logseq.property/type").unwrap_or("default") {
+                _ if !choices.is_empty() => "enum",
+                "url" => "url",
+                "node" | "page" => "ref",
+                "date" | "datetime" => "date",
+                "number" => "number",
+                "checkbox" => "bool",
+                _ => "text",
+            };
+            m.insert("type".into(), ty.into());
+            if e.str("db/cardinality") == Some("db.cardinality/many") {
+                m.insert("many".into(), Value::Bool(true));
+            }
             if !choices.is_empty() {
                 let list = choices
                     .into_iter()
                     .map(|(_, t)| Value::String(t.to_owned()))
                     .collect();
-                ls.insert("choices".into(), Value::Sequence(list));
+                m.insert("values".into(), Value::Sequence(list));
             }
-        }
-        if !ls.is_empty() {
-            m.insert("logseq".into(), Value::Mapping(ls));
         }
         (!m.is_empty()).then_some(m)
     }

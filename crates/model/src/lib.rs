@@ -129,7 +129,10 @@ pub struct Changes {
 
 impl Graph {
     pub fn new() -> Self {
-        Self { next_key: AtomicU64::new(1), ..Default::default() }
+        Self {
+            next_key: AtomicU64::new(1),
+            ..Default::default()
+        }
     }
 
     // --- reading ---
@@ -167,8 +170,15 @@ impl Graph {
     pub fn position(&self, key: BlockKey) -> Result<Position> {
         let b = self.blocks.get(&key).ok_or(Error::NoBlock(key))?;
         let siblings = self.children(b.page, b.parent)?;
-        let index = siblings.iter().position(|&s| s == key).expect("block is among its siblings");
-        Ok(Position { page: b.page, parent: b.parent, index })
+        let index = siblings
+            .iter()
+            .position(|&s| s == key)
+            .expect("block is among its siblings");
+        Ok(Position {
+            page: b.page,
+            parent: b.parent,
+            index,
+        })
     }
 
     /// The subtree as data (also the payload of [`Op::InsertBlock`]).
@@ -179,7 +189,11 @@ impl Graph {
             id: b.id.clone(),
             content: b.content.clone(),
             properties: b.properties.clone(),
-            children: b.children.iter().map(|&c| self.tree(c)).collect::<Result<_>>()?,
+            children: b
+                .children
+                .iter()
+                .map(|&c| self.tree(c))
+                .collect::<Result<_>>()?,
         })
     }
 
@@ -187,7 +201,10 @@ impl Graph {
     /// otherwise where it would go by its name.
     pub fn file_path(&self, key: PageKey) -> Result<PathBuf> {
         let page = self.pages.get(&key).ok_or(Error::NoPage(key))?;
-        Ok(page.path.clone().unwrap_or_else(|| Path::new(page.kind.dir()).join(name_to_path(&page.name))))
+        Ok(page
+            .path
+            .clone()
+            .unwrap_or_else(|| Path::new(page.kind.dir()).join(name_to_path(&page.name))))
     }
 
     /// The page as it is written to its file. The name goes to `title:` when the file path
@@ -203,7 +220,10 @@ impl Graph {
         }
         let page = self.pages.get(&key).ok_or(Error::NoPage(key))?;
         let file = self.file_path(key)?;
-        let from_path = file.strip_prefix(page.kind.dir()).ok().and_then(path_to_name);
+        let from_path = file
+            .strip_prefix(page.kind.dir())
+            .ok()
+            .and_then(path_to_name);
         let frontmatter = if from_path.as_deref() == Some(page.name.as_str()) {
             page.frontmatter.clone()
         } else {
@@ -211,7 +231,11 @@ impl Graph {
         };
         Ok(ntpd_syntax::Page {
             frontmatter,
-            blocks: page.roots.iter().map(|&r| self.tree(r).map(conv)).collect::<Result<_>>()?,
+            blocks: page
+                .roots
+                .iter()
+                .map(|&r| self.tree(r).map(conv))
+                .collect::<Result<_>>()?,
         })
     }
 
@@ -233,13 +257,21 @@ impl Graph {
             return Ok((id.clone(), None));
         }
         let id = loop {
-            let s: String = (0..BlockId::LEN).map(|_| fastrand::alphanumeric().to_ascii_lowercase()).collect();
+            let s: String = (0..BlockId::LEN)
+                .map(|_| fastrand::alphanumeric().to_ascii_lowercase())
+                .collect();
             let id = BlockId::new(&s).expect("base36");
             if !self.ids.contains_key(&id) {
                 break id;
             }
         };
-        Ok((id.clone(), Some(Op::SetBlockId { block: key, id: Some(id) })))
+        Ok((
+            id.clone(),
+            Some(Op::SetBlockId {
+                block: key,
+                id: Some(id),
+            }),
+        ))
     }
 
     // --- changing ---
@@ -261,14 +293,18 @@ impl Graph {
 
     /// Returns `false` if there was nothing to undo.
     pub fn undo(&mut self) -> Result<bool> {
-        let Some(ops) = self.history.take_undo() else { return Ok(false) };
+        let Some(ops) = self.history.take_undo() else {
+            return Ok(false);
+        };
         let inverse = self.apply_all(ops)?;
         self.history.push_redo(inverse);
         Ok(true)
     }
 
     pub fn redo(&mut self) -> Result<bool> {
-        let Some(ops) = self.history.take_redo() else { return Ok(false) };
+        let Some(ops) = self.history.take_redo() else {
+            return Ok(false);
+        };
         let inverse = self.apply_all(ops)?;
         self.history.push_undo(inverse);
         Ok(true)
@@ -305,9 +341,17 @@ impl Graph {
     }
 
     pub fn take_changes(&mut self) -> Changes {
-        let mut pages: Vec<_> = self.changed.drain().filter(|k| self.pages.contains_key(k)).collect();
+        let mut pages: Vec<_> = self
+            .changed
+            .drain()
+            .filter(|k| self.pages.contains_key(k))
+            .collect();
         pages.sort();
-        let mut removed: Vec<_> = self.removed.drain().filter(|n| !self.names.contains_key(n)).collect();
+        let mut removed: Vec<_> = self
+            .removed
+            .drain()
+            .filter(|n| !self.names.contains_key(n))
+            .collect();
         removed.sort();
         Changes { pages, removed }
     }
@@ -329,7 +373,11 @@ impl Graph {
             }
         }
         let mut out = Vec::new();
-        walk(self, &self.pages.get(&page).ok_or(Error::NoPage(page))?.roots, &mut out);
+        walk(
+            self,
+            &self.pages.get(&page).ok_or(Error::NoPage(page))?.roots,
+            &mut out,
+        );
         Ok(out)
     }
 }

@@ -1,8 +1,13 @@
-use ntpd_syntax::{Block, BlockId, Frontmatter, Page, WarningKind, normalize_content, parse, serialize};
+use ntpd_syntax::{
+    Block, BlockId, Frontmatter, Page, WarningKind, normalize_content, parse, serialize,
+};
 use proptest::prelude::*;
 
 fn b(content: &str) -> Block {
-    Block { content: content.into(), ..Default::default() }
+    Block {
+        content: content.into(),
+        ..Default::default()
+    }
 }
 
 /// Canonical input is reproduced byte for byte.
@@ -21,13 +26,24 @@ fn example_from_architecture() {
          - Прочитать «Дюну» ^k3f9x2\n  status:: reading\n  rating:: 4\n\
          \x20 - вложенный блок с **markdown**, [[ссылкой]] и ((k3f9x2))\n",
     );
-    let Some(Frontmatter::Map(fm)) = &page.frontmatter else { panic!() };
+    let Some(Frontmatter::Map(fm)) = &page.frontmatter else {
+        panic!()
+    };
     assert_eq!(fm["title"].as_str(), Some("Reading"));
     let dune = &page.blocks[0];
     assert_eq!(dune.id, BlockId::new("k3f9x2"));
     assert_eq!(dune.content, "Прочитать «Дюну»");
-    assert_eq!(dune.properties, [("status".into(), "reading".into()), ("rating".into(), "4".into())]);
-    assert_eq!(dune.children[0].content, "вложенный блок с **markdown**, [[ссылкой]] и ((k3f9x2))");
+    assert_eq!(
+        dune.properties,
+        [
+            ("status".into(), "reading".into()),
+            ("rating".into(), "4".into())
+        ]
+    );
+    assert_eq!(
+        dune.children[0].content,
+        "вложенный блок с **markdown**, [[ссылкой]] и ((k3f9x2))"
+    );
 }
 
 #[test]
@@ -36,7 +52,10 @@ fn multiline_and_code() {
         "- first line\n  second line\n\n  after blank\n  - child\n\
          -\n  id:: abc123\n  lang:: lua\n  ```lua\n  - not a block\n  key:: not a prop\n  ```\n",
     );
-    assert_eq!(page.blocks[0].content, "first line\nsecond line\n\nafter blank");
+    assert_eq!(
+        page.blocks[0].content,
+        "first line\nsecond line\n\nafter blank"
+    );
     let code = &page.blocks[1];
     assert_eq!(code.id, BlockId::new("abc123"));
     assert_eq!(code.properties, [("lang".into(), "lua".into())]);
@@ -56,7 +75,13 @@ fn escapes() {
 fn empty_blocks() {
     let page = canonical("-\n- ^abc123\n-\n  k:: v\n  - child\n");
     assert_eq!(page.blocks.len(), 3);
-    assert_eq!(page.blocks[1], Block { id: BlockId::new("abc123"), ..b("") });
+    assert_eq!(
+        page.blocks[1],
+        Block {
+            id: BlockId::new("abc123"),
+            ..b("")
+        }
+    );
     assert_eq!(page.blocks[2].properties, [("k".into(), "v".into())]);
     assert_eq!(page.blocks[2].content, "");
     canonical("");
@@ -92,16 +117,33 @@ fn odd_indents() {
 fn text_outside_outline() {
     let parsed = parse("# Title\n\nintro\n- a\nloose\n");
     let kinds: Vec<_> = parsed.warnings.iter().map(|w| (&w.kind, w.line)).collect();
-    assert_eq!(kinds, [(&WarningKind::TextOutsideOutline, 1), (&WarningKind::TextOutsideOutline, 5)]);
-    let contents: Vec<_> = parsed.page.blocks.iter().map(|b| b.content.as_str()).collect();
+    assert_eq!(
+        kinds,
+        [
+            (&WarningKind::TextOutsideOutline, 1),
+            (&WarningKind::TextOutsideOutline, 5)
+        ]
+    );
+    let contents: Vec<_> = parsed
+        .page
+        .blocks
+        .iter()
+        .map(|b| b.content.as_str())
+        .collect();
     assert_eq!(contents, ["# Title\n\nintro", "a", "loose"]);
 }
 
 #[test]
 fn bad_frontmatter() {
     let parsed = parse("---\n[a, b\n---\n- x\n");
-    assert!(matches!(parsed.warnings[0].kind, WarningKind::InvalidFrontmatter(_)));
-    assert_eq!(parsed.page.frontmatter, Some(Frontmatter::Raw("[a, b".into())));
+    assert!(matches!(
+        parsed.warnings[0].kind,
+        WarningKind::InvalidFrontmatter(_)
+    ));
+    assert_eq!(
+        parsed.page.frontmatter,
+        Some(Frontmatter::Raw("[a, b".into()))
+    );
     assert_eq!(serialize(&parsed.page), "---\n[a, b\n---\n- x\n");
 
     let parsed = parse("---\n- x\n");
@@ -112,7 +154,10 @@ fn bad_frontmatter() {
 #[test]
 fn duplicate_ids() {
     let parsed = parse("- a ^abc123\n- b ^abc123\n");
-    assert_eq!(parsed.warnings[0].kind, WarningKind::DuplicateId(BlockId::new("abc123").unwrap()));
+    assert_eq!(
+        parsed.warnings[0].kind,
+        WarningKind::DuplicateId(BlockId::new("abc123").unwrap())
+    );
     assert_eq!(parsed.page.blocks[1].id, None);
 }
 

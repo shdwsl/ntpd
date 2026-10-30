@@ -7,14 +7,27 @@ use serde_json::Value;
 fn options(o: &Value) -> StrokeOptions {
     let d = StrokeOptions::default();
     let f = |k: &str, def: f64| o.get(k).and_then(Value::as_f64).unwrap_or(def);
-    let cap = |side: &str| o.get(side).and_then(|s| s.get("cap")).and_then(Value::as_bool).unwrap_or(true);
-    let taper = |side: &str| o.get(side).and_then(|s| s.get("taper")).and_then(Value::as_f64).unwrap_or(0.0);
+    let cap = |side: &str| {
+        o.get(side)
+            .and_then(|s| s.get("cap"))
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+    };
+    let taper = |side: &str| {
+        o.get(side)
+            .and_then(|s| s.get("taper"))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0)
+    };
     StrokeOptions {
         size: f("size", d.size),
         thinning: f("thinning", d.thinning),
         smoothing: f("smoothing", d.smoothing),
         streamline: f("streamline", d.streamline),
-        simulate_pressure: o.get("simulatePressure").and_then(Value::as_bool).unwrap_or(true),
+        simulate_pressure: o
+            .get("simulatePressure")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
         last: o.get("last").and_then(Value::as_bool).unwrap_or(false),
         cap_start: cap("start"),
         cap_end: cap("end"),
@@ -49,7 +62,12 @@ fn matches_perfect_freehand() {
             .flat_map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
             .collect();
         let actual = stroke(&input, &options(&case["options"]));
-        assert_eq!(actual.len(), expected.len(), "case {i}: point count ({})", case["options"]);
+        assert_eq!(
+            actual.len(),
+            expected.len(),
+            "case {i}: point count ({})",
+            case["options"]
+        );
         for (a, e) in actual.iter().zip(&expected) {
             max_err = max_err.max((a - e).abs());
         }

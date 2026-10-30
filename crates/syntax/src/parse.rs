@@ -43,16 +43,33 @@ pub fn parse(src: &str) -> Parsed {
     }
 
     let mut ids = std::collections::HashSet::new();
-    let blocks = tree.roots.iter().map(|&r| tree.build(r, &mut ids, &mut warnings)).collect();
-    Parsed { page: Page { frontmatter, blocks }, warnings }
+    let blocks = tree
+        .roots
+        .iter()
+        .map(|&r| tree.build(r, &mut ids, &mut warnings))
+        .collect();
+    Parsed {
+        page: Page {
+            frontmatter,
+            blocks,
+        },
+        warnings,
+    }
 }
 
 fn frontmatter(all: &[&str], warnings: &mut Vec<Warning>) -> (Option<Frontmatter>, usize) {
     if all.first().map(|l| l.trim_end()) != Some("---") {
         return (None, 0);
     }
-    let Some(end) = all.iter().skip(1).position(|l| matches!(l.trim_end(), "---" | "...")) else {
-        warnings.push(Warning { line: 1, kind: WarningKind::UnclosedFrontmatter });
+    let Some(end) = all
+        .iter()
+        .skip(1)
+        .position(|l| matches!(l.trim_end(), "---" | "..."))
+    else {
+        warnings.push(Warning {
+            line: 1,
+            kind: WarningKind::UnclosedFrontmatter,
+        });
         return (None, 0);
     };
     let end = end + 1;
@@ -69,7 +86,10 @@ fn frontmatter(all: &[&str], warnings: &mut Vec<Warning>) -> (Option<Frontmatter
             Some(Frontmatter::Raw(raw.trim_end().to_owned()))
         }
         Err(e) => {
-            warnings.push(Warning { line: 1, kind: WarningKind::InvalidFrontmatter(e.to_string()) });
+            warnings.push(Warning {
+                line: 1,
+                kind: WarningKind::InvalidFrontmatter(e.to_string()),
+            });
             Some(Frontmatter::Raw(raw.trim_end().to_owned()))
         }
     };
@@ -147,14 +167,22 @@ impl Tree {
             }
             self.stack.pop();
         }
-        warnings.push(Warning { line: n, kind: WarningKind::TextOutsideOutline });
+        warnings.push(Warning {
+            line: n,
+            kind: WarningKind::TextOutsideOutline,
+        });
         self.open(None, 0, line.to_owned());
     }
 
     fn open(&mut self, marker_col: Option<usize>, content_col: usize, first: String) {
         let id = self.nodes.len();
-        let mut node =
-            Node { marker_col, content_col, lines: vec![], fences: Fences::default(), children: vec![] };
+        let mut node = Node {
+            marker_col,
+            content_col,
+            lines: vec![],
+            fences: Fences::default(),
+            children: vec![],
+        };
         node.push(first);
         self.nodes.push(node);
         match self.stack.last() {
@@ -176,10 +204,17 @@ impl Tree {
             && !ids.insert(id.clone())
         {
             // Line numbers aren't tracked per node; the warning is about the page.
-            warnings.push(Warning { line: 0, kind: WarningKind::DuplicateId(id.clone()) });
+            warnings.push(Warning {
+                line: 0,
+                kind: WarningKind::DuplicateId(id.clone()),
+            });
             block.id = None;
         }
-        block.children = node.children.iter().map(|&c| self.build(c, ids, warnings)).collect();
+        block.children = node
+            .children
+            .iter()
+            .map(|&c| self.build(c, ids, warnings))
+            .collect();
         block
     }
 }
@@ -213,10 +248,16 @@ fn block(raw: &[String], warnings: &mut Vec<Warning>) -> Block {
         }
     }
 
-    if let Some(pos) = properties.iter().position(|(k, v)| k == "id" && BlockId::is_valid(v)) {
+    if let Some(pos) = properties
+        .iter()
+        .position(|(k, v)| k == "id" && BlockId::is_valid(v))
+    {
         let (_, v) = properties.remove(pos);
         if id.is_some() {
-            warnings.push(Warning { line: 0, kind: WarningKind::ConflictingId });
+            warnings.push(Warning {
+                line: 0,
+                kind: WarningKind::ConflictingId,
+            });
         } else {
             id = BlockId::new(&v);
         }
@@ -244,5 +285,10 @@ fn block(raw: &[String], warnings: &mut Vec<Warning>) -> Block {
         content.push(line);
     }
 
-    Block { id, content: content.join("\n"), properties, children: vec![] }
+    Block {
+        id,
+        content: content.join("\n"),
+        properties,
+        children: vec![],
+    }
 }

@@ -118,7 +118,11 @@ pub fn is_property_key(key: &str) -> bool {
 
 /// `key:: value` (no leading whitespace).
 pub(crate) fn property(line: &str) -> Option<(&str, &str)> {
-    let key_len: usize = line.chars().take_while(|&c| is_key_char(c)).map(char::len_utf8).sum();
+    let key_len: usize = line
+        .chars()
+        .take_while(|&c| is_key_char(c))
+        .map(char::len_utf8)
+        .sum();
     if key_len == 0 {
         return None;
     }

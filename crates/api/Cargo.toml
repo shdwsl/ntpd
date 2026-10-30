@@ -10,10 +10,12 @@ name = "ntpd_api"
 [dependencies]
 ntpd-model = { path = "../model" }
 ntpd-index = { path = "../index" }
+ntpd-schema = { path = "../schema" }
 ntpd-syntax.workspace = true
 serde.workspace = true
 thiserror = "2"
 jiff = "0.2"
+serde_yaml_ng = "0.10"
 notify-debouncer-mini = "0.7"
 
 [dev-dependencies]

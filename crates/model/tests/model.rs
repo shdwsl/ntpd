@@ -8,7 +8,15 @@ use std::path::Path;
 fn snapshot(g: &Graph) -> String {
     fn block(g: &Graph, k: BlockKey, depth: usize, out: &mut String) {
         let b = g.block(k).unwrap();
-        let _ = writeln!(out, "{}{:?} {:?} {:?} {:?}", "  ".repeat(depth), k, b.id, b.content, b.properties);
+        let _ = writeln!(
+            out,
+            "{}{:?} {:?} {:?} {:?}",
+            "  ".repeat(depth),
+            k,
+            b.id,
+            b.content,
+            b.properties
+        );
         for &c in &b.children {
             assert_eq!(g.block(c).unwrap().parent, Some(k));
             block(g, c, depth + 1, out);
@@ -50,7 +58,11 @@ fn graph(src: &str) -> (Graph, PageKey) {
         }
         let index = g.children(page, parent).unwrap().len();
         let op = Op::InsertBlock {
-            at: Position { page, parent, index },
+            at: Position {
+                page,
+                parent,
+                index,
+            },
             tree: Tree::leaf(g.new_block_key(), content),
         };
         g.transact(vec![op]).unwrap();
@@ -62,7 +74,11 @@ fn find(g: &Graph, page: PageKey, content: &str) -> BlockKey {
     fn walk(g: &Graph, ks: &[BlockKey], content: &str) -> Option<BlockKey> {
         ks.iter().find_map(|&k| {
             let b = g.block(k).unwrap();
-            if b.content == content { Some(k) } else { walk(g, &b.children, content) }
+            if b.content == content {
+                Some(k)
+            } else {
+                walk(g, &b.children, content)
+            }
         })
     }
     walk(g, g.children(page, None).unwrap(), content).unwrap()
@@ -70,7 +86,12 @@ fn find(g: &Graph, page: PageKey, content: &str) -> BlockKey {
 
 /// Applies the edit, checks the result, then undo → before, redo → after.
 #[track_caller]
-fn check(g: &mut Graph, page: PageKey, e: impl FnOnce(&Graph) -> ntpd_model::Result<Edit>, expected: &str) {
+fn check(
+    g: &mut Graph,
+    page: PageKey,
+    e: impl FnOnce(&Graph) -> ntpd_model::Result<Edit>,
+    expected: &str,
+) {
     let e = e(g).unwrap();
     let before = snapshot(g);
     g.transact(e.ops).unwrap();
@@ -87,20 +108,58 @@ fn outliner_commands() {
     let (mut g, p) = graph("- a\n  - a1\n  - a2\n  - a3\n- b");
 
     let a2 = find(&g, p, "a2");
-    check(&mut g, p, |g| edit::outdent(g, a2), "- a\n  - a1\n- a2\n  - a3\n- b\n");
-    check(&mut g, p, |g| edit::indent(g, a2), "- a\n  - a1\n  - a2\n    - a3\n- b\n");
-    check(&mut g, p, |g| edit::move_up(g, a2), "- a\n  - a2\n    - a3\n  - a1\n- b\n");
+    check(
+        &mut g,
+        p,
+        |g| edit::outdent(g, a2),
+        "- a\n  - a1\n- a2\n  - a3\n- b\n",
+    );
+    check(
+        &mut g,
+        p,
+        |g| edit::indent(g, a2),
+        "- a\n  - a1\n  - a2\n    - a3\n- b\n",
+    );
+    check(
+        &mut g,
+        p,
+        |g| edit::move_up(g, a2),
+        "- a\n  - a2\n    - a3\n  - a1\n- b\n",
+    );
     let a = find(&g, p, "a");
-    check(&mut g, p, |g| edit::move_down(g, a), "- b\n- a\n  - a2\n    - a3\n  - a1\n");
+    check(
+        &mut g,
+        p,
+        |g| edit::move_down(g, a),
+        "- b\n- a\n  - a2\n    - a3\n  - a1\n",
+    );
     let b = find(&g, p, "b");
-    check(&mut g, p, |g| edit::split(g, b, 0), "-\n- b\n- a\n  - a2\n    - a3\n  - a1\n");
+    check(
+        &mut g,
+        p,
+        |g| edit::split(g, b, 0),
+        "-\n- b\n- a\n  - a2\n    - a3\n  - a1\n",
+    );
 
     let (mut g, p) = graph("- hello world\n  - child");
     let hw = find(&g, p, "hello world");
-    check(&mut g, p, |g| edit::split(g, hw, 5), "- hello\n  -  world\n  - child\n");
+    check(
+        &mut g,
+        p,
+        |g| edit::split(g, hw, 5),
+        "- hello\n  -  world\n  - child\n",
+    );
     let w = find(&g, p, " world");
-    assert_eq!(edit::join_with_previous(&g, w).unwrap().focus, Some((hw, 5)));
-    check(&mut g, p, |g| edit::join_with_previous(g, w), "- hello world\n  - child\n");
+    assert_eq!(
+        edit::join_with_previous(&g, w).unwrap().focus,
+        Some((hw, 5))
+    );
+    check(
+        &mut g,
+        p,
+        |g| edit::join_with_previous(g, w),
+        "- hello world\n  - child\n",
+    );
 }
 
 #[test]
@@ -109,11 +168,21 @@ fn join_keeps_children_and_id() {
     let b = find(&g, p, "b");
     let (id, op) = g.ensure_id(b).unwrap();
     g.transact(vec![op.unwrap()]).unwrap();
-    check(&mut g, p, |g| edit::join_with_previous(g, b), &format!("- a\n  - a1b ^{id}\n    - b1\n"));
+    check(
+        &mut g,
+        p,
+        |g| edit::join_with_previous(g, b),
+        &format!("- a\n  - a1b ^{id}\n    - b1\n"),
+    );
 
     let (mut g, p) = graph("- a\n  - a1\n    - x\n  - a2");
     let a1 = find(&g, p, "a1");
-    check(&mut g, p, |g| edit::join_with_previous(g, a1), "- aa1\n  - x\n  - a2\n");
+    check(
+        &mut g,
+        p,
+        |g| edit::join_with_previous(g, a1),
+        "- aa1\n  - x\n  - a2\n",
+    );
 }
 
 #[test]
@@ -130,15 +199,38 @@ fn failed_transaction_changes_nothing() {
     let a = find(&g, p, "a");
     let a1 = find(&g, p, "a1");
     let ops = vec![
-        Op::SetContent { block: a, content: "changed".into() },
-        Op::MoveBlock { block: a, to: Position { page: p, parent: Some(a1), index: 0 } },
+        Op::SetContent {
+            block: a,
+            content: "changed".into(),
+        },
+        Op::MoveBlock {
+            block: a,
+            to: Position {
+                page: p,
+                parent: Some(a1),
+                index: 0,
+            },
+        },
     ];
     assert_eq!(g.transact(ops), Err(Error::Cycle));
     assert_eq!(snapshot(&g), before);
 
-    let bad_props = Op::SetProperties { block: a, properties: vec![("id".into(), "abc123".into())] };
-    assert!(matches!(g.transact(vec![bad_props]), Err(Error::BadPropertyKey(_))));
-    let bad_index = Op::MoveBlock { block: a, to: Position { page: p, parent: None, index: 2 } };
+    let bad_props = Op::SetProperties {
+        block: a,
+        properties: vec![("id".into(), "abc123".into())],
+    };
+    assert!(matches!(
+        g.transact(vec![bad_props]),
+        Err(Error::BadPropertyKey(_))
+    ));
+    let bad_index = Op::MoveBlock {
+        block: a,
+        to: Position {
+            page: p,
+            parent: None,
+            index: 2,
+        },
+    };
     assert_eq!(g.transact(vec![bad_index]), Err(Error::BadIndex(2)));
     assert_eq!(snapshot(&g), before);
 }
@@ -147,7 +239,14 @@ fn failed_transaction_changes_nothing() {
 fn ops_roundtrip_through_json() {
     let (g, p) = graph("- a");
     let a = find(&g, p, "a");
-    let op = Op::MoveBlock { block: a, to: Position { page: p, parent: None, index: 0 } };
+    let op = Op::MoveBlock {
+        block: a,
+        to: Position {
+            page: p,
+            parent: None,
+            index: 0,
+        },
+    };
     let json = serde_json::to_string(&op).unwrap();
     assert_eq!(serde_json::from_str::<Op>(&json).unwrap(), op);
 }
@@ -156,8 +255,16 @@ fn ops_roundtrip_through_json() {
 fn load_edit_save() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    write(root, "pages/Dune.md", "- Read it ^k3f9x2\n  status:: reading\n- see [[a/b: c]]\n");
-    write(root, "pages/a/b c.md", "---\ntitle: \"a/b: c\"\n---\n-   messy\t\n");
+    write(
+        root,
+        "pages/Dune.md",
+        "- Read it ^k3f9x2\n  status:: reading\n- see [[a/b: c]]\n",
+    );
+    write(
+        root,
+        "pages/a/b c.md",
+        "---\ntitle: \"a/b: c\"\n---\n-   messy\t\n",
+    );
     write(root, "journals/2026-10-30.md", "- ((k3f9x2))\n");
     write(root, "pages/notes.txt", "ignored");
 
@@ -168,8 +275,13 @@ fn load_edit_save() {
     assert_eq!(g.page(ns).unwrap().name, "a/b: c");
     let j = g.page_by_name("2026-10-30").unwrap();
     assert_eq!(g.page(j).unwrap().kind, PageKind::Journal);
-    let dune = g.block_by_id(&"k3f9x2".to_owned().try_into().unwrap()).unwrap();
-    assert_eq!(g.block(dune).unwrap().properties, [("status".into(), "reading".into())]);
+    let dune = g
+        .block_by_id(&"k3f9x2".to_owned().try_into().unwrap())
+        .unwrap();
+    assert_eq!(
+        g.block(dune).unwrap().properties,
+        [("status".into(), "reading".into())]
+    );
 
     // Opening doesn't rewrite non-canonical files.
     assert!(g.save().unwrap().written.is_empty());
@@ -179,20 +291,30 @@ fn load_edit_save() {
     let report = g.save().unwrap();
     assert_eq!(report.written, [Path::new("pages/Dune.md")]);
     let saved = std::fs::read_to_string(root.join("pages/Dune.md")).unwrap();
-    assert_eq!(saved, "- Read it ^k3f9x2\n  status:: reading\n- new\n- see [[a/b: c]]\n");
+    assert_eq!(
+        saved,
+        "- Read it ^k3f9x2\n  status:: reading\n- new\n- see [[a/b: c]]\n"
+    );
 
     // New page gets a file named after it; deleting removes it; undo brings it back.
     let (page, e) = edit::create_page(&g, "Projects/ntpd", PageKind::Page).unwrap();
     g.transact(e.ops).unwrap();
-    g.transact(edit::append(&g, page, "x").unwrap().ops).unwrap();
+    g.transact(edit::append(&g, page, "x").unwrap().ops)
+        .unwrap();
     g.save().unwrap();
     let file = root.join("pages/Projects/ntpd.md");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "- x\n");
 
     g.transact(vec![Op::DeletePage { page }]).unwrap();
-    assert_eq!(g.save().unwrap().removed, [Path::new("pages/Projects/ntpd.md")]);
+    assert_eq!(
+        g.save().unwrap().removed,
+        [Path::new("pages/Projects/ntpd.md")]
+    );
     assert!(!file.exists());
-    assert!(!root.join("pages/Projects").exists(), "empty folder is removed");
+    assert!(
+        !root.join("pages/Projects").exists(),
+        "empty folder is removed"
+    );
     g.undo().unwrap();
     g.save().unwrap();
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "- x\n");
@@ -225,10 +347,23 @@ fn names_that_files_cant_hold() {
     let v = new_page(&mut g, "v1.0");
     let mut written = g.save().unwrap().written;
     written.sort();
-    assert_eq!(written, [Path::new("pages/What Why 2.md"), Path::new("pages/What Why.md"), Path::new("pages/v1.0.md")]);
+    assert_eq!(
+        written,
+        [
+            Path::new("pages/What Why 2.md"),
+            Path::new("pages/What Why.md"),
+            Path::new("pages/v1.0.md")
+        ]
+    );
     assert_eq!(g.file_path(q).unwrap(), Path::new("pages/What Why 2.md"));
-    assert_eq!(std::fs::read_to_string(root.join("pages/What Why 2.md")).unwrap(), "---\ntitle: What? Why\n---\n- x\n");
-    assert_eq!(std::fs::read_to_string(root.join("pages/v1.0.md")).unwrap(), "- x\n");
+    assert_eq!(
+        std::fs::read_to_string(root.join("pages/What Why 2.md")).unwrap(),
+        "---\ntitle: What? Why\n---\n- x\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("pages/v1.0.md")).unwrap(),
+        "- x\n"
+    );
 
     // `title:` is the name, not a frontmatter entry; setting it directly is refused.
     let (g2, warnings) = Graph::open(root).unwrap();
@@ -237,8 +372,14 @@ fn names_that_files_cant_hold() {
     assert_eq!(g2.page(q2).unwrap().frontmatter, None);
     let mut fm = ntpd_syntax::Mapping::new();
     fm.insert("title".into(), "x".into());
-    let op = Op::SetFrontmatter { page: v, frontmatter: Some(ntpd_model::Frontmatter::Map(fm)) };
-    assert!(matches!(g.transact(vec![op]), Err(Error::BadPropertyKey(_))));
+    let op = Op::SetFrontmatter {
+        page: v,
+        frontmatter: Some(ntpd_model::Frontmatter::Map(fm)),
+    };
+    assert!(matches!(
+        g.transact(vec![op]),
+        Err(Error::BadPropertyKey(_))
+    ));
 }
 
 #[test]
@@ -379,7 +520,8 @@ fn external_changes() {
     g.redo().unwrap();
 
     // Unsaved changes win over the file.
-    g.transact(edit::append(&g, a, "mine").unwrap().ops).unwrap();
+    g.transact(edit::append(&g, a, "mine").unwrap().ops)
+        .unwrap();
     write(root, "pages/a.md", "- theirs\n");
     assert_eq!(g.reload_file(rel).unwrap().0, Reload::Conflict(a));
     g.save().unwrap();
@@ -387,10 +529,15 @@ fn external_changes() {
     // New and deleted files.
     write(root, "pages/Projects/b.md", "- b\n");
     let (r, _) = g.reload_file(Path::new("pages/Projects/b.md")).unwrap();
-    let Reload::Updated(b) = r else { panic!("{r:?}") };
+    let Reload::Updated(b) = r else {
+        panic!("{r:?}")
+    };
     assert_eq!(g.page(b).unwrap().name, "Projects/b");
     std::fs::remove_file(root.join("pages/Projects/b.md")).unwrap();
-    assert_eq!(g.reload_file(Path::new("pages/Projects/b.md")).unwrap().0, Reload::Removed);
+    assert_eq!(
+        g.reload_file(Path::new("pages/Projects/b.md")).unwrap().0,
+        Reload::Removed
+    );
     assert_eq!(g.page_by_name("projects/b"), None);
     assert_eq!(g.take_changes().removed, ["projects/b"]);
 
@@ -402,7 +549,10 @@ fn external_changes() {
     assert_eq!(g.reload_file(rel).unwrap().0, Reload::Unchanged);
     assert!(g.page(a).is_some());
 
-    assert_eq!(g.reload_file(Path::new(".ntpd/config.toml")).unwrap().0, Reload::Ignored);
+    assert_eq!(
+        g.reload_file(Path::new(".ntpd/config.toml")).unwrap().0,
+        Reload::Ignored
+    );
 }
 
 #[test]
@@ -413,20 +563,32 @@ fn rename_moves_file() {
     write(root, "pages/other.md", "- y\n");
     let (mut g, _) = Graph::open(root).unwrap();
     let p = g.page_by_name("old").unwrap();
-    let rename = |name: &str| Op::RenamePage { page: p, name: name.into() };
-    assert_eq!(g.transact(vec![rename("Other")]), Err(Error::NameTaken("Other".into())));
+    let rename = |name: &str| Op::RenamePage {
+        page: p,
+        name: name.into(),
+    };
+    assert_eq!(
+        g.transact(vec![rename("Other")]),
+        Err(Error::NameTaken("Other".into()))
+    );
 
     g.transact(vec![rename("Projects/New?")]).unwrap();
     assert_eq!(g.page_by_name("old"), None);
     assert_eq!(g.page_by_name("projects/new?"), Some(p));
     g.save().unwrap();
     assert!(!root.join("pages/old.md").exists());
-    assert_eq!(std::fs::read_to_string(root.join("pages/Projects/New.md")).unwrap(), "---\ntitle: Projects/New?\n---\n- x\n");
+    assert_eq!(
+        std::fs::read_to_string(root.join("pages/Projects/New.md")).unwrap(),
+        "---\ntitle: Projects/New?\n---\n- x\n"
+    );
 
     g.undo().unwrap();
     g.save().unwrap();
     assert!(!root.join("pages/Projects").exists());
-    assert_eq!(std::fs::read_to_string(root.join("pages/old.md")).unwrap(), "- x\n");
+    assert_eq!(
+        std::fs::read_to_string(root.join("pages/old.md")).unwrap(),
+        "- x\n"
+    );
 }
 
 #[test]
@@ -435,9 +597,20 @@ fn grouped_typing_is_one_undo_step() {
     let a = find(&g, p, "a");
     for (i, s) in ["ab", "abc", "abcd"].into_iter().enumerate() {
         let group = if i < 3 { Some(a.0) } else { None };
-        g.transact_grouped(vec![Op::SetContent { block: a, content: s.into() }], group).unwrap();
+        g.transact_grouped(
+            vec![Op::SetContent {
+                block: a,
+                content: s.into(),
+            }],
+            group,
+        )
+        .unwrap();
     }
-    g.transact(vec![Op::SetContent { block: a, content: "other".into() }]).unwrap();
+    g.transact(vec![Op::SetContent {
+        block: a,
+        content: "other".into(),
+    }])
+    .unwrap();
     g.undo().unwrap();
     assert_eq!(g.block(a).unwrap().content, "abcd");
     g.undo().unwrap();
@@ -453,7 +626,11 @@ fn undone_rename_overwrites_in_place() {
     write(root, "pages/old.md", "- x\n");
     let (mut g, _) = Graph::open(root).unwrap();
     let p = g.page_by_name("old").unwrap();
-    g.transact(vec![Op::RenamePage { page: p, name: "new".into() }]).unwrap();
+    g.transact(vec![Op::RenamePage {
+        page: p,
+        name: "new".into(),
+    }])
+    .unwrap();
     g.undo().unwrap();
     let report = g.save().unwrap();
     assert_eq!(report.written, [Path::new("pages/old.md")]);
@@ -464,14 +641,47 @@ fn undone_rename_overwrites_in_place() {
 fn drag_and_drop() {
     use edit::Placement::*;
     let (mut g, p) = graph("- a\n  - a1\n- b\n- c");
-    let (a, a1, b, c) = (find(&g, p, "a"), find(&g, p, "a1"), find(&g, p, "b"), find(&g, p, "c"));
-    check(&mut g, p, |g| edit::move_to(g, a, c, After), "- b\n- c\n- a\n  - a1\n");
-    check(&mut g, p, |g| edit::move_to(g, c, b, Before), "- c\n- b\n- a\n  - a1\n");
-    check(&mut g, p, |g| edit::move_to(g, b, a, FirstChild), "- c\n- a\n  - b\n  - a1\n");
-    check(&mut g, p, |g| edit::move_to(g, b, a, LastChild), "- c\n- a\n  - a1\n  - b\n");
-    check(&mut g, p, |g| edit::move_to(g, a1, c, After), "- c\n- a1\n- a\n  - b\n");
+    let (a, a1, b, c) = (
+        find(&g, p, "a"),
+        find(&g, p, "a1"),
+        find(&g, p, "b"),
+        find(&g, p, "c"),
+    );
+    check(
+        &mut g,
+        p,
+        |g| edit::move_to(g, a, c, After),
+        "- b\n- c\n- a\n  - a1\n",
+    );
+    check(
+        &mut g,
+        p,
+        |g| edit::move_to(g, c, b, Before),
+        "- c\n- b\n- a\n  - a1\n",
+    );
+    check(
+        &mut g,
+        p,
+        |g| edit::move_to(g, b, a, FirstChild),
+        "- c\n- a\n  - b\n  - a1\n",
+    );
+    check(
+        &mut g,
+        p,
+        |g| edit::move_to(g, b, a, LastChild),
+        "- c\n- a\n  - a1\n  - b\n",
+    );
+    check(
+        &mut g,
+        p,
+        |g| edit::move_to(g, a1, c, After),
+        "- c\n- a1\n- a\n  - b\n",
+    );
     assert!(edit::move_to(&g, a, a, Before).unwrap().ops.is_empty());
-    assert!(edit::move_to(&g, c, a1, Before).unwrap().ops.is_empty(), "already there");
+    assert!(
+        edit::move_to(&g, c, a1, Before).unwrap().ops.is_empty(),
+        "already there"
+    );
     let into_own_child = edit::move_to(&g, a, b, FirstChild).unwrap();
     assert_eq!(g.transact(into_own_child.ops), Err(Error::Cycle));
 }

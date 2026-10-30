@@ -1,6 +1,8 @@
 //! Primitive operations. Each one is validated before anything changes and returns its inverse.
 
-use crate::{Block, BlockId, BlockKey, Error, Frontmatter, Graph, Page, PageKey, PageKind, Result, name_key};
+use crate::{
+    Block, BlockId, BlockKey, Error, Frontmatter, Graph, Page, PageKey, PageKind, Result, name_key,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -9,14 +11,31 @@ use std::path::PathBuf;
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Op {
     /// Inserts a whole subtree with the given keys (new blocks, or restoring deleted ones).
-    InsertBlock { at: Position, tree: Tree },
+    InsertBlock {
+        at: Position,
+        tree: Tree,
+    },
     /// Removes the block with its children.
-    DeleteBlock { block: BlockKey },
+    DeleteBlock {
+        block: BlockKey,
+    },
     /// `to.index` is counted after the block is taken out of its current place.
-    MoveBlock { block: BlockKey, to: Position },
-    SetContent { block: BlockKey, content: String },
-    SetProperties { block: BlockKey, properties: Vec<(String, String)> },
-    SetBlockId { block: BlockKey, id: Option<BlockId> },
+    MoveBlock {
+        block: BlockKey,
+        to: Position,
+    },
+    SetContent {
+        block: BlockKey,
+        content: String,
+    },
+    SetProperties {
+        block: BlockKey,
+        properties: Vec<(String, String)>,
+    },
+    SetBlockId {
+        block: BlockKey,
+        id: Option<BlockId>,
+    },
     CreatePage {
         page: PageKey,
         name: String,
@@ -25,11 +44,19 @@ pub enum Op {
         blocks: Vec<Tree>,
         path: Option<PathBuf>,
     },
-    DeletePage { page: PageKey },
+    DeletePage {
+        page: PageKey,
+    },
     /// The file moves to the path of the new name on the next save. References to the page
     /// are not touched here (that's a separate set of `SetContent` ops).
-    RenamePage { page: PageKey, name: String },
-    SetFrontmatter { page: PageKey, frontmatter: Option<Frontmatter> },
+    RenamePage {
+        page: PageKey,
+        name: String,
+    },
+    SetFrontmatter {
+        page: PageKey,
+        frontmatter: Option<Frontmatter>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,7 +79,13 @@ pub struct Tree {
 impl Tree {
     /// A new block without children.
     pub fn leaf(key: BlockKey, content: impl Into<String>) -> Self {
-        Self { key, id: None, content: content.into(), properties: vec![], children: vec![] }
+        Self {
+            key,
+            id: None,
+            content: content.into(),
+            properties: vec![],
+            children: vec![],
+        }
     }
 }
 
@@ -89,7 +122,8 @@ impl Graph {
                     p = self.blocks[&k].parent;
                 }
                 self.siblings_mut(from.page, from.parent).remove(from.index);
-                self.siblings_mut(to.page, to.parent).insert(to.index, block);
+                self.siblings_mut(to.page, to.parent)
+                    .insert(to.index, block);
                 self.blocks.get_mut(&block).expect("checked").parent = to.parent;
                 if from.page != to.page {
                     self.set_page(block, to.page);
@@ -101,10 +135,14 @@ impl Graph {
 
             Op::SetContent { block, content } => {
                 let b = self.blocks.get_mut(&block).ok_or(Error::NoBlock(block))?;
-                let old = std::mem::replace(&mut b.content, ntpd_syntax::normalize_content(&content));
+                let old =
+                    std::mem::replace(&mut b.content, ntpd_syntax::normalize_content(&content));
                 let page = b.page;
                 self.touch(page);
-                Ok(Op::SetContent { block, content: old })
+                Ok(Op::SetContent {
+                    block,
+                    content: old,
+                })
             }
 
             Op::SetProperties { block, properties } => {
@@ -113,7 +151,10 @@ impl Graph {
                 let old = std::mem::replace(&mut b.properties, properties);
                 let page = b.page;
                 self.touch(page);
-                Ok(Op::SetProperties { block, properties: old })
+                Ok(Op::SetProperties {
+                    block,
+                    properties: old,
+                })
             }
 
             Op::SetBlockId { block, id } => {
@@ -124,7 +165,10 @@ impl Graph {
                     return Err(Error::IdTaken(id.clone()));
                 }
                 let page = current.page;
-                let old = std::mem::replace(&mut self.blocks.get_mut(&block).expect("checked").id, id.clone());
+                let old = std::mem::replace(
+                    &mut self.blocks.get_mut(&block).expect("checked").id,
+                    id.clone(),
+                );
                 if let Some(old) = &old {
                     self.ids.remove(old);
                 }
@@ -135,7 +179,14 @@ impl Graph {
                 Ok(Op::SetBlockId { block, id: old })
             }
 
-            Op::CreatePage { page, name, kind, frontmatter, blocks, path } => {
+            Op::CreatePage {
+                page,
+                name,
+                kind,
+                frontmatter,
+                blocks,
+                path,
+            } => {
                 if self.pages.contains_key(&page) {
                     return Err(Error::PageExists(page));
                 }
@@ -150,7 +201,17 @@ impl Graph {
                 if let Some(p) = &path {
                     self.orphaned.remove(p);
                 }
-                self.pages.insert(page, Page { name, kind, frontmatter, roots, path, file_hash: None });
+                self.pages.insert(
+                    page,
+                    Page {
+                        name,
+                        kind,
+                        frontmatter,
+                        roots,
+                        path,
+                        file_hash: None,
+                    },
+                );
                 for t in blocks {
                     self.insert_tree(page, None, t);
                 }
@@ -161,7 +222,10 @@ impl Graph {
             Op::DeletePage { page } => {
                 let p = self.pages.get(&page).ok_or(Error::NoPage(page))?;
                 let roots = p.roots.clone();
-                let blocks = roots.iter().map(|&r| self.tree(r)).collect::<Result<Vec<_>>>()?;
+                let blocks = roots
+                    .iter()
+                    .map(|&r| self.tree(r))
+                    .collect::<Result<Vec<_>>>()?;
                 for r in roots {
                     self.remove_tree(r);
                 }
@@ -208,7 +272,10 @@ impl Graph {
                 let p = self.pages.get_mut(&page).ok_or(Error::NoPage(page))?;
                 let old = std::mem::replace(&mut p.frontmatter, frontmatter);
                 self.touch(page);
-                Ok(Op::SetFrontmatter { page, frontmatter: old })
+                Ok(Op::SetFrontmatter {
+                    page,
+                    frontmatter: old,
+                })
             }
         }
     }
@@ -231,7 +298,12 @@ impl Graph {
 
     /// Keys and ids in the trees are unused and unique; property keys are valid.
     fn check_new_trees(&self, trees: &[Tree]) -> Result<()> {
-        fn walk(g: &Graph, t: &Tree, keys: &mut HashSet<BlockKey>, ids: &mut HashSet<BlockId>) -> Result<()> {
+        fn walk(
+            g: &Graph,
+            t: &Tree,
+            keys: &mut HashSet<BlockKey>,
+            ids: &mut HashSet<BlockId>,
+        ) -> Result<()> {
             if g.blocks.contains_key(&t.key) || !keys.insert(t.key) {
                 return Err(Error::BlockExists(t.key));
             }
@@ -244,7 +316,9 @@ impl Graph {
             t.children.iter().try_for_each(|c| walk(g, c, keys, ids))
         }
         let (mut keys, mut ids) = Default::default();
-        trees.iter().try_for_each(|t| walk(self, t, &mut keys, &mut ids))
+        trees
+            .iter()
+            .try_for_each(|t| walk(self, t, &mut keys, &mut ids))
     }
 
     /// Adds the blocks of a checked tree (not the link from its parent).
@@ -314,7 +388,9 @@ fn clean_properties(props: Vec<(String, String)>) -> Result<Vec<(String, String)
 /// `title` is derived from the page name on write, so it can't be set directly.
 fn check_frontmatter(fm: &Option<Frontmatter>) -> Result<()> {
     match fm {
-        Some(Frontmatter::Map(m)) if m.contains_key(crate::TITLE) => Err(Error::BadPropertyKey(crate::TITLE.into())),
+        Some(Frontmatter::Map(m)) if m.contains_key(crate::TITLE) => {
+            Err(Error::BadPropertyKey(crate::TITLE.into()))
+        }
         _ => Ok(()),
     }
 }

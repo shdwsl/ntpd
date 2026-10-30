@@ -2,7 +2,9 @@
 
 use crate::{BlockId, BlockKey, LoadWarning, PageKind, Result};
 use ntpd_index::BlockRef;
-use ntpd_model::{Graph, PageKey};
+use ntpd_model::{Frontmatter, Graph, PageKey};
+use ntpd_schema::Schema;
+use ntpd_syntax::Value;
 use serde::Serialize;
 
 #[derive(Clone, Debug, Serialize)]
@@ -18,6 +20,10 @@ pub struct PageView {
     /// `false` for a page that is only referred to (or a journal day with nothing written).
     pub exists: bool,
     pub blocks: Vec<BlockView>,
+    /// Types from frontmatter `tags`.
+    pub types: Vec<String>,
+    /// Frontmatter scalars and lists of scalars, as text (nested maps are left out).
+    pub properties: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -27,6 +33,8 @@ pub struct BlockView {
     pub content: String,
     pub properties: Vec<(String, String)>,
     pub children: Vec<BlockView>,
+    /// Tags that are types (it's an object of these).
+    pub types: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -72,32 +80,79 @@ pub struct FileReport {
     pub warnings: Vec<LoadWarning>,
 }
 
-pub(crate) fn page(g: &Graph, key: PageKey) -> Result<PageView> {
+pub(crate) fn page(g: &Graph, s: &Schema, key: PageKey) -> Result<PageView> {
     let p = g.page(key).ok_or(ntpd_model::Error::NoPage(key))?;
-    let blocks = p.roots.iter().map(|&b| block(g, b)).collect::<Result<_>>()?;
-    Ok(PageView { name: p.name.clone(), kind: p.kind, exists: true, blocks })
+    let blocks = p
+        .roots
+        .iter()
+        .map(|&b| block(g, s, b))
+        .collect::<Result<_>>()?;
+    Ok(PageView {
+        name: p.name.clone(),
+        kind: p.kind,
+        exists: true,
+        blocks,
+        types: s.page_types(p.frontmatter.as_ref()),
+        properties: frontmatter_properties(p.frontmatter.as_ref()),
+    })
 }
 
-pub(crate) fn block(g: &Graph, key: BlockKey) -> Result<BlockView> {
+pub(crate) fn block(g: &Graph, s: &Schema, key: BlockKey) -> Result<BlockView> {
     let b = g.block(key).ok_or(ntpd_model::Error::NoBlock(key))?;
     Ok(BlockView {
         key,
         id: b.id.clone(),
         content: b.content.clone(),
         properties: b.properties.clone(),
-        children: b.children.iter().map(|&c| block(g, c)).collect::<Result<_>>()?,
+        children: b
+            .children
+            .iter()
+            .map(|&c| block(g, s, c))
+            .collect::<Result<_>>()?,
+        types: s.block_types(&b.content, &b.properties),
     })
 }
 
+fn frontmatter_properties(fm: Option<&Frontmatter>) -> Vec<(String, String)> {
+    let Some(Frontmatter::Map(m)) = fm else {
+        return vec![];
+    };
+    let scalar = |v: &Value| match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    };
+    m.iter()
+        .filter_map(|(k, v)| {
+            let k = k.as_str()?;
+            let text = match v {
+                Value::Sequence(l) => {
+                    Some(l.iter().filter_map(scalar).collect::<Vec<_>>().join(", "))
+                }
+                other => scalar(other),
+            }?;
+            (k != ntpd_model::TITLE).then(|| (k.to_owned(), text))
+        })
+        .collect()
+}
+
 /// Refs come sorted by page, so consecutive ones share a group.
-pub(crate) fn ref_groups<'a>(g: &Graph, refs: impl Iterator<Item = &'a BlockRef>) -> Result<Vec<RefGroup>> {
+pub(crate) fn ref_groups<'a>(
+    g: &Graph,
+    s: &Schema,
+    refs: impl Iterator<Item = &'a BlockRef>,
+) -> Result<Vec<RefGroup>> {
     let mut out: Vec<RefGroup> = Vec::new();
     for r in refs {
         let Some(key) = r.resolve(g) else { continue };
-        let view = block(g, key)?;
+        let view = block(g, s, key)?;
         match out.last_mut() {
             Some(group) if group.page == r.page => group.blocks.push(view),
-            _ => out.push(RefGroup { page: r.page.clone(), blocks: vec![view] }),
+            _ => out.push(RefGroup {
+                page: r.page.clone(),
+                blocks: vec![view],
+            }),
         }
     }
     Ok(out)

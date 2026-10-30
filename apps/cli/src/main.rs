@@ -54,7 +54,10 @@ fn main() {
         match core.files_changed(&paths) {
             Ok(r) => {
                 if !r.changed.is_empty() || !r.removed.is_empty() {
-                    println!("\n[files] changed: {:?} removed: {:?}", r.changed, r.removed);
+                    println!(
+                        "\n[files] changed: {:?} removed: {:?}",
+                        r.changed, r.removed
+                    );
                 }
                 for c in r.conflicts {
                     println!("\n[files] {c}: changed on disk while edited here; keeping the edits");
@@ -84,8 +87,15 @@ fn main() {
     });
 
     let today = core.lock().unwrap().journal_name(None).unwrap();
-    let mut repl = Repl { core: Arc::clone(&core), page: today, numbered: vec![] };
-    println!("{} pages. `help` for commands.", core.lock().unwrap().pages().len());
+    let mut repl = Repl {
+        core: Arc::clone(&core),
+        page: today,
+        numbered: vec![],
+    };
+    println!(
+        "{} pages. `help` for commands.",
+        core.lock().unwrap().pages().len()
+    );
     repl.show();
 
     let stdin = std::io::stdin();
@@ -143,13 +153,21 @@ impl Repl {
             }
             "search" => {
                 for h in core.search(rest, 20).map_err(s)? {
-                    let text: String = h.snippet.iter().map(|(t, m)| if *m { format!("[{t}]") } else { t.clone() }).collect();
+                    let text: String = h
+                        .snippet
+                        .iter()
+                        .map(|(t, m)| if *m { format!("[{t}]") } else { t.clone() })
+                        .collect();
                     println!("  {}: {}", h.page, text.replace('\n', " "));
                 }
                 return Ok(());
             }
             "back" => {
-                let page = if rest.is_empty() { self.page.clone() } else { rest.to_owned() };
+                let page = if rest.is_empty() {
+                    self.page.clone()
+                } else {
+                    rest.to_owned()
+                };
                 for g in core.backlinks(&page).map_err(s)? {
                     println!("  {}", g.page);
                     for b in &g.blocks {
@@ -162,16 +180,31 @@ impl Repl {
                 println!("  {}", core.missing_pages().map_err(s)?.join(", "));
                 return Ok(());
             }
-            "add" => Some(edit(&mut core, EditCmd::Append { page: self.page.clone(), content: rest.into() })?),
+            "add" => Some(edit(
+                &mut core,
+                EditCmd::Append {
+                    page: self.page.clone(),
+                    content: rest.into(),
+                },
+            )?),
             "after" | "set" | "split" => {
                 let (n, text) = rest.split_once(' ').unwrap_or((rest, ""));
                 let block = self.block(n)?;
                 Some(edit(
                     &mut core,
                     match cmd {
-                        "after" => EditCmd::InsertAfter { block, content: text.into() },
-                        "set" => EditCmd::SetContent { block, content: text.into() },
-                        _ => EditCmd::Split { block, at: text.parse().map_err(|_| "offset?")? },
+                        "after" => EditCmd::InsertAfter {
+                            block,
+                            content: text.into(),
+                        },
+                        "set" => EditCmd::SetContent {
+                            block,
+                            content: text.into(),
+                        },
+                        _ => EditCmd::Split {
+                            block,
+                            at: text.parse().map_err(|_| "offset?")?,
+                        },
                     },
                 )?)
             }
@@ -183,7 +216,9 @@ impl Repl {
                     "up" => EditCmd::MoveUp { block },
                     "down" => EditCmd::MoveDown { block },
                     "join" => EditCmd::Join { block },
-                    "del" => EditCmd::Delete { blocks: vec![block] },
+                    "del" => EditCmd::Delete {
+                        blocks: vec![block],
+                    },
                     _ => EditCmd::RefBlock { block },
                 };
                 let out = edit(&mut core, c)?;
@@ -193,11 +228,22 @@ impl Repl {
                 Some(out)
             }
             "rename" => {
-                let out = edit(&mut core, EditCmd::RenamePage { from: self.page.clone(), to: rest.into() })?;
+                let out = edit(
+                    &mut core,
+                    EditCmd::RenamePage {
+                        from: self.page.clone(),
+                        to: rest.into(),
+                    },
+                )?;
                 self.page = rest.to_owned();
                 Some(out)
             }
-            "delpage" => Some(edit(&mut core, EditCmd::DeletePage { name: self.page.clone() })?),
+            "delpage" => Some(edit(
+                &mut core,
+                EditCmd::DeletePage {
+                    name: self.page.clone(),
+                },
+            )?),
             "undo" => Some(core.undo().map_err(s)?),
             "redo" => Some(core.redo().map_err(s)?),
             "save" => {
@@ -218,8 +264,14 @@ impl Repl {
     }
 
     fn block(&self, n: &str) -> Result<BlockKey, String> {
-        let i: usize = n.trim_start_matches('#').parse().map_err(|_| format!("block number? got {n:?}"))?;
-        self.numbered.get(i.wrapping_sub(1)).copied().ok_or_else(|| format!("no block #{i}"))
+        let i: usize = n
+            .trim_start_matches('#')
+            .parse()
+            .map_err(|_| format!("block number? got {n:?}"))?;
+        self.numbered
+            .get(i.wrapping_sub(1))
+            .copied()
+            .ok_or_else(|| format!("no block #{i}"))
     }
 
     fn show(&mut self) {

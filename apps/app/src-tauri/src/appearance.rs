@@ -22,27 +22,39 @@ mod portal {
     const NS: &str = "org.freedesktop.appearance";
 
     fn proxy(conn: &Connection) -> zbus::Result<Proxy<'static>> {
-        Proxy::new(conn, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Settings")
+        Proxy::new(
+            conn,
+            "org.freedesktop.portal.Desktop",
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.Settings",
+        )
     }
 
     /// `ReadOne`, or the older `Read` that wraps the value in one more variant.
     fn read(p: &Proxy, key: &str) -> Option<OwnedValue> {
-        p.call::<_, _, OwnedValue>("ReadOne", &(NS, key)).or_else(|_| p.call::<_, _, OwnedValue>("Read", &(NS, key))).ok()
+        p.call::<_, _, OwnedValue>("ReadOne", &(NS, key))
+            .or_else(|_| p.call::<_, _, OwnedValue>("Read", &(NS, key)))
+            .ok()
     }
 
     fn unwrap(v: &Value<'_>) -> Value<'static> {
         match v {
             Value::Value(inner) => unwrap(inner),
-            other => other.try_to_owned().map(Value::from).unwrap_or(Value::U8(0)),
+            other => other
+                .try_to_owned()
+                .map(Value::from)
+                .unwrap_or(Value::U8(0)),
         }
     }
 
     pub fn appearance(p: &Proxy) -> Appearance {
-        let dark = read(p, "color-scheme").and_then(|v| u32::try_from(unwrap(&v)).ok()).and_then(|s| match s {
-            1 => Some(true),
-            2 => Some(false),
-            _ => None,
-        });
+        let dark = read(p, "color-scheme")
+            .and_then(|v| u32::try_from(unwrap(&v)).ok())
+            .and_then(|s| match s {
+                1 => Some(true),
+                2 => Some(false),
+                _ => None,
+            });
         let accent = read(p, "accent-color")
             .and_then(|v| <(f64, f64, f64)>::try_from(unwrap(&v)).ok())
             // Out of range means "no accent".
@@ -55,7 +67,9 @@ mod portal {
     }
 
     pub fn current() -> Appearance {
-        Connection::session().and_then(|c| proxy(&c).map(|p| appearance(&p))).unwrap_or_default()
+        Connection::session()
+            .and_then(|c| proxy(&c).map(|p| appearance(&p)))
+            .unwrap_or_default()
     }
 
     /// Calls `f` with the new appearance whenever the portal reports a change. Blocks.
@@ -63,7 +77,11 @@ mod portal {
         let conn = Connection::session()?;
         let p = proxy(&conn)?;
         for msg in p.receive_signal("SettingChanged")? {
-            let ns: Option<String> = msg.body().deserialize::<(String, String, OwnedValue)>().ok().map(|b| b.0);
+            let ns: Option<String> = msg
+                .body()
+                .deserialize::<(String, String, OwnedValue)>()
+                .ok()
+                .map(|b| b.0);
             if ns.as_deref() == Some(NS) {
                 f(appearance(&p));
             }

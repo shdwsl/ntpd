@@ -178,7 +178,11 @@ pub fn stroke_points(input: &[InputPoint], opts: &StrokeOptions) -> Vec<StrokePo
 
     let mut pts: Vec<Raw> = input
         .iter()
-        .map(|p| Raw { p: [p.x, p.y], pressure: p.pressure, tilt: p.tilt })
+        .map(|p| Raw {
+            p: [p.x, p.y],
+            pressure: p.pressure,
+            tilt: p.tilt,
+        })
         .collect();
 
     if pts.len() == 2 {
@@ -186,12 +190,19 @@ pub fn stroke_points(input: &[InputPoint], opts: &StrokeOptions) -> Vec<StrokePo
         pts.truncate(1);
         for i in 1..5 {
             // JS lerp drops the pressure component.
-            pts.push(Raw { p: lrp(pts[0].p, last.p, i as f64 / 4.0), pressure: None, tilt: last.tilt });
+            pts.push(Raw {
+                p: lrp(pts[0].p, last.p, i as f64 / 4.0),
+                pressure: None,
+                tilt: last.tilt,
+            });
         }
     }
     if pts.len() == 1 {
         let first = pts[0];
-        pts.push(Raw { p: add(first.p, [1.0, 1.0]), ..first });
+        pts.push(Raw {
+            p: add(first.p, [1.0, 1.0]),
+            ..first
+        });
     }
 
     let mut out = vec![StrokePoint {
@@ -208,7 +219,11 @@ pub fn stroke_points(input: &[InputPoint], opts: &StrokeOptions) -> Vec<StrokePo
 
     for (i, raw) in pts.iter().enumerate().skip(1) {
         let prev = *out.last().unwrap();
-        let point = if opts.last && i == max { raw.p } else { lrp(prev.point, raw.p, t) };
+        let point = if opts.last && i == max {
+            raw.p
+        } else {
+            lrp(prev.point, raw.p, t)
+        };
         if prev.point == point {
             continue;
         }
@@ -267,7 +282,14 @@ pub fn outline(points: &[StrokePoint], opts: &StrokeOptions) -> Vec<Vec2> {
     let mut is_prev_sharp = false;
 
     for i in 0..n {
-        let StrokePoint { point, vector, distance, running_length, tilt, .. } = points[i];
+        let StrokePoint {
+            point,
+            vector,
+            distance,
+            running_length,
+            tilt,
+            ..
+        } = points[i];
         let mut pressure = points[i].pressure;
         let is_last = i == n - 1;
         if !is_last && total_length - running_length < 3.0 {
@@ -301,8 +323,16 @@ pub fn outline(points: &[StrokePoint], opts: &StrokeOptions) -> Vec<Vec2> {
         };
         radius = (radius * ts.min(te)).max(0.01);
 
-        let next_vector = if is_last { vector } else { points[i + 1].vector };
-        let next_dpr = if is_last { 1.0 } else { dpr(vector, next_vector) };
+        let next_vector = if is_last {
+            vector
+        } else {
+            points[i + 1].vector
+        };
+        let next_dpr = if is_last {
+            1.0
+        } else {
+            dpr(vector, next_vector)
+        };
         let is_sharp = dpr(vector, prev_vector) < 0.0 && !is_prev_sharp;
         let is_next_sharp = next_dpr < 0.0;
 
@@ -348,7 +378,11 @@ pub fn outline(points: &[StrokePoint], opts: &StrokeOptions) -> Vec<Vec2> {
     }
 
     let first_point = points[0].point;
-    let last_point = if n > 1 { points[n - 1].point } else { add(points[0].point, [1.0, 1.0]) };
+    let last_point = if n > 1 {
+        points[n - 1].point
+    } else {
+        add(points[0].point, [1.0, 1.0])
+    };
     let mut start_cap: Vec<Vec2> = Vec::new();
     let mut end_cap: Vec<Vec2> = Vec::new();
     let tapered = taper_start != 0.0 || taper_end != 0.0;
@@ -356,7 +390,11 @@ pub fn outline(points: &[StrokePoint], opts: &StrokeOptions) -> Vec<Vec2> {
     if n == 1 {
         if !tapered || opts.last {
             let r = first_radius.unwrap_or(radius);
-            let start = prj(first_point, uni(per(sub(first_point, add(first_point, [1.0, 1.0])))), -r);
+            let start = prj(
+                first_point,
+                uni(per(sub(first_point, add(first_point, [1.0, 1.0])))),
+                -r,
+            );
             let mut dot = Vec::new();
             let step = 1.0 / 13.0;
             let mut t = step;
@@ -380,7 +418,12 @@ pub fn outline(points: &[StrokePoint], opts: &StrokeOptions) -> Vec<Vec2> {
             let corners = sub(left[0], right[0]);
             let a = mul(corners, 0.5);
             let b = mul(corners, 0.51);
-            start_cap.extend([sub(first_point, a), sub(first_point, b), add(first_point, b), add(first_point, a)]);
+            start_cap.extend([
+                sub(first_point, a),
+                sub(first_point, b),
+                add(first_point, b),
+                add(first_point, a),
+            ]);
         }
 
         let direction = per(neg(points[n - 1].vector));

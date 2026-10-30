@@ -44,14 +44,22 @@ fn scan_line<'a>(line: &'a str, offset: usize, out: &mut Vec<Ref<'a>>) {
             b'`' => i = skip_code_span(line, i),
             b'[' if line[i..].starts_with("[[") => match bracketed(line, i, "[[", "]]") {
                 Some((target, end)) => {
-                    out.push(Ref { kind: RefKind::Page, target, range: offset + i..offset + end });
+                    out.push(Ref {
+                        kind: RefKind::Page,
+                        target,
+                        range: offset + i..offset + end,
+                    });
                     i = end;
                 }
                 None => i += 2,
             },
             b'(' if line[i..].starts_with("((") => match bracketed(line, i, "((", "))") {
                 Some((target, end)) if BlockId::is_valid(target) => {
-                    out.push(Ref { kind: RefKind::Block, target, range: offset + i..offset + end });
+                    out.push(Ref {
+                        kind: RefKind::Block,
+                        target,
+                        range: offset + i..offset + end,
+                    });
                     i = end;
                 }
                 _ => i += 2,
@@ -60,7 +68,11 @@ fn scan_line<'a>(line: &'a str, offset: usize, out: &mut Vec<Ref<'a>>) {
                 if line[i + 1..].starts_with("[[")
                     && let Some((target, end)) = bracketed(line, i + 1, "[[", "]]")
                 {
-                    out.push(Ref { kind: RefKind::Tag, target, range: offset + i..offset + end });
+                    out.push(Ref {
+                        kind: RefKind::Tag,
+                        target,
+                        range: offset + i..offset + end,
+                    });
                     i = end;
                     continue;
                 }
@@ -132,7 +144,12 @@ mod tests {
         use RefKind::*;
         assert_eq!(
             targets("see [[Dune]] and ((k3f9x2)) #book #[[sci fi]]"),
-            [(Page, "Dune"), (Block, "k3f9x2"), (Tag, "book"), (Tag, "sci fi")]
+            [
+                (Page, "Dune"),
+                (Block, "k3f9x2"),
+                (Tag, "book"),
+                (Tag, "sci fi")
+            ]
         );
         assert_eq!(targets("[[ Frank Herbert ]]"), [(Page, "Frank Herbert")]);
         assert_eq!(targets("#книга, #done."), [(Tag, "книга"), (Tag, "done")]);

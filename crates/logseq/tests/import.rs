@@ -152,7 +152,7 @@ fn imports_a_db_graph() {
     assert_eq!(journal, format!("- read (({id})) from [[Reading]] #Book\n"));
     assert!(graph.join(format!("assets/{U_ASSET}.png")).exists());
     let tag = std::fs::read_to_string(graph.join("pages/Book.md")).unwrap();
-    assert!(tag.contains("kind: tag"), "{tag}");
+    assert!(tag.contains("kind: type"), "{tag}");
     let prop = std::fs::read_to_string(graph.join("pages/Where.md")).unwrap();
     assert!(
         prop.contains("kind: property") && prop.contains("- Office"),
