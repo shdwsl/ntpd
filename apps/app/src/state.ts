@@ -5,7 +5,7 @@
 // so visible pages refetch.
 
 import { createContext, createSignal } from "solid-js";
-import { api, type BlockKey, type EditCmd, type Outcome } from "./api";
+import { api, type BlockKey, type EditCmd, type Outcome, type PropSpec, type Schema } from "./api";
 
 export type Route =
   | { kind: "journals" }
@@ -63,7 +63,37 @@ function remember(name: string) {
 /** Bumped after every change; page views refetch on it. */
 const [version, setVersion] = createSignal(0);
 export { version };
-export const refresh = () => setVersion((v) => v + 1);
+export const refresh = () => {
+  setVersion((v) => v + 1);
+  void loadSchema();
+};
+
+// --- schema (types and property definitions), refetched with every change ---
+
+const EMPTY_SCHEMA: Schema = { types: {}, properties: {}, warnings: [] };
+const [schema, setSchema] = createSignal<Schema>(EMPTY_SCHEMA);
+export { schema };
+let schemaRequest = 0;
+async function loadSchema() {
+  const req = ++schemaRequest;
+  try {
+    const s = await api.schema();
+    if (req === schemaRequest) setSchema(s);
+  } catch {
+    // No graph yet.
+  }
+}
+
+/** Specs for an object of `types` with these keys: type properties first, then property pages. */
+export function specsFor(types: string[], keys: string[]): PropSpec[] {
+  const s = schema();
+  const out: PropSpec[] = [];
+  for (const t of types) {
+    for (const p of s.types[t.toLowerCase()]?.properties ?? []) if (!out.some((q) => q.key === p.key)) out.push(p);
+  }
+  for (const k of keys) if (!out.some((q) => q.key === k) && s.properties[k]) out.push(s.properties[k]);
+  return out;
+}
 
 export interface Editing {
   block: BlockKey;

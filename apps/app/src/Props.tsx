@@ -1,0 +1,312 @@
+// Properties of blocks and pages, shown and edited by their schema type (ARCHITECTURE §5):
+// stars and progress for numbers, badges and a picker for enums, checkboxes, dates, links,
+// images. Objects also show their types' properties that aren't set yet, ready to fill.
+
+import { createSignal, For, Match, Show, Switch } from "solid-js";
+import type { PropSpec } from "./api";
+import { clickLink, Html } from "./html";
+import { render } from "./markdown";
+import { setError, specsFor } from "./state";
+
+export const PROPERTY_KEY = /^[\p{L}\p{N}_-]+$/u;
+/** A whole line `key:: value`, as typed in the editor. */
+export const PROPERTY_LINE = /^([\p{L}\p{N}_-]+)::(?: (.*))?$/u;
+
+/** `properties` with `key` set to `value` (in place if present); an empty key removes it. */
+export function withProperty(properties: [string, string][], at: number, key: string, value: string): [string, string][] {
+  const out = properties.filter((p, i) => i !== at && p[0] !== key);
+  if (!key) return out;
+  const i = at >= 0 && at <= out.length ? at : out.length;
+  out.splice(i, 0, [key, value]);
+  return out;
+}
+
+interface Row {
+  key: string;
+  value: string;
+  spec?: PropSpec;
+  /** Index in the entries; -1 for a schema property that isn't set. */
+  at: number;
+}
+
+/** Named enum colours (as in type definitions) → CSS. */
+const COLORS: Record<string, string> = {
+  red: "#ef4444",
+  orange: "#f97316",
+  yellow: "#eab308",
+  green: "#22c55e",
+  teal: "#14b8a6",
+  blue: "#3b82f6",
+  purple: "#a855f7",
+  pink: "#ec4899",
+  gray: "#9ca3af",
+  grey: "#9ca3af",
+};
+const color = (c: string | null | undefined) => (c ? (COLORS[c.toLowerCase()] ?? c) : undefined);
+
+export function PropsBox(props: {
+  entries: [string, string][];
+  types: string[];
+  readonly?: boolean;
+  /** Keys not shown here (shown elsewhere). */
+  hide?: string[];
+  onChange: (next: [string, string][]) => void;
+}) {
+  const [editing, setEditing] = createSignal<{ key: string; field: "key" | "value" } | null>(null);
+  const rows = (): Row[] => {
+    const hidden = new Set(props.hide ?? []);
+    const specs = specsFor(props.types, props.entries.map(([k]) => k));
+    const set: Row[] = props.entries
+      .map(([key, value], at) => ({ key, value, at, spec: specs.find((s) => s.key === key) }))
+      .filter((r) => !hidden.has(r.key));
+    const unset: Row[] = props.readonly
+      ? []
+      : specs.filter((s) => !props.entries.some(([k]) => k === s.key) && !hidden.has(s.key)).map((spec) => ({ key: spec.key, value: "", at: -1, spec }));
+    return [...set, ...unset];
+  };
+
+  const setValue = (row: Row, value: string) => {
+    setEditing(null);
+    if (row.at < 0) {
+      if (value.trim()) props.onChange([...props.entries, [row.key, value.trim()]]);
+      return;
+    }
+    if (value.trim() === row.value) return;
+    props.onChange(withProperty(props.entries, row.at, row.key, value.trim()));
+  };
+
+  const setKey = (row: Row, key: string) => {
+    setEditing(null);
+    key = key.trim();
+    if (key === row.key || row.at < 0) return;
+    if (key && !PROPERTY_KEY.test(key)) return setError(`Недопустимое имя свойства: «${key}» (буквы, цифры, _ и -)`);
+    props.onChange(withProperty(props.entries, row.at, key, row.value));
+  };
+
+  const isEditing = (row: Row, field: "key" | "value") => editing()?.key === row.key && editing()?.field === field;
+  const edit = (row: Row, field: "key" | "value") => !props.readonly && setEditing({ key: row.key, field });
+
+  return (
+    <Show when={rows().length > 0}>
+      <div class="props">
+        <For each={rows()}>
+          {(row) => (
+            <div class="prop" classList={{ unset: row.at < 0 }} title={row.spec?.description ?? undefined}>
+              <Show
+                when={isEditing(row, "key")}
+                fallback={
+                  <span class="prop-name" onClick={() => row.at >= 0 && edit(row, "key")}>
+                    {row.key}
+                  </span>
+                }
+              >
+                <TextInput class="prop-key" value={row.key} onDone={(v) => (v === null ? setEditing(null) : setKey(row, v))} />
+              </Show>
+              <Value row={row} readonly={props.readonly} editing={isEditing(row, "value")} onEdit={() => edit(row, "value")} onSet={(v) => setValue(row, v)} onCancel={() => setEditing(null)} />
+            </div>
+          )}
+        </For>
+      </div>
+    </Show>
+  );
+}
+
+/** Text input that commits on Enter or blur and cancels on Escape (`null`). */
+function TextInput(props: { class: string; value: string; type?: string; onDone: (v: string | null) => void }) {
+  let done = false;
+  const finish = (v: string | null) => {
+    if (done) return;
+    done = true;
+    props.onDone(v);
+  };
+  return (
+    <input
+      class={`prop-input ${props.class}`}
+      type={props.type ?? "text"}
+      value={props.value}
+      ref={(el) => queueMicrotask(() => el.focus())}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          finish(e.currentTarget.value);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          finish(null);
+        }
+      }}
+      onBlur={(e) => finish(e.currentTarget.value)}
+    />
+  );
+}
+
+function Value(props: {
+  row: Row;
+  readonly?: boolean;
+  editing: boolean;
+  onEdit: () => void;
+  onSet: (v: string) => void;
+  onCancel: () => void;
+}) {
+  const spec = () => props.row.spec;
+  const type = () => spec()?.type ?? "text";
+  const v = () => props.row.value;
+  const done = (x: string | null) => (x === null ? props.onCancel() : props.onSet(x));
+  const textClick = (e: MouseEvent) => clickLink(e) || props.onEdit();
+
+  return (
+    <Switch
+      fallback={
+        <Show
+          when={props.editing}
+          fallback={<Html class="prop-text" html={v() ? render(display(v(), type(), spec()?.many)) : '<span class="empty">пусто</span>'} onClick={textClick} />}
+        >
+          <TextInput class="prop-value" type={type() === "number" ? "number" : "text"} value={v()} onDone={done} />
+        </Show>
+      }
+    >
+      <Match when={type() === "bool"}>
+        <input
+          type="checkbox"
+          class="prop-check"
+          checked={/^(true|yes|1|да)$/i.test(v())}
+          disabled={props.readonly}
+          onChange={(e) => props.onSet(e.currentTarget.checked ? "true" : "false")}
+        />
+      </Match>
+      <Match when={type() === "number" && spec()?.display === "stars"}>
+        <Stars value={Number(v()) || 0} max={spec()?.max ?? 5} readonly={props.readonly} onSet={(n) => props.onSet(n ? String(n) : "")} />
+      </Match>
+      <Match when={type() === "number" && spec()?.display === "progress" && !props.editing}>
+        <span class="prop-progress" onClick={props.onEdit}>
+          <span class="bar">
+            <span style={{ width: `${Math.min(100, Math.max(0, ((Number(v()) || 0) / (spec()?.max ?? 100)) * 100))}%` }} />
+          </span>
+          <span class="num">{v() || "0"}</span>
+        </span>
+      </Match>
+      <Match when={type() === "enum"}>
+        <Show
+          when={props.editing}
+          fallback={
+            <span class="prop-enum" onClick={props.onEdit}>
+              <Show when={v()} fallback={<span class="empty">пусто</span>}>
+                <For each={spec()?.many ? v().split(",").map((x) => x.trim()) : [v()]}>
+                  {(x) => (
+                    <span class="badge" style={{ "--badge": color(spec()?.values.find((e) => e.name === x)?.color) }}>
+                      {x}
+                    </span>
+                  )}
+                </For>
+              </Show>
+            </span>
+          }
+        >
+          <select
+            class="prop-input prop-select"
+            ref={(el) => queueMicrotask(() => el.focus())}
+            onChange={(e) => props.onSet(e.currentTarget.value)}
+            onBlur={() => props.onCancel()}
+            onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), props.onCancel())}
+          >
+            <option value="" selected={!v()}>
+              —
+            </option>
+            <For each={[...(spec()?.values.map((e) => e.name) ?? []), ...(v() && !spec()?.values.some((e) => e.name === v()) ? [v()] : [])]}>
+              {(name) => (
+                <option value={name} selected={name === v()}>
+                  {name}
+                </option>
+              )}
+            </For>
+          </select>
+        </Show>
+      </Match>
+      <Match when={type() === "date" && props.editing}>
+        <TextInput class="prop-value" type="date" value={/^\d{4}-\d{2}-\d{2}$/.test(v()) ? v() : ""} onDone={(x) => done(x === null ? null : x ? `[[${x}]]` : "")} />
+      </Match>
+    </Switch>
+  );
+}
+
+/** Text for the Markdown renderer: refs and dates become links, images show. */
+function display(v: string, type: string, many?: boolean): string {
+  const parts = many ? v.split(",").map((x) => x.trim()) : [v];
+  const one = (x: string) => {
+    switch (type) {
+      case "ref":
+      case "date":
+        return /^\[\[.*\]\]$/.test(x) || /^#/.test(x) ? x : `[[${x}]]`;
+      case "image":
+        return /^!\[/.test(x) ? x : `![](${x})`;
+      default:
+        return x;
+    }
+  };
+  return parts.map(one).join(", ");
+}
+
+function Stars(props: { value: number; max: number; readonly?: boolean; onSet: (n: number) => void }) {
+  const [hover, setHover] = createSignal(0);
+  const shown = () => hover() || props.value;
+  return (
+    <span class="prop-stars" classList={{ readonly: props.readonly }} onMouseLeave={() => setHover(0)}>
+      <For each={Array.from({ length: Math.max(1, Math.min(10, props.max)) }, (_, i) => i + 1)}>
+        {(n) => (
+          <span
+            class="star"
+            classList={{ on: n <= shown() }}
+            onMouseEnter={() => !props.readonly && setHover(n)}
+            onClick={() => !props.readonly && props.onSet(n === props.value ? 0 : n)}
+          >
+            ★
+          </span>
+        )}
+      </For>
+    </span>
+  );
+}
+
+/** Properties of a type, for its page (read-only summary of the schema). */
+export function SchemaTable(props: { specs: PropSpec[]; own: string }) {
+  const details = (p: PropSpec) =>
+    [
+      p.values.length ? p.values.map((v) => v.name).join(" · ") : "",
+      p.min !== null || p.max !== null ? `${p.min ?? ""}…${p.max ?? ""}` : "",
+      p.display ?? "",
+      p.to ? `→ ${p.to}` : "",
+      p.many ? "несколько" : "",
+    ]
+      .filter(Boolean)
+      .join(", ");
+  return (
+    <table class="schema">
+      <thead>
+        <tr>
+          <th>Свойство</th>
+          <th>Тип</th>
+          <th>Детали</th>
+        </tr>
+      </thead>
+      <tbody>
+        <For each={props.specs}>
+          {(p) => (
+            <tr>
+              <td>
+                {p.key}
+                <Show when={p.source !== props.own}>
+                  <span class="inherited" title="унаследовано">
+                    {" "}
+                    ← {p.source}
+                  </span>
+                </Show>
+              </td>
+              <td>{p.type}</td>
+              <td class="muted">{details(p)}</td>
+            </tr>
+          )}
+        </For>
+      </tbody>
+    </table>
+  );
+}

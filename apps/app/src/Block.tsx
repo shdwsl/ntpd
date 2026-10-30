@@ -1,9 +1,10 @@
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show, useContext } from "solid-js";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type BlockKey, type BlockView } from "./api";
 import { dragging, drop, startDrag, takeSuppressedClick } from "./dnd";
 import { cycleMarker, render, splitMarker } from "./markdown";
 import { findCommands, type SlashCommand } from "./slash";
+import { clickLink, Html } from "./html";
+import { PROPERTY_LINE, PropsBox, withProperty } from "./Props";
 import {
   contentOf,
   editing,
@@ -14,13 +15,11 @@ import {
   isSelected,
   navigate,
   openInSidebar,
-  openPage,
   PaneContext,
   select,
   selection,
   setCollapsedFor,
   setEditing,
-  setError,
   typed,
 } from "./state";
 
@@ -72,7 +71,12 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
           <Show when={isEditing()} fallback={<Rendered block={props.block} readonly={props.readonly} />}>
             <Editor block={props.block} />
           </Show>
-          <Props block={props.block} readonly={props.readonly} />
+          <PropsBox
+            entries={props.block.properties}
+            types={props.block.types}
+            readonly={props.readonly}
+            onChange={(properties) => void exec({ cmd: "set_properties", block: key(), properties }, null)}
+          />
         </div>
       </div>
       <Show when={hasChildren() && !folded()}>
@@ -84,157 +88,6 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
       </Show>
     </div>
   );
-}
-
-const PROPERTY_KEY = /^[\p{L}\p{N}_-]+$/u;
-/** A whole line `key:: value`, as typed in the editor. */
-const PROPERTY_LINE = /^([\p{L}\p{N}_-]+)::(?: (.*))?$/u;
-
-/** `properties` with `key` set to `value` (in place if present); an empty key removes it. */
-function withProperty(properties: [string, string][], at: number, key: string, value: string): [string, string][] {
-  const out = properties.filter((p, i) => i !== at && p[0] !== key);
-  if (!key) return out;
-  const i = at >= 0 && at <= out.length ? at : out.length;
-  out.splice(i, 0, [key, value]);
-  return out;
-}
-
-interface PropEdit {
-  /** Index in the list. */
-  at: number;
-  field: "key" | "value";
-}
-
-/** Block properties under the content. Clicking a key or value edits it in place. */
-function Props(props: { block: BlockView; readonly?: boolean }) {
-  const [edit, setEdit] = createSignal<PropEdit | null>(null);
-  const key = () => props.block.key;
-
-  const commit = (at: number, k: string, v: string) => {
-    setEdit(null);
-    k = k.trim();
-    const [oldK, oldV] = props.block.properties[at];
-    if (k === oldK && v.trim() === oldV) return;
-    if (k && !PROPERTY_KEY.test(k)) return setError(`Недопустимое имя свойства: «${k}» (буквы, цифры, _ и -)`);
-    void exec({ cmd: "set_properties", block: key(), properties: withProperty(props.block.properties, at, k, v) }, null);
-  };
-
-  const field = (at: number, which: "key" | "value") => (
-    <input
-      class={`prop-input prop-${which}`}
-      value={props.block.properties[at][which === "key" ? 0 : 1]}
-      ref={(el) => queueMicrotask(() => el.focus())}
-      onKeyDown={(e) => {
-        const row = e.currentTarget.closest(".prop")!;
-        const k = row.querySelector<HTMLInputElement>(".prop-key")?.value ?? props.block.properties[at][0];
-        const v = row.querySelector<HTMLInputElement>(".prop-value")?.value ?? props.block.properties[at][1];
-        if (e.key === "Enter") {
-          e.preventDefault();
-          commit(at, k, v);
-        } else if (e.key === "Escape") {
-          e.preventDefault();
-          e.stopPropagation();
-          setEdit(null);
-        } else if (e.key === "Tab" && !e.shiftKey && which === "key") {
-          e.preventDefault();
-          commit(at, k, v);
-          setEdit({ at, field: "value" });
-        }
-      }}
-      onBlur={(e) => {
-        // Moving between the key and the value of the same property isn't leaving it.
-        const row = e.currentTarget.closest(".prop");
-        if (row?.contains(e.relatedTarget as Node | null)) return;
-        const k = row?.querySelector<HTMLInputElement>(".prop-key")?.value ?? props.block.properties[at][0];
-        const v = row?.querySelector<HTMLInputElement>(".prop-value")?.value ?? props.block.properties[at][1];
-        commit(at, k, v);
-      }}
-    />
-  );
-
-  return (
-    <Show when={props.block.properties.length > 0}>
-      <div class="props">
-        <For each={props.block.properties}>
-          {([k, v], i) => (
-            <div class="prop">
-              <Show
-                when={edit()?.at === i() && edit()?.field === "key"}
-                fallback={
-                  <span class="prop-name" onClick={() => !props.readonly && setEdit({ at: i(), field: "key" })}>
-                    {k}
-                  </span>
-                }
-              >
-                {field(i(), "key")}
-              </Show>
-              <Show
-                when={edit()?.at === i() && edit()?.field === "value"}
-                fallback={
-                  <Html
-                    class="prop-text"
-                    html={v ? render(v) : "<span class=\"empty\">пусто</span>"}
-                    onClick={(e) => clickLink(e) || props.readonly || setEdit({ at: i(), field: "value" })}
-                  />
-                }
-              >
-                {field(i(), "value")}
-              </Show>
-            </div>
-          )}
-        </For>
-      </div>
-    </Show>
-  );
-}
-
-function Html(props: { html: string; class: string; onClick: (e: MouseEvent) => void }) {
-  let el!: HTMLDivElement;
-  createEffect(() => {
-    el.innerHTML = props.html;
-    fillBlockRefs(el);
-  });
-  return <div ref={el} class={props.class} onClick={props.onClick} />;
-}
-
-const blockRefCache = new Map<string, Promise<[string, BlockView] | null>>();
-
-/** `((id))` shows the referenced block's text. */
-function fillBlockRefs(el: HTMLElement) {
-  for (const span of el.querySelectorAll<HTMLElement>(".block-ref")) {
-    const id = span.dataset.id!;
-    if (!blockRefCache.has(id)) blockRefCache.set(id, api.blockById(id));
-    void blockRefCache.get(id)!.then((r) => {
-      if (r) {
-        span.textContent = splitMarker(r[1].content)[1].split("\n")[0];
-        span.dataset.page = r[0];
-      } else {
-        span.classList.add("broken");
-      }
-    });
-  }
-}
-
-/** Follows refs and links; returns true if the click was on one. */
-function clickLink(e: MouseEvent): boolean {
-  const t = e.target as HTMLElement;
-  const ref = t.closest<HTMLElement>("[data-page]");
-  if (ref) {
-    e.preventDefault();
-    e.stopPropagation();
-    // Shift opens it in the right sidebar, as in Logseq.
-    if (e.shiftKey) openInSidebar({ kind: "page", name: ref.dataset.page! });
-    else openPage(ref.dataset.page!);
-    return true;
-  }
-  const a = t.closest<HTMLAnchorElement>("a.ext");
-  if (a) {
-    e.preventDefault();
-    e.stopPropagation();
-    openUrl(a.href).catch((err) => setError(`Не удалось открыть ссылку: ${err}`));
-    return true;
-  }
-  return false;
 }
 
 /** Task status icons, as in Logseq (Tabler circle family). */

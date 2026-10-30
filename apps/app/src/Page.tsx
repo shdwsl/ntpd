@@ -1,7 +1,8 @@
 import { createEffect, createResource, createSignal, For, on, Show } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
-import { api, type BlockKey, type BlockView, type PageView } from "./api";
+import { api, type BlockKey, type BlockView, type EditCmd, type PageView } from "./api";
 import { Block } from "./Block";
+import { PropsBox, SchemaTable } from "./Props";
 import { splitMarker } from "./markdown";
 import {
   closeSideItem,
@@ -12,6 +13,7 @@ import {
   PaneContext,
   refresh,
   restoreCollapsed,
+  schema,
   saveCollapsed,
   setError,
   sideItems,
@@ -61,6 +63,7 @@ export function PageBody(props: { name: string }) {
     <Show when={page()}>
       {(page) => (
         <div class="outline">
+          <PageProps page={page()} />
           <For each={page().blocks}>{(b) => <Block block={b} page={page().name} />}</For>
           <Show when={page().blocks.length === 0}>
             <div class="placeholder" onClick={start}>
@@ -70,6 +73,52 @@ export function PageBody(props: { name: string }) {
         </div>
       )}
     </Show>
+  );
+}
+
+/** Frontmatter as properties; a type's page also shows its schema. */
+function PageProps(props: { page: PageView }) {
+  const type = () => schema().types[props.page.name.toLowerCase()];
+  const onChange = (next: [string, string][]) => {
+    const old = new Map(props.page.properties);
+    const now = new Map(next);
+    const cmds: EditCmd[] = [];
+    for (const k of old.keys()) if (!now.has(k)) cmds.push({ cmd: "set_page_property", page: props.page.name, key: k, value: null });
+    for (const [k, v] of now) if (old.get(k) !== v) cmds.push({ cmd: "set_page_property", page: props.page.name, key: k, value: v });
+    if (cmds.length) void exec({ cmd: "batch", cmds }, null);
+  };
+  return (
+    <>
+      <div class="page-props">
+        <PropsBox entries={props.page.properties} types={props.page.types} hide={["properties", "values"]} onChange={onChange} />
+      </div>
+      <Show when={type()}>
+        {(t) => (
+          <section class="type-schema">
+            <div class="type-head">
+              Тип
+              <Show when={t().ancestors.length}>
+                {" "}
+                · наследует{" "}
+                <For each={t().ancestors}>
+                  {(a, i) => (
+                    <>
+                      {i() ? ", " : ""}
+                      <a class="ref" data-page={a} onClick={() => openPage(a)}>
+                        {a}
+                      </a>
+                    </>
+                  )}
+                </For>
+              </Show>
+            </div>
+            <Show when={t().properties.length} fallback={<p class="muted">Свойств пока нет: добавьте их в frontmatter (`properties:`).</p>}>
+              <SchemaTable specs={t().properties} own={t().name} />
+            </Show>
+          </section>
+        )}
+      </Show>
+    </>
   );
 }
 

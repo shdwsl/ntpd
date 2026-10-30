@@ -11,6 +11,8 @@ export interface BlockView {
   content: string;
   properties: [string, string][];
   children: BlockView[];
+  /** Tags that are types. */
+  types: string[];
 }
 
 export interface PageView {
@@ -18,6 +20,49 @@ export interface PageView {
   kind: PageKind;
   exists: boolean;
   blocks: BlockView[];
+  /** Types from frontmatter `tags`. */
+  types: string[];
+  /** Frontmatter scalars as text. */
+  properties: [string, string][];
+}
+
+export type PropType = "text" | "number" | "enum" | "date" | "ref" | "image" | "url" | "bool";
+
+export interface EnumValue {
+  name: string;
+  color: string | null;
+  category: "todo" | "active" | "done" | "canceled" | null;
+}
+
+export interface PropSpec {
+  key: string;
+  type: PropType;
+  values: EnumValue[];
+  min: number | null;
+  max: number | null;
+  display: string | null;
+  to: string | null;
+  many: boolean;
+  workflow: boolean;
+  description: string | null;
+  source: string;
+}
+
+export interface TypeDef {
+  name: string;
+  page: string;
+  extends: string[];
+  icon: string | null;
+  properties: PropSpec[];
+  ancestors: string[];
+}
+
+export interface Schema {
+  /** By lowercased name. */
+  types: Record<string, TypeDef>;
+  /** Property pages by key. */
+  properties: Record<string, PropSpec>;
+  warnings: string[];
 }
 
 export interface PageSummary {
@@ -74,6 +119,8 @@ export type EditCmd =
   | { cmd: "set_properties"; block: BlockKey; properties: [string, string][] }
   | { cmd: "ref_block"; block: BlockKey }
   | { cmd: "rename_page"; from: string; to: string }
+  | { cmd: "set_frontmatter"; page: string; frontmatter: string }
+  | { cmd: "set_page_property"; page: string; key: string; value: string | null }
   | { cmd: "batch"; cmds: EditCmd[] };
 
 export const api = {
@@ -81,6 +128,7 @@ export const api = {
   pages: () => invoke<PageSummary[]>("pages"),
   page: (name: string) => invoke<PageView>("page", { name }),
   journalName: (date: string | null = null) => invoke<string>("journal_name", { date }),
+  schema: () => invoke<Schema>("schema"),
   backlinks: (name: string) => invoke<RefGroup[]>("backlinks", { name }),
   blockById: (id: string) => invoke<[string, BlockView] | null>("block_by_id", { id }),
   search: (query: string, limit = 30) => invoke<SearchResult[]>("search", { query, limit }),
