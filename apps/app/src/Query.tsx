@@ -2,10 +2,11 @@
 // part of the block (`view=` on the fence line), so switching it is an ordinary, undoable edit.
 
 import { createMemo, createResource, createSignal, For, Match, Show, Switch } from "solid-js";
-import { api, type BlockView, type ItemView } from "./api";
+import { api, type BlockView, type ItemView, type QueryResult } from "./api";
 import { clickLink, Html } from "./html";
-import { render } from "./markdown";
-import { exec, navigate, openInSidebar, openPage, specsFor, version } from "./state";
+import { markerInfo, render, splitMarker } from "./markdown";
+import { colorOf, withProperty } from "./Props";
+import { cardFor, exec, navigate, openInSidebar, openPage, specsFor, version, workflowFor } from "./state";
 
 const VIEWS = [
   ["table", "Таблица"],
@@ -42,26 +43,64 @@ export function QueryBlock(props: { block: BlockView; onEdit: () => void }) {
     () => [props.block.key, props.block.content, version()] as const,
     ([key]) => api.query(key),
   );
+  return (
+    <Collection
+      title="Запрос"
+      onTitle={props.onEdit}
+      result={data()?.result}
+      view={(data()?.view as View | null) ?? null}
+      onView={(v) => void exec({ cmd: "set_content", block: props.block.key, content: withView(props.block.content, v) }, null)}
+    />
+  );
+}
+
+/** Objects of a type, on its page. The chosen view is remembered per type on this device. */
+export function TypeObjects(props: { type: string }) {
+  const [data] = createResource(
+    () => [props.type, version()] as const,
+    ([t]) => api.runQuery(`return objects(${JSON.stringify(t)})`),
+  );
+  const storageKey = () => `type-view:${props.type.toLowerCase()}`;
+  const load = (): View | null => {
+    try {
+      return localStorage.getItem(storageKey()) as View | null;
+    } catch {
+      return null;
+    }
+  };
+  const [view, setView] = createSignal<View | null>(load());
+  const choose = (v: View) => {
+    setView(v);
+    try {
+      localStorage.setItem(storageKey(), v);
+    } catch {
+      // Not critical.
+    }
+  };
+  return <Collection title="Объекты" result={data()} view={view()} onView={choose} />;
+}
+
+/** A query result with its view switcher. */
+export function Collection(props: { title: string; onTitle?: () => void; result: QueryResult | undefined; view: View | null; onView: (v: View) => void }) {
   const view = (): View => {
-    const v = data()?.view as View | null | undefined;
+    const v = props.view;
     if (v && VIEWS.some(([k]) => k === v)) return v;
-    const r = data()?.result;
+    const r = props.result;
     if (r?.kind === "groups") return "kanban";
     if (r?.kind === "items" && r.items.some((i) => i.properties.length)) return "table";
     return "list";
   };
-  const setView = (v: View) => void exec({ cmd: "set_content", block: props.block.key, content: withView(props.block.content, v) }, null);
-  const collection = () => ["items", "groups"].includes(data()?.result.kind ?? "");
+  const collection = () => ["items", "groups"].includes(props.result?.kind ?? "");
   const count = () => {
-    const r = data()?.result;
+    const r = props.result;
     return r?.kind === "items" ? r.items.length : r?.kind === "groups" ? r.groups.reduce((n, [, xs]) => n + xs.length, 0) : null;
   };
 
   return (
     <div class="query" onClick={(e) => e.stopPropagation()}>
       <div class="query-head">
-        <span class="query-title" title="Нажмите, чтобы изменить запрос" onClick={() => props.onEdit()}>
-          Запрос
+        <span class="query-title" classList={{ editable: !!props.onTitle }} title={props.onTitle ? "Нажмите, чтобы изменить запрос" : undefined} onClick={() => props.onTitle?.()}>
+          {props.title}
           <Show when={count() !== null}>
             <span class="query-count">{count()}</span>
           </Show>
@@ -69,23 +108,23 @@ export function QueryBlock(props: { block: BlockView; onEdit: () => void }) {
         <span class="spacer" />
         <For each={collection() ? VIEWS : []}>
           {([k, label]) => (
-            <button class="view-button" classList={{ active: view() === k }} onClick={() => setView(k)}>
+            <button class="view-button" classList={{ active: view() === k }} onClick={() => props.onView(k)}>
               {label}
             </button>
           )}
         </For>
       </div>
-      <Show when={data()} fallback={<div class="query-empty">…</div>}>
-        {(d) => (
+      <Show when={props.result} fallback={<div class="query-empty">…</div>}>
+        {(r) => (
           <Switch>
-            <Match when={d().result.kind === "error" && d().result}>
-              {(r) => <pre class="query-error">{(r() as { message: string }).message}</pre>}
+            <Match when={r().kind === "error" && r()}>
+              {(e) => <pre class="query-error">{(e() as { message: string }).message}</pre>}
             </Match>
-            <Match when={d().result.kind === "text" && d().result}>
-              {(r) => <pre class="query-text">{(r() as { text: string }).text}</pre>}
+            <Match when={r().kind === "text" && r()}>
+              {(t) => <pre class="query-text">{(t() as { text: string }).text}</pre>}
             </Match>
             <Match when={true}>
-              <Results result={d().result as Grouped} view={view()} />
+              <Results result={r() as Grouped} view={view()} />
             </Match>
           </Switch>
         )}
@@ -98,10 +137,11 @@ type Grouped = { kind: "items"; items: ItemView[] } | { kind: "groups"; key: str
 
 function Results(props: { result: Grouped; view: View }) {
   const items = () => (props.result.kind === "items" ? props.result.items : props.result.groups.flatMap(([, xs]) => xs));
+  const groupKey = () => (props.result.kind === "groups" ? props.result.key : "status");
   // Kanban needs groups: by the query's group, else by status.
   const groups = (): [string, ItemView[]][] => {
     if (props.result.kind === "groups") return props.result.groups;
-    const order = ["TODO", "DOING", "DONE", "CANCELED"];
+    const order = [...new Set(items().flatMap((i) => workflowFor(i.types).values.map((v) => v.name)))];
     const by = new Map<string, ItemView[]>();
     for (const i of items()) {
       const k = i.status ?? "";
@@ -119,11 +159,11 @@ function Results(props: { result: Grouped; view: View }) {
           <div class="kanban">
             <For each={groups()}>
               {([key, xs]) => (
-                <div class="kanban-col">
+                <div class="kanban-col" data-key={key} classList={{ "drop-target": dropColumn() === key && dragged() !== null }}>
                   <div class="kanban-head">
                     {key || "—"} <span class="query-count">{xs.length}</span>
                   </div>
-                  <For each={xs}>{(i) => <Card item={i} />}</For>
+                  <For each={xs}>{(i) => <Card item={i} onPointerDown={(e) => startCardDrag(e, i, groupKey())} />}</For>
                 </div>
               )}
             </For>
@@ -152,7 +192,7 @@ function Results(props: { result: Grouped; view: View }) {
 }
 
 /** A property value rendered the way its schema says (refs as links, the rest as Markdown). */
-function Cell(props: { item: ItemView; k: string }) {
+function Cell(props: { item: ItemView; k: string; badge?: boolean }) {
   const value = () => props.item.properties.find(([k]) => k === props.k)?.[1] ?? "";
   const spec = () => specsFor(props.item.types, [props.k]).find((s) => s.key === props.k);
   const html = () => {
@@ -160,18 +200,26 @@ function Cell(props: { item: ItemView; k: string }) {
     if (!v) return "";
     const s = spec();
     if (s?.type === "number" && s.display === "stars") return "★".repeat(Math.max(0, Math.min(10, Math.round(Number(v) || 0))));
-    if (s?.type === "enum") return `<span class="badge">${v.replace(/</g, "&lt;")}</span>`;
+    if (s?.type === "enum")
+      return (s.many ? v.split(",").map((x) => x.trim()) : [v])
+        .map((x) => {
+          const c = colorOf(s.values.find((e) => e.name === x)?.color);
+          return `<span class="badge"${c ? ` style="--badge: ${c.replace(/[^#\w(),. %-]/g, "")}"` : ""}>${x.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</span>`;
+        })
+        .join(" ");
+    if (s?.type === "image") return render(/^!\[/.test(v) ? v : `![](${v})`);
     if (s?.type === "ref" && !/^\[\[/.test(v)) return render(`[[${v}]]`);
     return render(v);
   };
-  return <Html class="cell" html={html()} onClick={(e) => clickLink(e)} />;
+  const wrapped = () => (props.badge && !html().includes('class="badge"') ? `<span class="badge">${html().replace(/^<p>|<\/p>\s*$/g, "")}</span>` : html());
+  return <Html class="cell" html={wrapped()} onClick={(e) => clickLink(e)} />;
 }
 
 function Name(props: { item: ItemView }) {
   return (
     <a class="item-name" onClick={(e) => open(props.item, e)} title={props.item.kind === "block" ? props.item.page : undefined}>
       <Show when={props.item.status}>
-        <span class={`item-status status-${props.item.status!.toLowerCase()}`}>{props.item.status}</span>
+        <span class={`item-status status-${markerInfo(props.item.status!, workflowFor(props.item.types)).category}`}>{props.item.status}</span>
       </Show>
       {props.item.name || "…"}
     </a>
@@ -262,6 +310,63 @@ function List(props: { items: ItemView[] }) {
   );
 }
 
+// --- kanban: dragging a card to another column sets the grouped value ---
+
+const [dragged, setDragged] = createSignal<ItemView | null>(null);
+const [dropColumn, setDropColumn] = createSignal<string | null>(null);
+
+function startCardDrag(e: PointerEvent, item: ItemView, key: string) {
+  if (e.button !== 0 || (e.target as HTMLElement).closest(".ref, .tag, a.ext")) return;
+  const card = e.currentTarget as HTMLElement;
+  const [x0, y0] = [e.clientX, e.clientY];
+  const from = card.closest<HTMLElement>(".kanban-col")?.dataset.key ?? "";
+  let started = false;
+  const column = (ev: PointerEvent) => {
+    card.style.pointerEvents = "none";
+    const col = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>(".kanban-col");
+    card.style.pointerEvents = "";
+    return col?.dataset.key ?? null;
+  };
+  const move = (ev: PointerEvent) => {
+    if (!started && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 4) return;
+    started = true;
+    setDragged(item);
+    card.style.transform = `translate(${ev.clientX - x0}px, ${ev.clientY - y0}px)`;
+    setDropColumn(column(ev));
+  };
+  const up = (ev: PointerEvent) => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    if (!started) return;
+    // The card followed the pointer, so the click that ends the drag lands on it: swallow it.
+    const swallow = (c: MouseEvent) => {
+      c.stopPropagation();
+      c.preventDefault();
+    };
+    window.addEventListener("click", swallow, { capture: true, once: true });
+    setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 300);
+    const to = column(ev);
+    card.style.transform = "";
+    setDragged(null);
+    setDropColumn(null);
+    if (to !== null && to !== from) void setGroupValue(item, key, to);
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+}
+
+/** Sets `key` of an item: a workflow status is the block's marker, otherwise a property. */
+function setGroupValue(item: ItemView, key: string, value: string) {
+  if (item.kind === "page") return exec({ cmd: "set_page_property", page: item.page, key, value: value || null }, null);
+  const wf = workflowFor(item.types);
+  if (wf.workflow && wf.key === key && (value === "" || wf.values.some((v) => v.name === value))) {
+    const [, rest] = splitMarker(item.content, wf);
+    return exec({ cmd: "set_content", block: item.block!, content: value ? `${value} ${rest}` : rest }, null);
+  }
+  const at = item.properties.findIndex(([k]) => k === key);
+  return exec({ cmd: "set_properties", block: item.block!, properties: withProperty(item.properties, at, value ? key : "", value) }, null);
+}
+
 /** First image among properties or in the content. */
 function imageOf(item: ItemView): string | null {
   const html = [...item.properties.map(([, v]) => (/^https:|^assets\//.test(v) && /\.(png|jpe?g|gif|webp|svg)$/i.test(v) ? `![](${v})` : v)), item.content].join("\n");
@@ -269,15 +374,48 @@ function imageOf(item: ItemView): string | null {
   return m ? m[0] : null;
 }
 
-function Card(props: { item: ItemView; image?: boolean }) {
-  const img = () => (props.image ? imageOf(props.item) : null);
-  const shown = () => props.item.properties.filter(([k]) => k !== "tags").slice(0, 4);
+function Card(props: { item: ItemView; image?: boolean; onPointerDown?: (e: PointerEvent) => void }) {
+  const spec = () => cardFor(props.item.types);
+  const prop = (k: string | null | undefined) => (k ? (props.item.properties.find(([x]) => x === k)?.[1] ?? "") : "");
+  const img = () => {
+    const cover = prop(spec()?.cover);
+    if (cover) return /^!\[/.test(cover) ? cover : `![](${cover})`;
+    return props.image ? imageOf(props.item) : null;
+  };
+  const accent = () => {
+    const k = spec()?.accent;
+    const v = prop(k);
+    if (!k || !v) return undefined;
+    return colorOf(specsFor(props.item.types, [k]).find((p) => p.key === k)?.values.find((e) => e.name === v)?.color);
+  };
+  const used = () => new Set(["tags", spec()?.cover, spec()?.title, spec()?.subtitle, ...(spec()?.badges ?? [])].filter(Boolean));
+  const shown = () => (spec() ? [] : props.item.properties.filter(([k]) => !used().has(k)).slice(0, 4));
   return (
-    <div class="card" onClick={(e) => (e.target as HTMLElement).closest("a, .ref, .tag") || open(props.item, e)}>
+    <div
+      class="card"
+      classList={{ dragging: dragged() === props.item, accented: !!accent() }}
+      style={accent() ? { "--card-accent": accent() } : undefined}
+      onPointerDown={(e) => props.onPointerDown?.(e)}
+      onClick={(e) => {
+        if (!(e.target as HTMLElement).closest("a, .ref, .tag")) open(props.item, e);
+      }}
+    >
       <Show when={img()}>{(m) => <Html class="card-image" html={render(m())} onClick={() => {}} />}</Show>
       <div class="card-title">
-        <Name item={props.item} />
+        <Show when={prop(spec()?.title)} fallback={<Name item={props.item} />}>
+          <Cell item={props.item} k={spec()!.title!} />
+        </Show>
       </div>
+      <Show when={prop(spec()?.subtitle)}>
+        <div class="card-subtitle">
+          <Cell item={props.item} k={spec()!.subtitle!} />
+        </div>
+      </Show>
+      <Show when={spec()?.badges.some((k) => prop(k))}>
+        <div class="card-badges">
+          <For each={spec()!.badges.filter((k) => prop(k))}>{(k) => <Cell item={props.item} k={k} badge />}</For>
+        </div>
+      </Show>
       <For each={shown()}>
         {([k]) => (
           <div class="card-prop">

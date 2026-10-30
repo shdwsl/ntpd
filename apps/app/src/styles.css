@@ -590,7 +590,7 @@ body.dragging-blocks * {
 .task.status-todo:hover:not(:disabled) {
   color: var(--fg-muted);
 }
-.task.status-doing {
+.task.status-active {
   color: #eab308;
 }
 .task.status-done {
@@ -1094,7 +1094,7 @@ mark {
   margin-right: 6px;
   color: var(--fg-muted);
 }
-.item-status.status-doing {
+.item-status.status-active {
   color: var(--accent);
 }
 .item-status.status-done,
@@ -1220,4 +1220,48 @@ mark {
 }
 .mermaid.failed pre {
   border-left: 2px solid var(--danger);
+}
+.type-schema .query {
+  margin-top: 12px;
+}
+.query-title:not(.editable) {
+  cursor: default;
+}
+.kanban .card {
+  touch-action: none;
+  user-select: none;
+}
+.card.dragging {
+  position: relative;
+  z-index: 10;
+  box-shadow: var(--shadow);
+  cursor: grabbing;
+}
+.kanban-col.drop-target {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.card.accented {
+  border-left: 3px solid var(--card-accent);
+}
+.card-subtitle {
+  color: var(--fg-muted);
+  font-size: 0.9em;
+}
+.card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+.card-badges .cell,
+.card-title .cell {
+  display: inline;
+}
+.type-icon {
+  margin-right: 2px;
+}
+.prop.invalid .prop-name {
+  text-decoration: underline wavy var(--danger);
+  text-underline-offset: 3px;
 }

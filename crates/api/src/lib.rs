@@ -273,6 +273,14 @@ impl Core {
                 },
             });
         };
+        Ok(QueryView {
+            view,
+            result: self.run_query(&source, Some(block)),
+        })
+    }
+
+    /// Runs Lua query source (type pages list their objects this way). `this` is the block it's in.
+    pub fn run_query(&self, source: &str, this: Option<BlockKey>) -> QueryResult {
         let search = |text: &str| -> Vec<BlockKey> {
             self.index
                 .search(text, 200)
@@ -286,7 +294,7 @@ impl Core {
         let env = ntpd_query::Env {
             graph: &self.graph,
             schema: &self.schema,
-            this: Some(block),
+            this,
             search: &search,
         };
         let items = |refs: Vec<ntpd_query::ItemRef>| -> Vec<ItemView> {
@@ -294,7 +302,7 @@ impl Core {
                 .filter_map(|r| views::item(&self.graph, &self.schema, r))
                 .collect()
         };
-        let result = match ntpd_query::run(&env, &source, ntpd_query::Limits::default()) {
+        match ntpd_query::run(&env, source, ntpd_query::Limits::default()) {
             Ok(ntpd_query::Output::Items { items: refs }) => {
                 QueryResult::Items { items: items(refs) }
             }
@@ -307,8 +315,7 @@ impl Core {
             },
             Ok(ntpd_query::Output::Text { text }) => QueryResult::Text { text },
             Err(message) => QueryResult::Error { message },
-        };
-        Ok(QueryView { view, result })
+        }
     }
 
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchResult>> {

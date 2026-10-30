@@ -4,6 +4,7 @@ import { api, type BlockKey, type BlockView, type EditCmd, type PageView } from 
 import { Block } from "./Block";
 import { PropsBox, SchemaTable } from "./Props";
 import { splitMarker } from "./markdown";
+import { TypeObjects } from "./Query";
 import {
   closeSideItem,
   collapsed,
@@ -16,6 +17,8 @@ import {
   schema,
   saveCollapsed,
   setError,
+  setSidePath,
+  typeIcon,
   sideItems,
   version,
 } from "./state";
@@ -96,7 +99,7 @@ function PageProps(props: { page: PageView }) {
         {(t) => (
           <section class="type-schema">
             <div class="type-head">
-              Тип
+              {typeIcon(t().name) ? `${typeIcon(t().name)} ` : ""}Тип
               <Show when={t().ancestors.length}>
                 {" "}
                 · наследует{" "}
@@ -115,6 +118,7 @@ function PageProps(props: { page: PageView }) {
             <Show when={t().properties.length} fallback={<p class="muted">Свойств пока нет: добавьте их в frontmatter (`properties:`).</p>}>
               <SchemaTable specs={t().properties} own={t().name} />
             </Show>
+            <TypeObjects type={t().name} />
           </section>
         )}
       </Show>
@@ -301,12 +305,30 @@ export function BlockScreen(props: { page: string; block: BlockKey }) {
 }
 
 /** One block with its children, without breadcrumbs (right sidebar). */
-function SideBlock(props: { page: string; block: BlockKey }) {
+function SideBlock(props: { id: number; page: string; block: BlockKey | null; path?: number[] }) {
   const page = usePage(() => props.page);
   const block = () => {
     const p = page();
-    return p ? pathTo(p.blocks, props.block)?.at(-1) ?? null : null;
+    if (!p) return null;
+    if (props.block !== null) return pathTo(p.blocks, props.block)?.at(-1) ?? null;
+    let list = p.blocks;
+    let b: BlockView | null = null;
+    for (const i of props.path ?? []) {
+      b = list[i] ?? null;
+      if (!b) return null;
+      list = b.children;
+    }
+    return b;
   };
+  createEffect(() => {
+    const p = page();
+    const b = block();
+    if (!p || !b) return;
+    const chain = pathTo(p.blocks, b.key);
+    if (!chain) return;
+    const path = chain.map((x, i) => (i === 0 ? p.blocks : chain[i - 1].children).indexOf(x));
+    setSidePath(props.id, path);
+  });
   return (
     <Show when={block()} fallback={<Show when={page()}><p class="muted">Блок больше не существует.</p></Show>}>
       {(b) => (
@@ -338,7 +360,7 @@ export function RightSidebar() {
                     ×
                   </button>
                 </header>
-                {item.kind === "page" ? <PageBody name={item.name} /> : <SideBlock page={item.page} block={item.block} />}
+                {item.kind === "page" ? <PageBody name={item.name} /> : <SideBlock id={item.id} page={item.page} block={item.block} path={item.path} />}
               </section>
             </PaneContext.Provider>
           )}

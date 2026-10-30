@@ -5,7 +5,7 @@
 // so visible pages refetch.
 
 import { createContext, createSignal } from "solid-js";
-import { api, type BlockKey, type EditCmd, type Outcome, type PropSpec, type Schema } from "./api";
+import { api, type BlockKey, type CardSpec, type EditCmd, type EnumValue, type Outcome, type PropSpec, type Schema } from "./api";
 
 export type Route =
   | { kind: "journals" }
@@ -70,7 +70,28 @@ export const refresh = () => {
 
 // --- schema (types and property definitions), refetched with every change ---
 
-const EMPTY_SCHEMA: Schema = { types: {}, properties: {}, warnings: [] };
+/** Until the core answers: the built-in Task workflow (same as crates/schema). */
+const v = (name: string, category: EnumValue["category"], color: string | null = null) => ({ name, category, color });
+const EMPTY_SCHEMA: Schema = {
+  types: {},
+  properties: {},
+  warnings: [],
+  task: {
+    key: "status",
+    type: "enum",
+    values: [v("TODO", "todo"), v("DOING", "active", "blue"), v("DONE", "done"), v("CANCELED", "canceled"), v("LATER", "todo"), v("NOW", "active", "blue")],
+    min: null,
+    max: null,
+    display: null,
+    to: null,
+    many: false,
+    workflow: true,
+    cycle: ["TODO", "DOING", "DONE"],
+    task: true,
+    description: null,
+    source: "Task",
+  },
+};
 const [schema, setSchema] = createSignal<Schema>(EMPTY_SCHEMA);
 export { schema };
 let schemaRequest = 0;
@@ -93,6 +114,51 @@ export function specsFor(types: string[], keys: string[]): PropSpec[] {
   }
   for (const k of keys) if (!out.some((q) => q.key === k) && s.properties[k]) out.push(s.properties[k]);
   return out;
+}
+
+/** Types named by tags in raw block text (`#Book`, `#[[Book]]`, `tags:: Book`), for text being typed. */
+export function typesInText(text: string): string[] {
+  const s = schema();
+  const names = [
+    ...[...text.matchAll(/(?:^|\s)#\[\[([^\]\n]+)\]\]/g)].map((m) => m[1]),
+    ...[...text.matchAll(/(?:^|\s)#([^\s,;!?"'()[\]{}<>`#]+)/g)].map((m) => m[1]),
+    ...[...text.matchAll(/^tags:: (.*)$/gm)].flatMap((m) => m[1].split(",").map((x) => x.trim().replace(/^#?\[\[|\]\]$/g, ""))),
+  ];
+  return [...new Set(names.map((n) => s.types[n.toLowerCase()]?.name).filter((n): n is string => !!n))];
+}
+
+/** Card layout of an object with these types: the first type that has one. */
+export function cardFor(types: string[]): CardSpec | null {
+  for (const t of types) {
+    const c = schema().types[t.toLowerCase()]?.card;
+    if (c) return c;
+  }
+  return null;
+}
+
+/** Common icon names → emoji; an icon that isn't a known name is shown as is (an emoji). */
+const ICONS: Record<string, string> = {
+  book: "📖", film: "🎬", movie: "🎬", person: "👤", user: "👤", people: "👥", bug: "🐞", task: "✅",
+  idea: "💡", project: "📁", folder: "📁", place: "📍", location: "📍", music: "🎵", link: "🔗",
+  star: "⭐", calendar: "📅", event: "📅", note: "📝", article: "📰", company: "🏢", tool: "🔧",
+  game: "🎮", recipe: "🍳", food: "🍳", home: "🏠", heart: "❤️", code: "💻", meeting: "🤝", goal: "🎯",
+};
+
+/** Icon of a type (from `icon:` on its page), if it has one. */
+export function typeIcon(name: string): string | null {
+  const icon = schema().types[name.toLowerCase()]?.icon?.trim();
+  if (!icon) return null;
+  return ICONS[icon.toLowerCase()] ?? (/^[\x20-\x7e]+$/.test(icon) ? null : icon);
+}
+
+/** Workflow of an object with these types (§5): the first type that declares one, else Task's. */
+export function workflowFor(types: string[]): PropSpec {
+  const s = schema();
+  for (const t of types) {
+    const w = s.types[t.toLowerCase()]?.properties.find((p) => p.workflow);
+    if (w) return w;
+  }
+  return s.task;
 }
 
 export interface Editing {
@@ -137,10 +203,38 @@ export const setLeftOpen = (v: boolean) => (setLeftOpenSignal(v), store("sidebar
 export const setRightOpen = (v: boolean) => (setRightOpenSignal(v), store("right-sidebar-open", v));
 
 /** Pages and blocks opened in the right sidebar (Shift+click), newest first. */
-export type SideItem = { id: number; kind: "page"; name: string } | { id: number; kind: "block"; page: string; block: BlockKey };
-const [sideItems, setSideItems] = createSignal<SideItem[]>([]);
+/** A block is found by its key, or after a restart (keys don't survive one) by its position. */
+export type SideItem = { id: number; kind: "page"; name: string } | { id: number; kind: "block"; page: string; block: BlockKey | null; path?: number[] };
+const [sideItems, setSideItemsSignal] = createSignal<SideItem[]>([]);
 export { sideItems };
 let sideId = 0;
+const sideKey = () => `side:${graphRoot()}`;
+
+function setSideItems(items: SideItem[]) {
+  setSideItemsSignal(items);
+  try {
+    const saved = items.map((i) => (i.kind === "page" ? { kind: "page", name: i.name } : { kind: "block", page: i.page, path: i.path }));
+    localStorage.setItem(sideKey(), JSON.stringify(saved));
+  } catch {
+    // Not critical.
+  }
+}
+
+export function loadSideItems() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(sideKey()) ?? "[]") as SideItem[];
+    setSideItemsSignal(saved.map((i) => ({ ...i, ...(i.kind === "block" ? { block: null } : {}), id: ++sideId })));
+  } catch {
+    setSideItemsSignal([]);
+  }
+}
+
+/** Remembers where a sidebar block is, so it can be found again after a restart. */
+export function setSidePath(id: number, path: number[]) {
+  const items = sideItems();
+  const i = items.find((x) => x.id === id);
+  if (i?.kind === "block" && JSON.stringify(i.path) !== JSON.stringify(path)) setSideItems(items.map((x) => (x.id === id ? { ...i, path } : x)));
+}
 
 type NewSideItem = { kind: "page"; name: string } | { kind: "block"; page: string; block: BlockKey };
 export function openInSidebar(item: NewSideItem) {

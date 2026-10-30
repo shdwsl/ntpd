@@ -80,11 +80,101 @@ local function has(a, b)
 	return false
 end
 
-local function get(item, key)
+local function field(item, key)
 	if key == "type" then
 		return item.types
 	end
 	return item[key]
+end
+
+-- `author.country`: follows ref properties (page names) up to three steps.
+local pages_by_name = {}
+local function follow(v)
+	if type(v) == "table" then
+		v = v[1]
+	end
+	if type(v) ~= "string" then
+		return nil
+	end
+	local name = string.match(v, "^%s*%[%[(.-)%]%]%s*$") or string.match(v, "^%s*#?(.-)%s*$")
+	local key = string.lower(name)
+	if pages_by_name[key] == nil then
+		pages_by_name[key] = __page(name) or false
+	end
+	return pages_by_name[key] or nil
+end
+
+local function get(item, key)
+	if not string.find(key, ".", 1, true) then
+		return field(item, key)
+	end
+	local parts = string.split(key, ".")
+	if #parts > 4 then
+		error("path " .. key .. " is deeper than 3 refs", 0)
+	end
+	local v = item
+	for i, k in ipairs(parts) do
+		if i > 1 then
+			v = follow(v)
+		end
+		if v == nil then
+			return nil
+		end
+		v = field(v, k)
+	end
+	return v
+end
+
+-- Dates: `2026-10-30`, `[[2026-10-30]]`; relative: today, yesterday, tomorrow, -7d, +2w, -1m,
+-- +1y, start_of_week, start_of_month, start_of_year. Compared as day numbers.
+local function day(t)
+	return math.floor(os.time({ year = t.year, month = t.month, day = t.day, hour = 12 }) / 86400)
+end
+
+local function date(v, relative)
+	if type(v) == "table" then
+		v = v[1]
+	end
+	if type(v) ~= "string" then
+		return nil
+	end
+	local y, m, d = string.match(v, "(%d%d%d%d)-(%d%d)-(%d%d)")
+	if y then
+		return day({ year = tonumber(y), month = tonumber(m), day = tonumber(d) })
+	end
+	if not relative then
+		return nil
+	end
+	local now = os.date("*t")
+	local s = string.lower(v)
+	if s == "today" then
+		return day(now)
+	elseif s == "yesterday" then
+		return day(now) - 1
+	elseif s == "tomorrow" then
+		return day(now) + 1
+	elseif s == "start_of_week" then
+		return day(now) - ((now.wday + 5) % 7)
+	elseif s == "start_of_month" then
+		return day({ year = now.year, month = now.month, day = 1 })
+	elseif s == "start_of_year" then
+		return day({ year = now.year, month = 1, day = 1 })
+	end
+	local sign, n, unit = string.match(s, "^([+-])(%d+)([dwmy])$")
+	if not sign then
+		error("not a date: " .. v, 0)
+	end
+	n = tonumber(n) * (sign == "-" and -1 or 1)
+	if unit == "d" then
+		return day(now) + n
+	elseif unit == "w" then
+		return day(now) + 7 * n
+	elseif unit == "m" then
+		local months = now.year * 12 + (now.month - 1) + n
+		return day({ year = months // 12, month = months % 12 + 1, day = math.min(now.day, 28) })
+	else
+		return day({ year = now.year + n, month = now.month, day = now.day })
+	end
 end
 
 local ops = {
@@ -124,6 +214,18 @@ local ops = {
 	exists = function(v, x)
 		local e = v ~= nil and v ~= ""
 		return e == x
+	end,
+	after = function(v, x)
+		local a, b = date(v), date(x, true)
+		return a ~= nil and a > b
+	end,
+	before = function(v, x)
+		local a, b = date(v), date(x, true)
+		return a ~= nil and a < b
+	end,
+	on = function(v, x)
+		local a, b = date(v), date(x, true)
+		return a ~= nil and a == b
 	end,
 	contains = function(v, x)
 		return v ~= nil and string.find(string.lower(tostring(v)), string.lower(tostring(x)), 1, true) ~= nil
@@ -313,6 +415,55 @@ function Query:group(key)
 		g.items[#g.items + 1] = it
 	end
 	return { __groups = groups, __group_key = key }
+end
+
+-- Graph traversal; the result has each item once, in order of first appearance.
+local function expand(self, f)
+	local out, seen = {}, {}
+	for _, it in ipairs(self.items) do
+		for _, x in ipairs(f(it)) do
+			if not seen[x.__ref] then
+				seen[x.__ref] = true
+				out[#out + 1] = x
+			end
+		end
+	end
+	return q(out)
+end
+
+function Query:children()
+	return expand(self, __children)
+end
+
+function Query:parent()
+	return expand(self, __parent)
+end
+
+function Query:refs()
+	return expand(self, __refs)
+end
+
+function Query:backlinks()
+	return expand(self, __backlinks)
+end
+
+-- An item (like `this`), a list of items or a query → a query.
+function from(x)
+	if x == nil then
+		return q({})
+	end
+	if x.__query then
+		return x
+	end
+	if x.__ref then
+		return q({ x })
+	end
+	return q(x)
+end
+
+-- A page by name, as an item (nil if there is none).
+function page(name)
+	return __page(name)
 end
 
 function objects(t, opts)

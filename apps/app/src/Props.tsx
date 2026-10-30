@@ -42,7 +42,8 @@ const COLORS: Record<string, string> = {
   gray: "#9ca3af",
   grey: "#9ca3af",
 };
-const color = (c: string | null | undefined) => (c ? (COLORS[c.toLowerCase()] ?? c) : undefined);
+export const colorOf = (c: string | null | undefined) => (c ? (COLORS[c.toLowerCase()] ?? c) : undefined);
+const color = colorOf;
 
 export function PropsBox(props: {
   entries: [string, string][];
@@ -91,7 +92,7 @@ export function PropsBox(props: {
       <div class="props">
         <For each={rows()}>
           {(row) => (
-            <div class="prop" classList={{ unset: row.at < 0 }} title={row.spec?.description ?? undefined}>
+            <div class="prop" classList={{ unset: row.at < 0, invalid: !!problem(row) }} title={problem(row) ?? row.spec?.description ?? undefined}>
               <Show
                 when={isEditing(row, "key")}
                 fallback={
@@ -109,6 +110,26 @@ export function PropsBox(props: {
       </div>
     </Show>
   );
+}
+
+/** Why a value doesn't fit its spec (a warning: files are edited by hand too, nothing is refused). */
+export function problem(row: { value: string; spec?: PropSpec }): string | null {
+  const s = row.spec;
+  const v = row.value.trim();
+  if (!s || !v) return null;
+  if (s.type === "number") {
+    const n = Number(v);
+    if (Number.isNaN(n)) return `«${v}» — не число`;
+    if (s.min !== null && n < s.min) return `меньше минимума (${s.min})`;
+    if (s.max !== null && n > s.max) return `больше максимума (${s.max})`;
+  }
+  if (s.type === "enum" && s.values.length) {
+    const bad = (s.many ? v.split(",").map((x) => x.trim()) : [v]).filter((x) => !s.values.some((e) => e.name === x));
+    if (bad.length) return `не из списка: ${bad.join(", ")} (допустимо: ${s.values.map((e) => e.name).join(", ")})`;
+  }
+  if (s.type === "bool" && !/^(true|false|yes|no|1|0|да|нет)$/i.test(v)) return `«${v}» — не да/нет`;
+  if (s.type === "url" && !/^(https?:|mailto:)/i.test(v)) return "не ссылка http(s)";
+  return null;
 }
 
 /** Text input that commits on Enter or blur and cancels on Escape (`null`). */

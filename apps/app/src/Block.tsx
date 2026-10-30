@@ -1,10 +1,10 @@
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show, useContext } from "solid-js";
 import { api, type BlockKey, type BlockView } from "./api";
 import { dragging, drop, startDrag, takeSuppressedClick } from "./dnd";
-import { cycleMarker, render, splitMarker } from "./markdown";
+import { type Category, cycleMarker, markerInfo, render, splitMarker, toggleMarker } from "./markdown";
 import { findCommands, type SlashCommand } from "./slash";
 import { clickLink, Html } from "./html";
-import { PROPERTY_LINE, PropsBox, withProperty } from "./Props";
+import { colorOf, PROPERTY_LINE, PropsBox, withProperty } from "./Props";
 import { isQuery, QueryBlock } from "./Query";
 import {
   contentOf,
@@ -22,6 +22,7 @@ import {
   setCollapsedFor,
   setEditing,
   typed,
+  workflowFor,
 } from "./state";
 
 /** A block with its children. `readonly` blocks (backlinks) aren't edited in place. */
@@ -91,21 +92,21 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
   );
 }
 
-/** Task status icons, as in Logseq (Tabler circle family). */
-function StatusIcon(props: { marker: string }) {
+/** Task status icons by category, as in Logseq (Tabler circle family). */
+function StatusIcon(props: { category: Category }) {
   return (
     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-      {props.marker === "DOING" ? (
+      {props.category === "active" ? (
         <>
           <path d="M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0 -18z" />
           <path d="M12 3v18a9 9 0 0 0 0 -18z" fill="currentColor" />
         </>
-      ) : props.marker === "DONE" ? (
+      ) : props.category === "done" ? (
         <>
           <path d="M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0 -18z" fill="currentColor" stroke="none" />
           <path d="M8.5 12.5l2.5 2.5l4.5 -5" stroke="var(--bg)" />
         </>
-      ) : props.marker === "CANCELED" ? (
+      ) : props.category === "canceled" ? (
         <>
           <path d="M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0 -18z" />
           <path d="M9.5 9.5l5 5m0 -5l-5 5" />
@@ -117,17 +118,17 @@ function StatusIcon(props: { marker: string }) {
   );
 }
 
-const STATUS_NAMES: Record<string, string> = { TODO: "Сделать", DOING: "В работе", DONE: "Готово", CANCELED: "Отменено" };
+const CATEGORY_NAMES: Record<Category, string> = { todo: "сделать", active: "в работе", done: "готово", canceled: "отменено" };
 
 function Rendered(props: { block: BlockView; readonly?: boolean }) {
   const pane = useContext(PaneContext);
-  const parts = () => splitMarker(props.block.content);
+  const wf = () => workflowFor(props.block.types);
+  const parts = () => splitMarker(props.block.content, wf());
+  const info = () => (parts()[0] ? markerInfo(parts()[0]!, wf()) : null);
   const toggle = (e: Event) => {
     e.stopPropagation();
     if (props.readonly) return;
-    const [marker, rest] = parts();
-    const content = (marker === "DONE" ? "TODO " : "DONE ") + rest;
-    void exec({ cmd: "set_content", block: props.block.key, content });
+    void exec({ cmd: "set_content", block: props.block.key, content: toggleMarker(props.block.content, wf()) });
   };
   const onClick = (e: MouseEvent) => {
     if (clickLink(e) || props.readonly) return;
@@ -138,16 +139,17 @@ function Rendered(props: { block: BlockView; readonly?: boolean }) {
     setEditing({ block: props.block.key, caret: props.block.content.length, pane });
   };
   return (
-    <div class="rendered" classList={{ done: parts()[0] === "DONE", canceled: parts()[0] === "CANCELED" }} onClick={onClick}>
+    <div class="rendered" classList={{ done: info()?.category === "done", canceled: info()?.category === "canceled" }} onClick={onClick}>
       <Show when={parts()[0]}>
         {(m) => (
           <button
-            class={`task status-${m().toLowerCase()}`}
-            title={`${STATUS_NAMES[m()]} — нажмите, чтобы ${m() === "DONE" ? "вернуть" : "завершить"} (Ctrl+Enter — по кругу)`}
+            class={`task status-${info()!.category}`}
+            style={info()!.color ? { color: colorOf(info()!.color) } : undefined}
+            title={`${m()} (${CATEGORY_NAMES[info()!.category]}) — нажмите, чтобы ${info()!.category === "done" ? "вернуть" : "завершить"} (Ctrl+Enter — по кругу)`}
             disabled={props.readonly}
             onClick={toggle}
           >
-            <StatusIcon marker={m()} />
+            <StatusIcon category={info()!.category} />
           </button>
         )}
       </Show>
@@ -241,7 +243,7 @@ function Editor(props: { block: BlockView }) {
     const slash = /(?:^|\s)\/([^\s/]*)$/.exec(before);
     if (slash) {
       acRequest++;
-      const items = findCommands(slash[1]).map((c) => ({ label: c.label, detail: c.hint, command: c }));
+      const items = findCommands(slash[1], ta.value).map((c) => ({ label: c.label, detail: c.hint, command: c }));
       const start = before.length - slash[1].length - 1;
       return setAc(items.length ? { kind: "slash", start, items, sel: 0 } : null);
     }

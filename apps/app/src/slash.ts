@@ -2,6 +2,7 @@
 // Each command is a pure edit of the block text; the editor applies the result.
 
 import { splitMarker } from "./markdown";
+import { typesInText, workflowFor } from "./state";
 
 export interface TextEdit {
   text: string;
@@ -33,7 +34,7 @@ function linePrefix(text: string, at: number, prefix: string): TextEdit {
   const line = text.slice(start);
   const old = /^(#{1,6} |> )/.exec(line)?.[0] ?? "";
   // The marker stays before the heading on the first line.
-  const marker = start === 0 ? (/^(TODO|DOING|DONE|CANCELED) /.exec(line)?.[0] ?? "") : "";
+  const marker = start === 0 ? line.slice(0, line.length - splitMarker(line, workflowFor(typesInText(text)))[1].length) : "";
   const body = line.slice(marker.length).replace(/^(#{1,6} |> )/, "");
   const head = text.slice(0, start) + marker + prefix;
   return { text: head + body, caret: at - start - marker.length - old.length + head.length };
@@ -41,7 +42,7 @@ function linePrefix(text: string, at: number, prefix: string): TextEdit {
 
 function marker(m: string | null): (text: string, at: number) => TextEdit {
   return (text, at) => {
-    const [, rest] = splitMarker(text);
+    const [, rest] = splitMarker(text, workflowFor(typesInText(text)));
     const removed = text.length - rest.length;
     const added = m ? `${m} ` : "";
     return { text: added + rest, caret: Math.max(added.length, at - removed + added.length) };
@@ -60,6 +61,8 @@ const fence = (lang: string) => (text: string, at: number) => {
   const before = at > 0 && text[at - 1] !== "\n" ? "\n" : "";
   return insert(text, at, `${before}\`\`\`${lang}\n\n\`\`\``, before.length + 4 + lang.length);
 };
+
+const TASK_HINTS = ["TODO", "DOING", "DONE", "CANCELED"];
 
 export const COMMANDS: SlashCommand[] = [
   { label: "Сделать", hint: "TODO", keywords: "todo task задача", apply: marker("TODO") },
@@ -105,9 +108,18 @@ export const COMMANDS: SlashCommand[] = [
 
 /** Commands matching `query`: a word of the name or keywords starts with it, or the name contains
  *  it. Strict on purpose, so typing a path like `/usr` doesn't pick a command on Enter. */
-export function findCommands(query: string): SlashCommand[] {
+export function findCommands(query: string, text = ""): SlashCommand[] {
   const q = query.toLowerCase();
-  if (!q) return COMMANDS;
+  // A typed block offers its own workflow's statuses instead of the Task ones.
+  const wf = workflowFor(typesInText(text));
+  const all =
+    wf.source === "Task"
+      ? COMMANDS
+      : [
+          ...wf.values.map((v) => ({ label: v.name, hint: v.category ?? "", keywords: "status статус", apply: marker(v.name) })),
+          ...COMMANDS.filter((c) => !TASK_HINTS.includes(c.hint)),
+        ];
+  if (!q) return all;
   const score = (c: SlashCommand) => {
     const label = c.label.toLowerCase();
     const words = label.split(/\s+/);
@@ -117,7 +129,7 @@ export function findCommands(query: string): SlashCommand[] {
     if (label.includes(q)) return 20;
     return Infinity;
   };
-  return COMMANDS.map((c) => ({ c, s: score(c) }))
+  return all.map((c) => ({ c, s: score(c) }))
     .filter((x) => x.s < Infinity)
     .sort((a, b) => a.s - b.s)
     .map((x) => x.c);

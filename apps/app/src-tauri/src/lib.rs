@@ -4,8 +4,8 @@
 mod appearance;
 
 use ntpd_api::{
-    BlockId, BlockKey, BlockView, Core, EditCmd, Outcome, PageSummary, PageView, QueryView,
-    RefGroup, SearchResult, Watcher,
+    BlockId, BlockKey, BlockView, Core, EditCmd, Outcome, PageSummary, PageView, QueryResult,
+    QueryView, RefGroup, SearchResult, Watcher,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -146,6 +146,12 @@ async fn query(state: State<'_, App>, block: BlockKey) -> Res<QueryView> {
     state.with(|c| c.query(block))
 }
 
+/// Result of Lua query source that isn't in a block (a type page's objects).
+#[tauri::command]
+async fn run_query(state: State<'_, App>, source: String) -> Res<QueryResult> {
+    state.with(|c| Ok(c.run_query(&source, None)))
+}
+
 /// Types and property definitions (`ntpd_schema::Schema`).
 #[tauri::command]
 async fn schema(state: State<'_, App>) -> Res<serde_json::Value> {
@@ -237,6 +243,7 @@ pub fn run() {
             backlinks,
             schema,
             query,
+            run_query,
             block_by_id,
             search,
             find_pages,

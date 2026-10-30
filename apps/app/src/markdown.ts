@@ -4,7 +4,8 @@
 
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { Marked, type Tokens } from "marked";
-import { graphRoot } from "./state";
+import type { PropSpec } from "./api";
+import { graphRoot, typeIcon, typesInText, workflowFor } from "./state";
 
 const esc = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -41,7 +42,10 @@ const marked = new Marked({
         const name = m[1].replace(/[.:]+$/, "");
         if (name) return { type: "tag", raw: "#" + name, name };
       },
-      renderer: (t) => `<a class="tag" data-page="${esc(t.name)}">#${esc(t.name)}</a>`,
+      renderer: (t) => {
+        const icon = typeIcon(t.name);
+        return `<a class="tag" data-page="${esc(t.name)}">${icon ? `<span class="type-icon">${esc(icon)}</span>` : "#"}${esc(t.name)}</a>`;
+      },
     },
     {
       name: "blockRef",
@@ -77,20 +81,40 @@ const marked = new Marked({
   },
 });
 
-export const MARKERS = ["TODO", "DOING", "DONE", "CANCELED"] as const;
-export type Marker = (typeof MARKERS)[number];
+export type Category = "todo" | "active" | "done" | "canceled";
 
-/** Workflow marker at the start of the block (built-in Task statuses, ARCHITECTURE §5). */
-export function splitMarker(content: string): [Marker | null, string] {
-  const m = /^(TODO|DOING|DONE|CANCELED)(?: |$)/.exec(content);
-  return m ? [m[1] as Marker, content.slice(m[0].length)] : [null, content];
+/** Workflow marker at the start of the block, among the workflow's values (ARCHITECTURE §5).
+ *  Without a workflow: the one for the tags in the text. */
+export function splitMarker(content: string, wf?: PropSpec): [string | null, string] {
+  const w = wf ?? workflowFor(typesInText(content));
+  const word = /^(\S+)(?: |\n|$)/.exec(content);
+  if (!word || !w.values.some((v) => v.name === word[1])) return [null, content];
+  return [word[1], content.slice(word[0].length).replace(/^ /, "")];
 }
 
-/** `mod+enter`: TODO → DOING → DONE → no marker. */
-export function cycleMarker(content: string): string {
-  const [marker, rest] = splitMarker(content);
-  const next: Record<string, string> = { "": "TODO ", TODO: "DOING ", DOING: "DONE ", DONE: "", CANCELED: "" };
-  return next[marker ?? ""] + rest;
+/** Category and colour of a marker; a value without a category is todo (done if last). */
+export function markerInfo(word: string, wf: PropSpec): { category: Category; color: string | null } {
+  const i = wf.values.findIndex((v) => v.name === word);
+  const v = wf.values[i];
+  return { category: v?.category ?? (i === wf.values.length - 1 ? "done" : "todo"), color: v?.color ?? null };
+}
+
+/** `mod+enter`: no marker → the cycle's first → … → its last → no marker. */
+export function cycleMarker(content: string, wf?: PropSpec): string {
+  const w = wf ?? workflowFor(typesInText(content));
+  const [marker, rest] = splitMarker(content, w);
+  const i = marker === null ? -1 : w.cycle.indexOf(marker);
+  if (marker !== null && i < 0) return rest;
+  const next = w.cycle[i + 1];
+  return next ? `${next} ${rest}` : rest;
+}
+
+/** Click on the status icon: done ↔ the first status. */
+export function toggleMarker(content: string, wf: PropSpec): string {
+  const [marker, rest] = splitMarker(content, wf);
+  const done = marker !== null && markerInfo(marker, wf).category === "done";
+  const target = done ? wf.cycle[0] : (wf.values.find((v) => v.category === "done")?.name ?? wf.cycle[wf.cycle.length - 1]);
+  return target ? `${target} ${rest}` : rest;
 }
 
 export function render(content: string): string {

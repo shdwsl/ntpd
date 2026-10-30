@@ -61,7 +61,7 @@ pub struct EnumValue {
     pub category: Option<Category>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PropSpec {
     pub key: String,
     #[serde(rename = "type")]
@@ -76,10 +76,62 @@ pub struct PropSpec {
     pub to: Option<String>,
     /// Several values (comma-separated in the file).
     pub many: bool,
+    /// Values are markers at the start of a block (`- DOING …`), see [`Schema::marker`]. Set by
+    /// `workflow: true`, or when values have categories.
     pub workflow: bool,
+    /// Order `mod+enter` steps through; by default every value but the canceled ones.
+    pub cycle: Vec<String>,
+    /// `task: false`: markers work, but objects aren't tasks (`tasks()`, counters).
+    pub task: bool,
     pub description: Option<String>,
     /// The type or property page that defined it.
     pub source: String,
+}
+
+impl Default for PropSpec {
+    fn default() -> Self {
+        PropSpec {
+            key: String::new(),
+            ty: PropType::Text,
+            values: vec![],
+            min: None,
+            max: None,
+            display: None,
+            to: None,
+            many: false,
+            workflow: false,
+            cycle: vec![],
+            task: true,
+            description: None,
+            source: String::new(),
+        }
+    }
+}
+
+/// A workflow marker found at the start of a block.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Marker {
+    pub word: String,
+    pub category: Category,
+    pub color: Option<String>,
+    /// Counts as a task (the workflow doesn't say `task: false`).
+    pub task: bool,
+}
+
+/// How objects of a type look as cards (gallery, kanban, board): property names for each part.
+/// Declared as `card: { cover: cover, subtitle: author, badges: [status], accent: status }`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct CardSpec {
+    /// Image property shown on top.
+    pub cover: Option<String>,
+    /// Property shown instead of the name.
+    pub title: Option<String>,
+    /// Property shown muted under the title.
+    pub subtitle: Option<String>,
+    /// Properties shown as badges.
+    pub badges: Vec<String>,
+    /// Enum property whose colour tints the card.
+    pub accent: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -93,6 +145,8 @@ pub struct TypeDef {
     pub properties: Vec<PropSpec>,
     /// All ancestors, nearest first (without itself).
     pub ancestors: Vec<String>,
+    /// Own, or the nearest ancestor's.
+    pub card: Option<CardSpec>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -101,7 +155,34 @@ pub struct Schema {
     types: BTreeMap<String, TypeDef>,
     /// Property pages by key.
     properties: BTreeMap<String, PropSpec>,
+    /// Workflow of untagged markers: the `Task` type's when it declares one, else the built-in
+    /// TODO / DOING / DONE / CANCELED (plus Logseq's LATER / NOW).
+    pub task: PropSpec,
     pub warnings: Vec<String>,
+}
+
+fn builtin_task() -> PropSpec {
+    let v = |name: &str, category, color: Option<&str>| EnumValue {
+        name: name.to_owned(),
+        color: color.map(str::to_owned),
+        category: Some(category),
+    };
+    PropSpec {
+        key: "status".to_owned(),
+        ty: PropType::Enum,
+        values: vec![
+            v("TODO", Category::Todo, None),
+            v("DOING", Category::Active, Some("blue")),
+            v("DONE", Category::Done, None),
+            v("CANCELED", Category::Canceled, None),
+            v("LATER", Category::Todo, None),
+            v("NOW", Category::Active, Some("blue")),
+        ],
+        workflow: true,
+        cycle: vec!["TODO".into(), "DOING".into(), "DONE".into()],
+        source: "Task".to_owned(),
+        ..PropSpec::default()
+    }
 }
 
 struct RawType {
@@ -109,11 +190,15 @@ struct RawType {
     extends: Vec<String>,
     icon: Option<String>,
     props: Vec<(String, Value)>,
+    card: Option<CardSpec>,
 }
 
 impl Schema {
     pub fn build(g: &Graph) -> Schema {
-        let mut s = Schema::default();
+        let mut s = Schema {
+            task: builtin_task(),
+            ..Schema::default()
+        };
         let mut raw: Vec<RawType> = Vec::new();
         let mut pages: Vec<(PageKey, &ntpd_model::Page)> = g.pages().collect();
         pages.sort_by(|a, b| a.1.name.cmp(&b.1.name));
@@ -137,6 +222,16 @@ impl Schema {
                             .collect(),
                         _ => vec![],
                     },
+                    card: match m.get("card") {
+                        Some(Value::Mapping(c)) => Some(CardSpec {
+                            cover: str_of(c, "cover"),
+                            title: str_of(c, "title"),
+                            subtitle: str_of(c, "subtitle"),
+                            badges: names_of(c.get("badges")),
+                            accent: str_of(c, "accent"),
+                        }),
+                        _ => None,
+                    },
                 }),
                 Some("property") => {
                     let key = str_of(m, "key").unwrap_or_else(|| p.name.clone());
@@ -156,8 +251,15 @@ impl Schema {
             .iter()
             .map(|t| (t.name.to_lowercase(), t.extends.clone()))
             .collect();
+        let cards: HashMap<String, CardSpec> = raw
+            .iter()
+            .filter_map(|t| Some((t.name.to_lowercase(), t.card.clone()?)))
+            .collect();
         for t in &raw {
             let ancestors = s.ancestors(&t.name, &parents);
+            let card = std::iter::once(&t.name)
+                .chain(&ancestors)
+                .find_map(|n| cards.get(&n.to_lowercase()).cloned());
             let mut props: Vec<PropSpec> = Vec::new();
             for name in std::iter::once(t.name.clone()).chain(ancestors.iter().cloned()) {
                 for p in own.get(&name.to_lowercase()).into_iter().flatten() {
@@ -175,8 +277,15 @@ impl Schema {
                     icon: t.icon.clone(),
                     properties: props,
                     ancestors,
+                    card,
                 },
             );
+        }
+        if let Some(w) = s
+            .get("Task")
+            .and_then(|t| t.properties.iter().find(|p| p.workflow))
+        {
+            s.task = w.clone();
         }
         s
     }
@@ -293,8 +402,55 @@ impl Schema {
         }
         if let Some(Value::Bool(b)) = m.get("workflow") {
             p.workflow = *b;
+        } else if p.values.iter().any(|v| v.category.is_some()) {
+            p.workflow = true;
+        }
+        if let Some(Value::Bool(b)) = m.get("task") {
+            p.task = *b;
+        }
+        if m.contains_key("cycle") {
+            p.cycle = names_of(m.get("cycle"));
+        }
+        if p.workflow && p.cycle.is_empty() {
+            p.cycle = p
+                .values
+                .iter()
+                .filter(|v| v.category != Some(Category::Canceled))
+                .map(|v| v.name.clone())
+                .collect();
         }
         p
+    }
+
+    /// The workflow of an object with these types: the first one (or its ancestors) that declares
+    /// a workflow property, else `Task`'s.
+    pub fn workflow_for(&self, types: &[String]) -> &PropSpec {
+        types
+            .iter()
+            .filter_map(|t| self.get(t))
+            .find_map(|t| t.properties.iter().find(|p| p.workflow))
+            .unwrap_or(&self.task)
+    }
+
+    /// The workflow marker a block starts with, resolved in its types' workflow (§5).
+    pub fn marker(&self, content: &str, properties: &[(String, String)]) -> Option<Marker> {
+        let word = content
+            .split([' ', '\n'])
+            .next()
+            .filter(|w| !w.is_empty())?;
+        let w = self.workflow_for(&self.block_types(content, properties));
+        let i = w.values.iter().position(|v| v.name == word)?;
+        let v = &w.values[i];
+        Some(Marker {
+            word: v.name.clone(),
+            category: v.category.unwrap_or(if i + 1 == w.values.len() {
+                Category::Done
+            } else {
+                Category::Todo
+            }),
+            color: v.color.clone(),
+            task: w.task,
+        })
     }
 
     pub fn types(&self) -> impl Iterator<Item = &TypeDef> {

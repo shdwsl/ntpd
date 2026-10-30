@@ -16,6 +16,7 @@ use mlua::{Lua, LuaOptions, StdLib, Table, Value, VmState};
 use ntpd_model::{BlockKey, Graph, PageKey};
 use ntpd_schema::Schema;
 use serde::Serialize;
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 const PRELUDE: &str = include_str!("prelude.lua");
@@ -103,6 +104,28 @@ pub fn run(env: &Env, source: &str, limits: Limits) -> Result<Output, String> {
         Ok(VmState::Continue)
     });
 
+    let links = std::cell::OnceCell::new();
+    let backlinks = |r: ItemRef| -> Vec<ItemRef> {
+        let map = links.get_or_init(|| backlink_map(env));
+        let key = match r {
+            ItemRef::Page(p) => env
+                .graph
+                .page(p)
+                .map(|p| format!("p:{}", p.name.to_lowercase())),
+            ItemRef::Block(b) => env
+                .graph
+                .block(b)
+                .and_then(|b| b.id.as_ref())
+                .map(|id| format!("b:{}", id.as_str())),
+        };
+        key.and_then(|k| map.get(&k).cloned())
+            .unwrap_or_default()
+            .into_iter()
+            .map(ItemRef::Block)
+            .collect()
+    };
+    let backlinks = &backlinks;
+
     let result = lua.scope(|scope| {
         let g = lua.globals();
         g.set(
@@ -148,6 +171,33 @@ pub fn run(env: &Env, source: &str, limits: Limits) -> Result<Output, String> {
             "__is_a",
             scope.create_function(|_, (t, a): (String, String)| Ok(env.schema.is_a(&t, &a)))?,
         )?;
+        g.set(
+            "__children",
+            scope.create_function(move |lua, t| traverse(lua, env, t, |r| children(env, r)))?,
+        )?;
+        g.set(
+            "__parent",
+            scope.create_function(move |lua, t| {
+                traverse(lua, env, t, |r| parent(env, r).into_iter().collect())
+            })?,
+        )?;
+        g.set(
+            "__refs",
+            scope.create_function(move |lua, t| traverse(lua, env, t, |r| outgoing(env, r)))?,
+        )?;
+        g.set(
+            "__backlinks",
+            scope.create_function(move |lua, t| traverse(lua, env, t, backlinks))?,
+        )?;
+        g.set(
+            "__page",
+            scope.create_function(|lua, name: String| {
+                match env.graph.page_by_name(ntpd_schema::clean_name(&name)) {
+                    Some(p) => item(lua, env, ItemRef::Page(p)).map(Value::Table),
+                    None => Ok(Value::Nil),
+                }
+            })?,
+        )?;
         lua.load(PRELUDE).set_name("prelude").exec()?;
         if let Some(b) = env.this {
             g.set("this", item(&lua, env, ItemRef::Block(b))?)?;
@@ -189,28 +239,134 @@ fn blocks(env: &Env) -> Vec<ItemRef> {
     out
 }
 
-fn tasks(env: &Env) -> Vec<ItemRef> {
-    blocks(env)
+fn traverse(
+    lua: &Lua,
+    env: &Env,
+    t: Table,
+    f: impl Fn(ItemRef) -> Vec<ItemRef>,
+) -> mlua::Result<Table> {
+    match item_ref(env, &t) {
+        Some(r) => items(lua, env, f(r)),
+        None => lua.create_table(),
+    }
+}
+
+fn children(env: &Env, r: ItemRef) -> Vec<ItemRef> {
+    let keys = match r {
+        ItemRef::Page(p) => env.graph.page(p).map(|p| p.roots.clone()),
+        ItemRef::Block(b) => env.graph.block(b).map(|b| b.children.clone()),
+    };
+    keys.unwrap_or_default()
         .into_iter()
-        .filter(|r| matches!(r, ItemRef::Block(b) if env.graph.block(*b).is_some_and(|b| marker(&b.content).is_some())))
+        .map(ItemRef::Block)
         .collect()
 }
 
-const MARKERS: &[(&str, &str)] = &[
-    ("TODO", "todo"),
-    ("DOING", "active"),
-    ("DONE", "done"),
-    ("CANCELED", "canceled"),
-    ("LATER", "todo"),
-    ("NOW", "active"),
-];
+fn parent(env: &Env, r: ItemRef) -> Option<ItemRef> {
+    let ItemRef::Block(b) = r else { return None };
+    let b = env.graph.block(b)?;
+    Some(b.parent.map_or(ItemRef::Page(b.page), ItemRef::Block))
+}
 
-fn marker(content: &str) -> Option<(&'static str, &'static str)> {
-    MARKERS.iter().copied().find(|(m, _)| {
-        content
-            .strip_prefix(m)
-            .is_some_and(|r| r.is_empty() || r.starts_with(' '))
-    })
+/// Text a block refers from: its content and property values.
+fn block_texts(b: &ntpd_model::Block) -> impl Iterator<Item = &str> {
+    std::iter::once(b.content.as_str()).chain(b.properties.iter().map(|(_, v)| v.as_str()))
+}
+
+/// What a block refers to (pages that exist, blocks by id); for a page, what its blocks refer to.
+fn outgoing(env: &Env, r: ItemRef) -> Vec<ItemRef> {
+    let blocks = match r {
+        ItemRef::Block(b) => vec![b],
+        ItemRef::Page(p) => env.graph.blocks_in_order(p).unwrap_or_default(),
+    };
+    let mut out = Vec::new();
+    for b in blocks.into_iter().filter_map(|b| env.graph.block(b)) {
+        for text in block_texts(b) {
+            for x in ntpd_syntax::refs(text) {
+                let found = match x.kind {
+                    ntpd_syntax::RefKind::Block => ntpd_model::BlockId::new(x.target)
+                        .and_then(|id| env.graph.block_by_id(&id))
+                        .map(ItemRef::Block),
+                    _ => env.graph.page_by_name(x.target).map(ItemRef::Page),
+                };
+                if let Some(f) = found
+                    && !out.contains(&f)
+                {
+                    out.push(f);
+                }
+            }
+        }
+        for (k, v) in &b.properties {
+            if k == "tags" {
+                for t in v.split(',') {
+                    if let Some(p) = env.graph.page_by_name(ntpd_schema::clean_name(t)) {
+                        let f = ItemRef::Page(p);
+                        if !out.contains(&f) {
+                            out.push(f);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Blocks referring to each page (`p:<lowercased name>`) and block id (`b:<id>`), in graph order.
+fn backlink_map(env: &Env) -> HashMap<String, Vec<BlockKey>> {
+    let mut map: HashMap<String, Vec<BlockKey>> = HashMap::new();
+    for r in blocks(env) {
+        let ItemRef::Block(bk) = r else { continue };
+        let Some(b) = env.graph.block(bk) else {
+            continue;
+        };
+        let mut keys: Vec<String> = Vec::new();
+        for text in block_texts(b) {
+            for x in ntpd_syntax::refs(text) {
+                keys.push(match x.kind {
+                    ntpd_syntax::RefKind::Block => format!("b:{}", x.target),
+                    _ => format!("p:{}", x.target.to_lowercase()),
+                });
+            }
+        }
+        for (k, v) in &b.properties {
+            if k == "tags" {
+                keys.extend(
+                    v.split(',')
+                        .map(|t| format!("p:{}", ntpd_schema::clean_name(t).to_lowercase())),
+                );
+            }
+        }
+        keys.dedup();
+        for k in keys {
+            let list = map.entry(k).or_default();
+            if list.last() != Some(&bk) {
+                list.push(bk);
+            }
+        }
+    }
+    map
+}
+
+fn tasks(env: &Env) -> Vec<ItemRef> {
+    blocks(env)
+        .into_iter()
+        .filter(|r| {
+            matches!(r, ItemRef::Block(b) if env.graph.block(*b).is_some_and(|b| {
+                env.schema.marker(&b.content, &b.properties).is_some_and(|m| m.task)
+            }))
+        })
+        .collect()
+}
+
+fn category(c: ntpd_schema::Category) -> &'static str {
+    use ntpd_schema::Category as C;
+    match c {
+        C::Todo => "todo",
+        C::Active => "active",
+        C::Done => "done",
+        C::Canceled => "canceled",
+    }
 }
 
 fn items(lua: &Lua, env: &Env, refs: Vec<ItemRef>) -> mlua::Result<Table> {
@@ -277,9 +433,9 @@ fn item(lua: &Lua, env: &Env, r: ItemRef) -> mlua::Result<Table> {
                 .filter(|r| r.kind == ntpd_syntax::RefKind::Tag)
                 .map(|r| r.target.to_owned())
                 .collect();
-            let m = marker(&b.content);
-            let text = m.map_or(b.content.as_str(), |(w, _)| {
-                b.content[w.len()..].trim_start()
+            let m = env.schema.marker(&b.content, &b.properties);
+            let text = m.as_ref().map_or(b.content.as_str(), |m| {
+                b.content[m.word.len()..].trim_start()
             });
             t.set("kind", "block")?;
             t.set("name", text.lines().next().unwrap_or(""))?;
@@ -290,9 +446,9 @@ fn item(lua: &Lua, env: &Env, r: ItemRef) -> mlua::Result<Table> {
             if let Some(id) = &b.id {
                 t.set("id", id.as_str())?;
             }
-            if let Some((w, c)) = m {
-                t.set("status", w)?;
-                t.set("category", c)?;
+            if let Some(m) = m {
+                t.set("status", m.word)?;
+                t.set("category", category(m.category))?;
             }
             t.set("__ref", format!("b{}", bk.0))?;
         }
@@ -393,7 +549,12 @@ fn order_groups(env: &Env, key: &str, groups: &mut [(String, Vec<ItemRef>)]) {
         .map(|p| p.values.iter().map(|v| v.name.clone()).collect())
         .unwrap_or_else(|| {
             if key == "status" {
-                MARKERS[..4].iter().map(|(m, _)| m.to_string()).collect()
+                env.schema
+                    .task
+                    .values
+                    .iter()
+                    .map(|v| v.name.clone())
+                    .collect()
             } else {
                 vec![]
             }

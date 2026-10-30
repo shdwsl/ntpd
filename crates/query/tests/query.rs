@@ -210,3 +210,107 @@ fn parses_query_blocks() {
     assert_eq!(parse_block("```queryx\n```"), None);
     assert_eq!(parse_block("text"), None);
 }
+
+#[test]
+fn tasks_follow_type_workflows() {
+    let dir = tempfile::tempdir().unwrap();
+    for (p, t) in [
+        (
+            "pages/Bug.md",
+            "---\nkind: type\nproperties:\n  status:\n    values:\n      NEW: { category: todo }\n      FIXING: { category: active }\n      CLOSED: { category: done }\n---\n",
+        ),
+        (
+            "pages/Book.md",
+            "---\nkind: type\nproperties:\n  status: { workflow: true, task: false, values: [WANT, READ] }\n---\n",
+        ),
+        (
+            "pages/Work.md",
+            "- FIXING parser #Bug\n- TODO lunch\n- WANT Dune #Book\n- NEW thing\n",
+        ),
+    ] {
+        let path = dir.path().join(p);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, t).unwrap();
+    }
+    let (g, _) = Graph::open(dir.path()).unwrap();
+    let text = |src: &str| match q(&g, src).unwrap() {
+        Output::Text { text } => text,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        text(
+            "return table.concat(tasks():map(function(t) return t.status .. ' ' .. t.category end), ',')"
+        ),
+        "FIXING active,TODO todo"
+    );
+    assert_eq!(
+        text("return tasks():where{ category = 'active' }:count()"),
+        "1"
+    );
+}
+
+#[test]
+fn traversal_paths_and_dates() {
+    let dir = tempfile::tempdir().unwrap();
+    for (p, t) in [
+        ("pages/UK.md", "---\nregion: Europe\n---\n- island\n"),
+        (
+            "pages/Orwell.md",
+            "---\ncountry: UK\n---\n- wrote [[1984]]\n",
+        ),
+        ("pages/1984.md", "- novel\n  - dystopia\n"),
+        (
+            "pages/Books.md",
+            "- 1984 #Book\n  author:: [[Orwell]]\n  read:: [[2020-01-05]]\n- Dune #Book\n  author:: Herbert\n  read:: 2099-01-01\n",
+        ),
+    ] {
+        let path = dir.path().join(p);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, t).unwrap();
+    }
+    let (g, _) = Graph::open(dir.path()).unwrap();
+    let text = |src: &str| match q(&g, src).unwrap() {
+        Output::Text { text } => text,
+        Output::Items { items } => items
+            .iter()
+            .map(|r| name(&g, *r))
+            .collect::<Vec<_>>()
+            .join(","),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        text(r#"return blocks():where{ ["author.country"] = "UK" }"#),
+        "1984 #Book"
+    );
+    assert_eq!(
+        text(r#"return blocks():where{ ["author.country.region"] = "Europe" }:count()"#),
+        "1"
+    );
+    assert_eq!(text(r#"return from(page("1984")):children()"#), "novel");
+    assert_eq!(
+        text(r#"return from(page("1984")):children():children()"#),
+        "dystopia"
+    );
+    assert_eq!(
+        text(r#"return from(page("1984")):backlinks()"#),
+        "wrote [[1984]]"
+    );
+    assert_eq!(
+        text(r#"return from(page("1984")):backlinks():parent()"#),
+        "Orwell"
+    );
+    assert_eq!(text(r#"return from(page("Orwell")):refs()"#), "1984");
+    assert_eq!(
+        text(r#"return blocks():where{ read = { before = "today" } }"#),
+        "1984 #Book"
+    );
+    assert_eq!(
+        text(r#"return blocks():where{ read = { after = "-1y" } }"#),
+        "Dune #Book"
+    );
+    assert_eq!(
+        text(r#"return blocks():where{ read = { on = "2020-01-05" } }:count()"#),
+        "1"
+    );
+    assert!(q(&g, r#"return blocks():where{ read = { after = "soon" } }"#).is_err());
+}

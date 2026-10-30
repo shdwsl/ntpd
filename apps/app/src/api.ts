@@ -44,6 +44,10 @@ export interface PropSpec {
   to: string | null;
   many: boolean;
   workflow: boolean;
+  /** Order `mod+enter` steps through. */
+  cycle: string[];
+  /** `false`: markers work, but objects aren't tasks. */
+  task: boolean;
   description: string | null;
   source: string;
 }
@@ -55,6 +59,16 @@ export interface TypeDef {
   icon: string | null;
   properties: PropSpec[];
   ancestors: string[];
+  card: CardSpec | null;
+}
+
+/** Property names for the parts of an object's card. */
+export interface CardSpec {
+  cover: string | null;
+  title: string | null;
+  subtitle: string | null;
+  badges: string[];
+  accent: string | null;
 }
 
 export interface Schema {
@@ -62,6 +76,8 @@ export interface Schema {
   types: Record<string, TypeDef>;
   /** Property pages by key. */
   properties: Record<string, PropSpec>;
+  /** Workflow of markers without a typed tag (the `Task` type's, or the built-in one). */
+  task: PropSpec;
   warnings: string[];
 }
 
@@ -152,6 +168,7 @@ export const api = {
   page: (name: string) => invoke<PageView>("page", { name }),
   journalName: (date: string | null = null) => invoke<string>("journal_name", { date }),
   schema: () => invoke<Schema>("schema"),
+  runQuery: (source: string) => invoke<QueryResult>("run_query", { source }),
   backlinks: (name: string) => invoke<RefGroup[]>("backlinks", { name }),
   blockById: (id: string) => invoke<[string, BlockView] | null>("block_by_id", { id }),
   search: (query: string, limit = 30) => invoke<SearchResult[]>("search", { query, limit }),

@@ -117,3 +117,78 @@ fn broken_definitions_warn() {
         assert!(w.contains(needle), "{needle} not in:\n{w}");
     }
 }
+
+#[test]
+fn workflows_resolve_markers_by_type() {
+    let bug = "---\nkind: type\nproperties:\n  status:\n    values:\n      NEW: { category: todo }\n      FIXING: { category: active }\n      CLOSED: { category: done }\n      WONTFIX: { category: canceled }\n---\n";
+    let book = "---\nkind: type\nproperties:\n  status:\n    workflow: true\n    task: false\n    values: [WANT, READING, READ]\n    cycle: [WANT, READING, READ]\n---\n";
+    let (_d, g) = graph(&[("pages/Bug.md", bug), ("pages/Book.md", book)]);
+    let s = Schema::build(&g);
+    let w = s.workflow_for(&["Bug".into()]);
+    assert!(w.workflow && w.task);
+    assert_eq!(
+        w.cycle,
+        ["NEW", "FIXING", "CLOSED"],
+        "canceled stays out of the cycle"
+    );
+
+    let m = s.marker("FIXING crash #Bug", &[]).unwrap();
+    assert_eq!((m.word.as_str(), m.category), ("FIXING", Category::Active));
+    assert_eq!(
+        s.marker("TODO crash #Bug", &[]),
+        None,
+        "a typed block uses its own statuses"
+    );
+    assert_eq!(
+        s.marker("TODO plain", &[]).unwrap().category,
+        Category::Todo
+    );
+    assert_eq!(
+        s.marker("NOW plain", &[]).unwrap().category,
+        Category::Active
+    );
+    assert_eq!(s.marker("FIXING plain", &[]), None);
+    let read = s.marker("READ Dune #Book", &[]).unwrap();
+    assert_eq!(
+        read.category,
+        Category::Done,
+        "last value without a category is done"
+    );
+    assert!(!read.task);
+    let tagged = s
+        .marker("NEW crash", &[("tags".into(), "Bug".into())])
+        .unwrap();
+    assert_eq!(tagged.word, "NEW");
+}
+
+#[test]
+fn task_type_overrides_builtin_workflow() {
+    let task = "---\nkind: type\nproperties:\n  status:\n    values:\n      OPEN: { category: todo }\n      SHUT: { category: done }\n---\n";
+    let (_d, g) = graph(&[("pages/Task.md", task)]);
+    let s = Schema::build(&g);
+    assert_eq!(s.marker("OPEN thing", &[]).unwrap().word, "OPEN");
+    assert_eq!(s.marker("TODO thing", &[]), None);
+}
+
+#[test]
+fn cards_are_inherited() {
+    let media = "---\nkind: type\ncard:\n  cover: poster\n  badges: [genre, year]\n---\n";
+    let film = "---\nkind: type\nextends: Media\n---\n";
+    let book = "---\nkind: type\nextends: Media\ncard: { cover: cover, subtitle: author }\n---\n";
+    let (_d, g) = graph(&[
+        ("pages/Media.md", media),
+        ("pages/Film.md", film),
+        ("pages/Book.md", book),
+    ]);
+    let s = Schema::build(&g);
+    let f = s.get("Film").unwrap().card.clone().unwrap();
+    assert_eq!(
+        (f.cover.as_deref(), f.badges.clone()),
+        (Some("poster"), vec!["genre".to_owned(), "year".to_owned()])
+    );
+    let b = s.get("Book").unwrap().card.clone().unwrap();
+    assert_eq!(
+        (b.cover.as_deref(), b.subtitle.as_deref()),
+        (Some("cover"), Some("author"))
+    );
+}

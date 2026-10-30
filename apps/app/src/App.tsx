@@ -12,6 +12,7 @@ import {
   error,
   leftOpen,
   loadRecent,
+  loadSideItems,
   navigate,
   openPage,
   recent,
@@ -36,6 +37,7 @@ export default function App() {
       const info = await api.openGraph(path);
       setGraphRoot(info?.root ?? "");
       loadRecent();
+      loadSideItems();
       setGraph(info);
       if (info?.warnings.length) setError(`Предупреждения при загрузке:\n${info.warnings.join("\n")}`);
       navigate({ kind: "journals" });

@@ -216,19 +216,17 @@ pub(crate) fn item(g: &Graph, s: &Schema, r: ntpd_query::ItemRef) -> Option<Item
         }
         ntpd_query::ItemRef::Block(bk) => {
             let b = g.block(bk)?;
-            let status = ["TODO", "DOING", "DONE", "CANCELED"].into_iter().find(|m| {
-                b.content
-                    .strip_prefix(m)
-                    .is_some_and(|r| r.is_empty() || r.starts_with(' '))
-            });
-            let text = status.map_or(b.content.as_str(), |m| b.content[m.len()..].trim_start());
+            let status = s.marker(&b.content, &b.properties).map(|m| m.word);
+            let text = status
+                .as_deref()
+                .map_or(b.content.as_str(), |m| b.content[m.len()..].trim_start());
             ItemView {
                 kind: "block",
                 page: g.page(b.page).map(|p| p.name.clone()).unwrap_or_default(),
                 block: Some(bk),
                 name: text.lines().next().unwrap_or("").to_owned(),
                 content: b.content.clone(),
-                status: status.map(str::to_owned),
+                status,
                 types: s.block_types(&b.content, &b.properties),
                 properties: b.properties.clone(),
             }
