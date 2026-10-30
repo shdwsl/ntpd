@@ -374,13 +374,47 @@ body.dragging-blocks * {
 }
 .prop {
   display: flex;
+  align-items: baseline;
   gap: 8px;
+  min-height: 22px;
 }
-.prop-key::after {
+.prop-name::after {
   content: ":";
 }
-.prop-value p {
+.prop-name,
+.prop-text {
+  cursor: text;
+}
+.prop-text p {
   margin: 0;
+}
+.prop-text .empty {
+  opacity: 0.6;
+  font-style: italic;
+}
+.prop-input {
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 4px;
+  outline: none;
+}
+.prop-input:focus {
+  border-color: var(--accent);
+}
+input.prop-key {
+  width: 12ch;
+}
+input.prop-value {
+  flex: 1;
+  min-width: 0;
+}
+.popup .item .detail {
+  margin-left: 8px;
+  font-size: 12px;
+  color: var(--fg-muted);
 }
 .placeholder {
   color: var(--fg-muted);

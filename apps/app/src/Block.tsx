@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { api, type BlockView } from "./api";
+import { api, type BlockKey, type BlockView } from "./api";
 import { dragging, drop, startDrag, takeSuppressedClick } from "./dnd";
 import { cycleMarker, render, splitMarker } from "./markdown";
 import {
@@ -64,18 +64,7 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
           <Show when={isEditing()} fallback={<Rendered block={props.block} readonly={props.readonly} />}>
             <Editor block={props.block} />
           </Show>
-          <Show when={props.block.properties.length > 0}>
-            <div class="props">
-              <For each={props.block.properties}>
-                {([k, v]) => (
-                  <div class="prop">
-                    <span class="prop-key">{k}</span>
-                    <Html class="prop-value" html={render(v)} onClick={(e) => clickLink(e)} />
-                  </div>
-                )}
-              </For>
-            </div>
-          </Show>
+          <Props block={props.block} readonly={props.readonly} />
         </div>
       </div>
       <Show when={hasChildren() && !folded()}>
@@ -86,6 +75,108 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
         </div>
       </Show>
     </div>
+  );
+}
+
+const PROPERTY_KEY = /^[\p{L}\p{N}_-]+$/u;
+/** A whole line `key:: value`, as typed in the editor. */
+const PROPERTY_LINE = /^([\p{L}\p{N}_-]+)::(?: (.*))?$/u;
+
+/** `properties` with `key` set to `value` (in place if present); an empty key removes it. */
+function withProperty(properties: [string, string][], at: number, key: string, value: string): [string, string][] {
+  const out = properties.filter((p, i) => i !== at && p[0] !== key);
+  if (!key) return out;
+  const i = at >= 0 && at <= out.length ? at : out.length;
+  out.splice(i, 0, [key, value]);
+  return out;
+}
+
+interface PropEdit {
+  /** Index in the list. */
+  at: number;
+  field: "key" | "value";
+}
+
+/** Block properties under the content. Clicking a key or value edits it in place. */
+function Props(props: { block: BlockView; readonly?: boolean }) {
+  const [edit, setEdit] = createSignal<PropEdit | null>(null);
+  const key = () => props.block.key;
+
+  const commit = (at: number, k: string, v: string) => {
+    setEdit(null);
+    k = k.trim();
+    const [oldK, oldV] = props.block.properties[at];
+    if (k === oldK && v.trim() === oldV) return;
+    if (k && !PROPERTY_KEY.test(k)) return setError(`Недопустимое имя свойства: «${k}» (буквы, цифры, _ и -)`);
+    void exec({ cmd: "set_properties", block: key(), properties: withProperty(props.block.properties, at, k, v) }, null);
+  };
+
+  const field = (at: number, which: "key" | "value") => (
+    <input
+      class={`prop-input prop-${which}`}
+      value={props.block.properties[at][which === "key" ? 0 : 1]}
+      ref={(el) => queueMicrotask(() => el.focus())}
+      onKeyDown={(e) => {
+        const row = e.currentTarget.closest(".prop")!;
+        const k = row.querySelector<HTMLInputElement>(".prop-key")?.value ?? props.block.properties[at][0];
+        const v = row.querySelector<HTMLInputElement>(".prop-value")?.value ?? props.block.properties[at][1];
+        if (e.key === "Enter") {
+          e.preventDefault();
+          commit(at, k, v);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          setEdit(null);
+        } else if (e.key === "Tab" && !e.shiftKey && which === "key") {
+          e.preventDefault();
+          commit(at, k, v);
+          setEdit({ at, field: "value" });
+        }
+      }}
+      onBlur={(e) => {
+        // Moving between the key and the value of the same property isn't leaving it.
+        const row = e.currentTarget.closest(".prop");
+        if (row?.contains(e.relatedTarget as Node | null)) return;
+        const k = row?.querySelector<HTMLInputElement>(".prop-key")?.value ?? props.block.properties[at][0];
+        const v = row?.querySelector<HTMLInputElement>(".prop-value")?.value ?? props.block.properties[at][1];
+        commit(at, k, v);
+      }}
+    />
+  );
+
+  return (
+    <Show when={props.block.properties.length > 0}>
+      <div class="props">
+        <For each={props.block.properties}>
+          {([k, v], i) => (
+            <div class="prop">
+              <Show
+                when={edit()?.at === i() && edit()?.field === "key"}
+                fallback={
+                  <span class="prop-name" onClick={() => !props.readonly && setEdit({ at: i(), field: "key" })}>
+                    {k}
+                  </span>
+                }
+              >
+                {field(i(), "key")}
+              </Show>
+              <Show
+                when={edit()?.at === i() && edit()?.field === "value"}
+                fallback={
+                  <Html
+                    class="prop-text"
+                    html={v ? render(v) : "<span class=\"empty\">пусто</span>"}
+                    onClick={(e) => clickLink(e) || props.readonly || setEdit({ at: i(), field: "value" })}
+                  />
+                }
+              >
+                {field(i(), "value")}
+              </Show>
+            </div>
+          )}
+        </For>
+      </div>
+    </Show>
   );
 }
 
@@ -171,10 +262,19 @@ function Rendered(props: { block: BlockView; readonly?: boolean }) {
   );
 }
 
+interface Suggestion {
+  label: string;
+  /** Page of a block suggestion. */
+  detail?: string;
+  /** Block for `((`; absent for page names. */
+  block?: BlockKey;
+}
+
 interface Autocomplete {
-  /** Offset of `[[`. */
+  kind: "page" | "block";
+  /** Offset of `[[` or `((`. */
   start: number;
-  items: string[];
+  items: Suggestion[];
   sel: number;
 }
 
@@ -231,31 +331,72 @@ function Editor(props: { block: BlockView }) {
 
   const suggest = async () => {
     const before = ta.value.slice(0, ta.selectionStart);
-    const m = /\[\[([^[\]\n]*)$/.exec(before);
+    const page = /\[\[([^[\]\n]*)$/.exec(before);
+    const block = /\(\(([^()\n]*)$/.exec(before);
+    const m = page ?? block;
     if (!m) return setAc(null);
     const req = ++acRequest;
     const query = m[1].trim();
-    const found = await api.findPages(query, 8);
+    let items: Suggestion[];
+    if (page) {
+      const found = await api.findPages(query, 8);
+      const names = query && !found.some((n) => n.toLowerCase() === query.toLowerCase()) ? [...found, query] : found;
+      items = names.map((label) => ({ label }));
+    } else {
+      const found = query ? await api.search(query, 9) : [];
+      items = found
+        .filter((r) => r.block !== key)
+        .slice(0, 8)
+        .map((r) => ({ label: r.snippet.map(([t]) => t).join("").split("\n")[0], detail: r.page, block: r.block }));
+    }
     if (req !== acRequest) return;
-    const items = query && !found.some((n) => n.toLowerCase() === query.toLowerCase()) ? [...found, query] : found;
-    setAc(items.length ? { start: m.index, items, sel: 0 } : null);
+    setAc(items.length ? { kind: page ? "page" : "block", start: m.index, items, sel: 0 } : null);
   };
 
-  const choose = (name: string) => {
+  const choose = async (item: Suggestion) => {
     const a = ac()!;
-    const v = ta.value;
-    const after = v.slice(ta.selectionStart).replace(/^[^[\]\n]*\]\]/, "");
-    const ref = `[[${name}]]`;
     setAc(null);
+    const caret = ta.selectionStart;
+    let ref = `[[${item.label}]]`;
+    if (a.kind === "block") {
+      // The block gets an id if it has none.
+      const out = await exec({ cmd: "ref_block", block: item.block! }, { block: key, caret });
+      if (!out?.block_id) return;
+      ref = `((${out.block_id}))`;
+    }
+    const v = ta.value;
+    const close = a.kind === "page" ? /^[^[\]\n]*\]\]/ : /^[^()\n]*\)\)/;
+    const after = v.slice(caret).replace(close, "");
     change(v.slice(0, a.start) + ref + after, a.start + ref.length);
+  };
+
+  /** Enter at the end of a `key:: value` line makes it a property of the block. */
+  const lineToProperty = (caret: number): boolean => {
+    const v = ta.value;
+    if (caret !== ta.selectionEnd || (caret < v.length && v[caret] !== "\n")) return false;
+    const start = v.lastIndexOf("\n", caret - 1) + 1;
+    const m = PROPERTY_LINE.exec(v.slice(start, caret));
+    if (!m) return false;
+    const rest = (v.slice(0, Math.max(0, start - 1)) + v.slice(caret)).replace(/^\n/, "");
+    const at = Math.min(Math.max(0, start - 1), rest.length);
+    setText(rest);
+    ta.value = rest;
+    // As typing, so a refetch in between can't bring the line back.
+    typed(key, rest);
+    resize();
+    const properties = withProperty(props.block.properties, -1, m[1], m[2] ?? "");
+    void exec({ cmd: "set_properties", block: key, properties }, { block: key, caret: at });
+    return true;
   };
 
   const onInput = (e: InputEvent) => {
     let v = ta.value;
     const caret = ta.selectionStart;
-    // Typing `[[` closes it.
-    if (e.inputType === "insertText" && v.slice(caret - 2, caret) === "[[" && v.slice(caret, caret + 2) !== "]]") {
-      v = v.slice(0, caret) + "]]" + v.slice(caret);
+    // Typing `[[` or `((` closes it.
+    const open = v.slice(caret - 2, caret);
+    const close = open === "[[" ? "]]" : open === "((" ? "))" : null;
+    if (e.inputType === "insertText" && close && v.slice(caret, caret + 2) !== close) {
+      v = v.slice(0, caret) + close + v.slice(caret);
     }
     change(v, caret);
   };
@@ -285,7 +426,7 @@ function Editor(props: { block: BlockView }) {
       }
       if (e.key === "Enter" || e.key === "Tab") {
         e.preventDefault();
-        choose(a.items[a.sel]);
+        void choose(a.items[a.sel]);
         return;
       }
       if (e.key === "Escape") {
@@ -301,7 +442,7 @@ function Editor(props: { block: BlockView }) {
       change(v, Math.max(0, caret + v.length - text().length));
     } else if (e.key === "Enter" && !e.shiftKey && !e.altKey) {
       e.preventDefault();
-      void exec({ cmd: "split", block: key, at: caret });
+      if (!lineToProperty(caret)) void exec({ cmd: "split", block: key, at: caret });
     } else if (e.key === "Tab") {
       e.preventDefault();
       void exec({ cmd: e.shiftKey ? "outdent" : "indent", block: key }, here);
@@ -355,16 +496,19 @@ function Editor(props: { block: BlockView }) {
         {(a) => (
           <div class="popup">
             <For each={a().items}>
-              {(name, i) => (
+              {(item, i) => (
                 <div
                   class="item"
                   classList={{ sel: i() === a().sel }}
                   onMouseDown={(e) => {
                     e.preventDefault();
-                    choose(name);
+                    void choose(item);
                   }}
                 >
-                  {name}
+                  {item.label || "…"}
+                  <Show when={item.detail}>
+                    <span class="detail">{item.detail}</span>
+                  </Show>
                 </div>
               )}
             </For>
