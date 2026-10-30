@@ -1,0 +1,197 @@
+//! Tauri shell over `ntpd-api`: commands mirror `Core` methods, background threads do autosave
+//! and file watching, and the UI hears about changes through the `graph-changed` event.
+
+use ntpd_api::{BlockId, BlockView, Core, EditCmd, Outcome, PageSummary, PageView, RefGroup, SearchResult, Watcher};
+use serde::Serialize;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager, State};
+
+#[derive(Default)]
+struct App {
+    core: Arc<Mutex<Option<Core>>>,
+    watcher: Mutex<Option<Watcher>>,
+}
+
+type Res<T> = Result<T, String>;
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+impl App {
+    fn with<T>(&self, f: impl FnOnce(&mut Core) -> ntpd_api::Result<T>) -> Res<T> {
+        let mut guard = self.core.lock().unwrap();
+        let core = guard.as_mut().ok_or("no graph is open")?;
+        f(core).map_err(err)
+    }
+}
+
+#[derive(Serialize)]
+struct GraphInfo {
+    root: String,
+    warnings: Vec<String>,
+}
+
+/// Sent when pages change outside a UI command (files edited elsewhere).
+#[derive(Clone, Serialize)]
+struct GraphChanged {
+    changed: Vec<String>,
+    removed: Vec<String>,
+    conflicts: Vec<String>,
+}
+
+/// Opens a graph folder. Without a path: `NTPD_GRAPH`, then the last opened graph.
+/// Returns `None` if there is nothing to open (the UI then asks for a folder).
+#[tauri::command]
+async fn open_graph(app: AppHandle, state: State<'_, App>, path: Option<String>) -> Res<Option<GraphInfo>> {
+    let last = last_graph_file(&app);
+    let path = match path {
+        Some(p) => PathBuf::from(p),
+        None => match std::env::var_os("NTPD_GRAPH")
+            .map(PathBuf::from)
+            .or_else(|| last.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).map(|s| PathBuf::from(s.trim())))
+        {
+            Some(p) if p.is_dir() => p,
+            _ => return Ok(None),
+        },
+    };
+
+    // Finish with the previous graph first.
+    *state.watcher.lock().unwrap() = None;
+    if let Some(old) = state.core.lock().unwrap().as_mut() {
+        old.save().map_err(err)?;
+    }
+
+    let (core, warnings) = Core::open(&path).map_err(err)?;
+    let root = core.root().display().to_string();
+    *state.core.lock().unwrap() = Some(core);
+    if let Some(f) = last {
+        let _ = std::fs::create_dir_all(f.parent().expect("config dir"));
+        let _ = std::fs::write(f, &root);
+    }
+
+    let core = Arc::clone(&state.core);
+    let handle = app.clone();
+    let watcher = ntpd_api::watch(&path, move |paths| {
+        let mut guard = core.lock().unwrap();
+        let Some(core) = guard.as_mut() else { return };
+        match core.files_changed(&paths) {
+            Ok(r) if !(r.changed.is_empty() && r.removed.is_empty() && r.conflicts.is_empty()) => {
+                let _ = handle.emit(
+                    "graph-changed",
+                    GraphChanged { changed: r.changed, removed: r.removed, conflicts: r.conflicts },
+                );
+            }
+            Ok(_) => {}
+            Err(e) => eprintln!("reloading {paths:?}: {e}"),
+        }
+    })
+    .map_err(err)?;
+    *state.watcher.lock().unwrap() = Some(watcher);
+
+    let warnings = warnings.iter().map(|w| format!("{}:{}: {}", w.path.display(), w.line, w.message)).collect();
+    Ok(Some(GraphInfo { root, warnings }))
+}
+
+fn last_graph_file(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_config_dir().ok().map(|d| d.join("last-graph"))
+}
+
+#[tauri::command]
+async fn pages(state: State<'_, App>) -> Res<Vec<PageSummary>> {
+    state.with(|c| Ok(c.pages()))
+}
+
+#[tauri::command]
+async fn page(state: State<'_, App>, name: String) -> Res<PageView> {
+    state.with(|c| c.page(&name))
+}
+
+#[tauri::command]
+async fn journal_name(state: State<'_, App>, date: Option<String>) -> Res<String> {
+    state.with(|c| c.journal_name(date.as_deref()))
+}
+
+#[tauri::command]
+async fn backlinks(state: State<'_, App>, name: String) -> Res<Vec<RefGroup>> {
+    state.with(|c| c.backlinks(&name))
+}
+
+#[tauri::command]
+async fn block_by_id(state: State<'_, App>, id: String) -> Res<Option<(String, BlockView)>> {
+    let Some(id) = BlockId::new(&id) else { return Ok(None) };
+    state.with(|c| c.block_by_id(&id))
+}
+
+#[tauri::command]
+async fn search(state: State<'_, App>, query: String, limit: usize) -> Res<Vec<SearchResult>> {
+    state.with(|c| c.search(&query, limit))
+}
+
+#[tauri::command]
+async fn find_pages(state: State<'_, App>, query: String, limit: usize) -> Res<Vec<String>> {
+    state.with(|c| c.find_pages(&query, limit))
+}
+
+#[tauri::command]
+async fn edit(state: State<'_, App>, cmd: EditCmd) -> Res<Outcome> {
+    state.with(|c| c.run(cmd))
+}
+
+#[tauri::command]
+async fn undo(state: State<'_, App>) -> Res<Outcome> {
+    state.with(|c| c.undo())
+}
+
+#[tauri::command]
+async fn redo(state: State<'_, App>) -> Res<Outcome> {
+    state.with(|c| c.redo())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(App::default())
+        .setup(|app| {
+            // Autosave.
+            let core = Arc::clone(&app.state::<App>().core);
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(Duration::from_millis(200));
+                    if let Some(c) = core.lock().unwrap().as_mut()
+                        && let Err(e) = c.tick(Instant::now())
+                    {
+                        eprintln!("autosave: {e}");
+                    }
+                }
+            });
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { .. } = event
+                && let Some(c) = window.state::<App>().core.lock().unwrap().as_mut()
+                && let Err(e) = c.save()
+            {
+                eprintln!("saving on close: {e}");
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            open_graph,
+            pages,
+            page,
+            journal_name,
+            backlinks,
+            block_by_id,
+            search,
+            find_pages,
+            edit,
+            undo,
+            redo
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

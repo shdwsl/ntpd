@@ -85,6 +85,8 @@ fn search_and_block_refs() {
 
     let id = core.run(EditCmd::RefBlock { block }).unwrap().block_id.unwrap();
     core.run(EditCmd::Append { page: "b".into(), content: format!("см. (({id}))") }).unwrap();
+    let (page, view) = core.block_by_id(&id).unwrap().unwrap();
+    assert_eq!((page.as_str(), view.content.as_str()), ("a", "первый блок"));
     let refs = core.block_backlinks(&id).unwrap();
     assert_eq!(refs[0].page, "b");
     // Asking again doesn't change anything.

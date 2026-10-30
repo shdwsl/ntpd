@@ -134,6 +134,14 @@ impl Core {
         views::ref_groups(&self.graph, refs.iter().filter(|r| self.graph.page_by_name(&r.page) != own))
     }
 
+    /// The block with this id and the name of its page — for showing `((id))`.
+    pub fn block_by_id(&self, id: &BlockId) -> Result<Option<(String, BlockView)>> {
+        let Some(key) = self.graph.block_by_id(id) else { return Ok(None) };
+        let page = self.graph.block(key).expect("indexed").page;
+        let name = self.graph.page(page).expect("exists").name.clone();
+        Ok(Some((name, views::block(&self.graph, key)?)))
+    }
+
     pub fn block_backlinks(&self, id: &BlockId) -> Result<Vec<RefGroup>> {
         views::ref_groups(&self.graph, self.index.block_backlinks(id)?.iter())
     }

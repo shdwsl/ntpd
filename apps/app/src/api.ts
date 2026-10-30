@@ -1,0 +1,86 @@
+// Typed wrappers over the Tauri commands in src-tauri/src/lib.rs (views from crates/api).
+
+import { invoke } from "@tauri-apps/api/core";
+
+export type BlockKey = number;
+export type PageKind = "page" | "journal";
+
+export interface BlockView {
+  key: BlockKey;
+  id: string | null;
+  content: string;
+  properties: [string, string][];
+  children: BlockView[];
+}
+
+export interface PageView {
+  name: string;
+  kind: PageKind;
+  exists: boolean;
+  blocks: BlockView[];
+}
+
+export interface PageSummary {
+  name: string;
+  kind: PageKind;
+}
+
+export interface RefGroup {
+  page: string;
+  blocks: BlockView[];
+}
+
+export interface SearchResult {
+  page: string;
+  block: BlockKey;
+  snippet: [string, boolean][];
+}
+
+export interface Focus {
+  block: BlockKey;
+  /** UTF-16 offset, like textarea selection. */
+  offset: number;
+}
+
+export interface Outcome {
+  focus: Focus | null;
+  changed: string[];
+  removed: string[];
+  block_id: string | null;
+}
+
+export interface GraphInfo {
+  root: string;
+  warnings: string[];
+}
+
+export type EditCmd =
+  | { cmd: "create_page"; name: string }
+  | { cmd: "delete_page"; name: string }
+  | { cmd: "append"; page: string; content: string }
+  | { cmd: "insert_after"; block: BlockKey; content: string }
+  | { cmd: "split"; block: BlockKey; at: number }
+  | { cmd: "indent"; block: BlockKey }
+  | { cmd: "outdent"; block: BlockKey }
+  | { cmd: "move_up"; block: BlockKey }
+  | { cmd: "move_down"; block: BlockKey }
+  | { cmd: "join"; block: BlockKey }
+  | { cmd: "delete"; blocks: BlockKey[] }
+  | { cmd: "set_content"; block: BlockKey; content: string }
+  | { cmd: "set_properties"; block: BlockKey; properties: [string, string][] }
+  | { cmd: "ref_block"; block: BlockKey }
+  | { cmd: "rename_page"; from: string; to: string };
+
+export const api = {
+  openGraph: (path: string | null) => invoke<GraphInfo | null>("open_graph", { path }),
+  pages: () => invoke<PageSummary[]>("pages"),
+  page: (name: string) => invoke<PageView>("page", { name }),
+  journalName: (date: string | null = null) => invoke<string>("journal_name", { date }),
+  backlinks: (name: string) => invoke<RefGroup[]>("backlinks", { name }),
+  blockById: (id: string) => invoke<[string, BlockView] | null>("block_by_id", { id }),
+  search: (query: string, limit = 30) => invoke<SearchResult[]>("search", { query, limit }),
+  findPages: (query: string, limit = 10) => invoke<string[]>("find_pages", { query, limit }),
+  edit: (cmd: EditCmd) => invoke<Outcome>("edit", { cmd }),
+  undo: () => invoke<Outcome>("undo"),
+  redo: () => invoke<Outcome>("redo"),
+};
