@@ -1569,6 +1569,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "http-range"
+version = "0.1.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2149c4b4b83390c71fab669730347d578ec6bdf759f2160c581ad8b8819733b4"
+
+[[package]]
 name = "httparse"
 version = "1.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2318,6 +2324,7 @@ name = "ntpd-cli"
 version = "0.1.0"
 dependencies = [
  "ntpd-api",
+ "ntpd-logseq",
 ]
 
 [[package]]
@@ -2336,6 +2343,19 @@ name = "ntpd-ink"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "ntpd-logseq"
+version = "0.1.0"
+dependencies = [
+ "ntpd-model",
+ "ntpd-syntax",
+ "rusqlite",
+ "serde_json",
+ "serde_yaml_ng",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -3780,6 +3800,7 @@ dependencies = [
  "gtk",
  "heck 0.5.0",
  "http",
+ "http-range",
  "jni",
  "libc",
  "log",

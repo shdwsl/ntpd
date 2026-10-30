@@ -1,0 +1,19 @@
+[package]
+name = "ntpd-logseq"
+version.workspace = true
+edition.workspace = true
+description = "Import from a Logseq DB graph (db.sqlite) into an ntpd graph"
+
+[lib]
+name = "ntpd_logseq"
+
+[dependencies]
+ntpd-model = { path = "../model" }
+ntpd-syntax.workspace = true
+rusqlite = { version = "0.41", features = ["bundled"] }
+serde_json.workspace = true
+serde_yaml_ng = "0.10"
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"

@@ -11,5 +11,8 @@
 
 Попробовать ядро в терминале: `cargo run -p ntpd-cli -- <папка графа>` (команды — `help`).
 
+Импорт графа Logseq (DB-версия):
+`cargo run -p ntpd-cli -- import-logseq ~/logseq/graphs/<имя>/db.sqlite <папка графа>`.
+
 Приложение: `cd apps/app && npm install && npx tauri dev` (граф — папка; можно задать `NTPD_GRAPH=<папка>`).
 E2E-проверка интерфейса (Linux, нужен `WebKitWebDriver`): `npx tauri build --debug --no-bundle && python3 e2e/editing.py`.

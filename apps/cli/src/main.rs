@@ -24,8 +24,16 @@ struct Repl {
 }
 
 fn main() {
-    let Some(dir) = std::env::args().nth(1) else {
-        eprintln!("usage: ntpd <graph dir>");
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("import-logseq") {
+        let [_, _, db, dir] = args.as_slice() else {
+            eprintln!("usage: ntpd import-logseq <logseq graph>/db.sqlite <graph dir>");
+            std::process::exit(2);
+        };
+        return import_logseq(db, dir);
+    }
+    let Some(dir) = args.get(1).cloned() else {
+        eprintln!("usage: ntpd <graph dir> | ntpd import-logseq <db.sqlite> <graph dir>");
         std::process::exit(2);
     };
     let (core, warnings) = match Core::open(&dir) {
@@ -252,5 +260,26 @@ fn print_tree(b: &BlockView, depth: usize, numbered: &mut Option<Vec<BlockKey>>)
     }
     for c in &b.children {
         print_tree(c, depth + 1, numbered);
+    }
+}
+
+fn import_logseq(db: &str, dir: &str) {
+    match ntpd_logseq::import(std::path::Path::new(db), std::path::Path::new(dir)) {
+        Ok(r) => {
+            println!(
+                "imported {} pages, {} journals, {} blocks, {} asset files into {dir}",
+                r.pages, r.journals, r.blocks, r.assets
+            );
+            for s in &r.skipped {
+                println!("skipped (page exists): {s}");
+            }
+            for w in &r.warnings {
+                println!("warning: {w}");
+            }
+        }
+        Err(e) => {
+            eprintln!("import failed: {e}");
+            std::process::exit(1);
+        }
     }
 }

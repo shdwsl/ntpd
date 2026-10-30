@@ -1,7 +1,10 @@
 // Block content → HTML at rest. Graphs come from git and are untrusted (ARCHITECTURE §1.5):
-// raw HTML is shown as text and only http(s)/mailto links are allowed.
+// raw HTML is shown as text, only http(s)/mailto links are allowed, and local images only from
+// the graph's assets folder.
 
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { Marked, type Tokens } from "marked";
+import { graphRoot } from "./state";
 
 const esc = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -60,8 +63,11 @@ const marked = new Marked({
       return `<a class="ext" href="${esc(href)}"${t}>${text}</a>`;
     },
     image({ href, text }: Tokens.Image) {
-      if (!/^https:/i.test(href)) return esc(text);
-      return `<img src="${esc(href)}" alt="${esc(text)}">`;
+      // Remote images over https, or files in the graph's `assets/` (paths from the graph root).
+      const local = /^assets\/[^/\\]+$/.test(href) && !href.includes("..");
+      if (!local && !/^https:/i.test(href)) return esc(text);
+      const src = local ? convertFileSrc(`${graphRoot()}/${decodeURI(href)}`) : href;
+      return `<img src="${esc(src)}" alt="${esc(text)}">`;
     },
   },
 });

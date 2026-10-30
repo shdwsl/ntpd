@@ -66,6 +66,8 @@ async fn open_graph(app: AppHandle, state: State<'_, App>, path: Option<String>)
 
     let (core, warnings) = Core::open(&path).map_err(err)?;
     let root = core.root().display().to_string();
+    // Images in notes can show files from the graph's assets folder, and nothing else.
+    let _ = app.asset_protocol_scope().allow_directory(core.root().join("assets"), true);
     *state.core.lock().unwrap() = Some(core);
     if let Some(f) = last {
         let _ = std::fs::create_dir_all(f.parent().expect("config dir"));
