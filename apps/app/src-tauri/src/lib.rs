@@ -4,8 +4,8 @@
 mod appearance;
 
 use ntpd_api::{
-    BlockId, BlockView, Core, EditCmd, Outcome, PageSummary, PageView, RefGroup, SearchResult,
-    Watcher,
+    BlockId, BlockKey, BlockView, Core, EditCmd, Outcome, PageSummary, PageView, QueryView,
+    RefGroup, SearchResult, Watcher,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -140,6 +140,12 @@ async fn journal_name(state: State<'_, App>, date: Option<String>) -> Res<String
     state.with(|c| c.journal_name(date.as_deref()))
 }
 
+/// Result of a query block.
+#[tauri::command]
+async fn query(state: State<'_, App>, block: BlockKey) -> Res<QueryView> {
+    state.with(|c| c.query(block))
+}
+
 /// Types and property definitions (`ntpd_schema::Schema`).
 #[tauri::command]
 async fn schema(state: State<'_, App>) -> Res<serde_json::Value> {
@@ -230,6 +236,7 @@ pub fn run() {
             journal_name,
             backlinks,
             schema,
+            query,
             block_by_id,
             search,
             find_pages,

@@ -5,6 +5,7 @@ import { cycleMarker, render, splitMarker } from "./markdown";
 import { findCommands, type SlashCommand } from "./slash";
 import { clickLink, Html } from "./html";
 import { PROPERTY_LINE, PropsBox, withProperty } from "./Props";
+import { isQuery, QueryBlock } from "./Query";
 import {
   contentOf,
   editing,
@@ -151,7 +152,15 @@ function Rendered(props: { block: BlockView; readonly?: boolean }) {
         )}
       </Show>
       <Show when={props.block.content.trim()} fallback={<span class="empty">&nbsp;</span>}>
-        <Html class="md" html={render(parts()[1])} onClick={() => {}} />
+        <Show
+          when={isQuery(props.block.content)}
+          fallback={<Html class="md" html={render(parts()[1])} onClick={() => {}} />}
+        >
+          <QueryBlock
+            block={props.block}
+            onEdit={() => !props.readonly && (select(null), setEditing({ block: props.block.key, caret: props.block.content.length, pane }))}
+          />
+        </Show>
       </Show>
     </div>
   );

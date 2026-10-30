@@ -123,7 +123,30 @@ export type EditCmd =
   | { cmd: "set_page_property"; page: string; key: string; value: string | null }
   | { cmd: "batch"; cmds: EditCmd[] };
 
+export interface ItemView {
+  kind: "page" | "block";
+  page: string;
+  block: BlockKey | null;
+  name: string;
+  content: string;
+  status: string | null;
+  types: string[];
+  properties: [string, string][];
+}
+
+export type QueryResult =
+  | { kind: "items"; items: ItemView[] }
+  | { kind: "groups"; key: string; groups: [string, ItemView[]][] }
+  | { kind: "text"; text: string }
+  | { kind: "error"; message: string };
+
+export interface QueryView {
+  view: string | null;
+  result: QueryResult;
+}
+
 export const api = {
+  query: (block: BlockKey) => invoke<QueryView>("query", { block }),
   openGraph: (path: string | null) => invoke<GraphInfo | null>("open_graph", { path }),
   pages: () => invoke<PageSummary[]>("pages"),
   page: (name: string) => invoke<PageView>("page", { name }),

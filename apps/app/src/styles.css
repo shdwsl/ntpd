@@ -1013,3 +1013,198 @@ mark {
     padding: 16px 16px 96px 36px;
   }
 }
+
+/* Query blocks and collection views. */
+.query {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 8px 8px;
+  margin: 2px 0;
+  cursor: default;
+}
+.query-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: 6px;
+  font-size: 0.85em;
+}
+.query-head .spacer {
+  flex: 1;
+}
+.query-title {
+  color: var(--fg-muted);
+  cursor: pointer;
+  font-weight: 500;
+}
+.query-title:hover {
+  color: var(--fg);
+}
+.query-count {
+  margin-left: 6px;
+  color: var(--fg-faint);
+  font-weight: normal;
+}
+.view-button {
+  border: none;
+  background: none;
+  color: var(--fg-muted);
+  font: inherit;
+  padding: 2px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.view-button:hover {
+  background: var(--bg-hover);
+}
+.view-button.active {
+  background: var(--accent-soft);
+  color: var(--link);
+}
+.query-empty {
+  color: var(--fg-faint);
+  font-size: 0.9em;
+}
+.query-error {
+  color: var(--danger);
+  white-space: pre-wrap;
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 0.85em;
+}
+.query-text {
+  margin: 0;
+  white-space: pre-wrap;
+  font-family: var(--mono);
+  font-size: 0.9em;
+}
+.item-name {
+  cursor: pointer;
+  color: var(--fg);
+}
+.item-name:hover {
+  color: var(--link);
+}
+.item-status {
+  font-size: 0.75em;
+  font-weight: 600;
+  margin-right: 6px;
+  color: var(--fg-muted);
+}
+.item-status.status-doing {
+  color: var(--accent);
+}
+.item-status.status-done,
+.item-status.status-canceled {
+  color: var(--fg-faint);
+}
+.item-page {
+  margin-left: 8px;
+  color: var(--fg-faint);
+  font-size: 0.85em;
+}
+.table-wrap {
+  overflow-x: auto;
+}
+.query-table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.92em;
+}
+.query-table th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--fg-muted);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+.query-table th.sorted {
+  color: var(--fg);
+}
+.query-table th,
+.query-table td {
+  border-bottom: 1px solid var(--line);
+  padding: 4px 8px;
+  vertical-align: top;
+}
+.query-table tr:hover td {
+  background: var(--bg-hover);
+}
+.cell p,
+.card-prop p {
+  margin: 0;
+}
+.query-list {
+  margin: 0;
+  padding-left: 18px;
+}
+.query-list li {
+  padding: 1px 0;
+}
+.list-group-head {
+  font-weight: 600;
+  font-size: 0.9em;
+  margin: 6px 0 2px;
+}
+.kanban {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  align-items: flex-start;
+}
+.kanban-col {
+  flex: 0 0 220px;
+  background: var(--bg-secondary);
+  border-radius: 6px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.kanban-head {
+  font-weight: 600;
+  font-size: 0.85em;
+  padding: 0 2px;
+}
+.gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 8px;
+}
+.card {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 8px;
+  cursor: pointer;
+  font-size: 0.9em;
+  overflow: hidden;
+}
+.card:hover {
+  border-color: var(--fg-faint);
+}
+.card-image {
+  margin: -6px -8px 6px;
+}
+.card-image img {
+  display: block;
+  width: 100%;
+  max-height: 140px;
+  object-fit: cover;
+}
+.card-title {
+  font-weight: 500;
+}
+.card-prop {
+  display: flex;
+  gap: 6px;
+  color: var(--fg-muted);
+  font-size: 0.9em;
+}
+.card-key {
+  color: var(--fg-faint);
+}
