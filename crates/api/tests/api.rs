@@ -129,3 +129,24 @@ fn watcher_picks_up_external_edits() {
     assert_eq!(changed, ["a"]);
     assert_eq!(core.lock().unwrap().page("a").unwrap().blocks[0].content, "edited elsewhere");
 }
+
+#[test]
+fn batch_is_one_undo_step() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "pages/p.md", "- a\n- b\n- c\n");
+    let (mut core, _) = Core::open(dir.path()).unwrap();
+    let keys: Vec<_> = core.page("p").unwrap().blocks.iter().map(|b| b.key).collect();
+    // Indent b and c (top-down): both go under a.
+    let cmds = vec![EditCmd::Indent { block: keys[1] }, EditCmd::Indent { block: keys[2] }];
+    core.run(EditCmd::Batch { cmds }).unwrap();
+    let page = core.page("p").unwrap();
+    assert_eq!(page.blocks.len(), 1);
+    assert_eq!(page.blocks[0].children.len(), 2);
+    core.undo().unwrap();
+    assert_eq!(core.page("p").unwrap().blocks.len(), 3);
+
+    let out = core.run(EditCmd::InsertBefore { block: keys[0], content: "first".into() }).unwrap();
+    let page = core.page("p").unwrap();
+    assert_eq!(page.blocks[0].content, "first");
+    assert_eq!(out.focus.unwrap().block, page.blocks[0].key);
+}

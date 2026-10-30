@@ -7,7 +7,12 @@
 import { createSignal } from "solid-js";
 import { api, type BlockKey, type EditCmd, type Outcome } from "./api";
 
-export type Route = { kind: "journals" } | { kind: "pages" } | { kind: "page"; name: string };
+export type Route =
+  | { kind: "journals" }
+  | { kind: "pages" }
+  | { kind: "page"; name: string }
+  /** Zoomed into a block. */
+  | { kind: "block"; page: string; block: BlockKey };
 
 const [route, setRouteSignal] = createSignal<Route>({ kind: "journals" });
 const backStack: Route[] = [];
@@ -16,6 +21,7 @@ export { route };
 export function navigate(r: Route) {
   backStack.push(route());
   setEditing(null);
+  select(null);
   setRouteSignal(r);
   document.querySelector("main")?.scrollTo(0, 0);
 }
@@ -44,6 +50,91 @@ export { editing, setEditing };
 
 const [error, setError] = createSignal<string | null>(null);
 export { error, setError };
+
+const [graphRoot, setGraphRoot] = createSignal("");
+export { graphRoot, setGraphRoot };
+
+// --- selection (block-level "normal mode") ---
+
+/** Selected range of visible blocks, from `anchor` to `head` (the cursor). */
+export interface Selection {
+  anchor: BlockKey;
+  head: BlockKey;
+}
+const [selection, setSelection] = createSignal<Selection | null>(null);
+const [selected, setSelected] = createSignal<ReadonlySet<BlockKey>>(new Set());
+export { selection };
+export const isSelected = (k: BlockKey) => selected().has(k);
+
+/** Editable blocks on screen, in document order (collapsed children aren't rendered). */
+export function visibleRows(): HTMLElement[] {
+  return [...document.querySelectorAll<HTMLElement>("[data-block]")];
+}
+export const rowKey = (el: HTMLElement) => Number(el.dataset.block);
+
+export function select(s: Selection | null) {
+  setSelection(s);
+  if (!s) return setSelected(new Set<BlockKey>());
+  const keys = visibleRows().map(rowKey);
+  const [a, b] = [keys.indexOf(s.anchor), keys.indexOf(s.head)].sort((x, y) => x - y);
+  setSelected(new Set(a < 0 ? [s.head] : keys.slice(a, b + 1)));
+}
+
+/** Selected blocks without those inside another selected block, in document order. */
+export function selectedRoots(): BlockKey[] {
+  const sel = selected();
+  return visibleRows()
+    .filter((r) => sel.has(rowKey(r)))
+    .filter((r) => {
+      let b = r.closest(".block")?.parentElement?.closest<HTMLElement>(".block");
+      for (; b; b = b.parentElement?.closest<HTMLElement>(".block") ?? null) {
+        if (sel.has(Number(b.dataset.key))) return false;
+      }
+      return true;
+    })
+    .map(rowKey);
+}
+
+// --- collapsed blocks (UI state: kept per graph in localStorage, not in files) ---
+
+const [collapsed, setCollapsed] = createSignal<ReadonlySet<BlockKey>>(new Set());
+export { collapsed };
+export const isCollapsed = (k: BlockKey) => collapsed().has(k);
+
+export function setCollapsedFor(k: BlockKey, value: boolean) {
+  const next = new Set(collapsed());
+  if (value) next.add(k);
+  else next.delete(k);
+  setCollapsed(next);
+}
+
+/** Keys don't survive restarts, so pages remember collapsed blocks by position in the page. */
+const storageKey = (page: string) => `collapsed:${graphRoot()}:${page.toLowerCase()}`;
+
+export function restoreCollapsed(page: string, order: BlockKey[]) {
+  try {
+    const positions: number[] = JSON.parse(localStorage.getItem(storageKey(page)) ?? "[]");
+    const next = new Set(collapsed());
+    for (const p of positions) if (order[p] !== undefined) next.add(order[p]);
+    setCollapsed(next);
+  } catch {
+    // Unavailable or corrupt storage: start expanded.
+  }
+}
+
+export function saveCollapsed(page: string, order: BlockKey[]) {
+  const c = collapsed();
+  const positions = order.flatMap((k, i) => (c.has(k) ? [i] : []));
+  try {
+    if (positions.length) localStorage.setItem(storageKey(page), JSON.stringify(positions));
+    else localStorage.removeItem(storageKey(page));
+  } catch {
+    // Not critical.
+  }
+}
+
+/** Current text of blocks on screen, for commands that rewrite it (task markers). */
+export const contentOf = new Map<BlockKey, string>();
 
 // --- typing ---
 

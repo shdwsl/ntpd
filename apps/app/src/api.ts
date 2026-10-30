@@ -59,6 +59,7 @@ export type EditCmd =
   | { cmd: "delete_page"; name: string }
   | { cmd: "append"; page: string; content: string }
   | { cmd: "insert_after"; block: BlockKey; content: string }
+  | { cmd: "insert_before"; block: BlockKey; content: string }
   | { cmd: "split"; block: BlockKey; at: number }
   | { cmd: "indent"; block: BlockKey }
   | { cmd: "outdent"; block: BlockKey }
@@ -69,7 +70,8 @@ export type EditCmd =
   | { cmd: "set_content"; block: BlockKey; content: string }
   | { cmd: "set_properties"; block: BlockKey; properties: [string, string][] }
   | { cmd: "ref_block"; block: BlockKey }
-  | { cmd: "rename_page"; from: string; to: string };
+  | { cmd: "rename_page"; from: string; to: string }
+  | { cmd: "batch"; cmds: EditCmd[] };
 
 export const api = {
   openGraph: (path: string | null) => invoke<GraphInfo | null>("open_graph", { path }),

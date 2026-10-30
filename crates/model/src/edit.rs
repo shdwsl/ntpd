@@ -42,6 +42,13 @@ pub fn insert_after(g: &Graph, block: BlockKey, content: &str) -> Result<Edit> {
     Ok(Edit::new(vec![Op::InsertBlock { at, tree: Tree::leaf(key, content) }], Some((key, content.len()))))
 }
 
+/// New sibling right before `block` (vim `O`).
+pub fn insert_before(g: &Graph, block: BlockKey, content: &str) -> Result<Edit> {
+    let at = g.position(block)?;
+    let key = g.new_block_key();
+    Ok(Edit::new(vec![Op::InsertBlock { at, tree: Tree::leaf(key, content) }], Some((key, content.len()))))
+}
+
 /// Enter: the text after `at` goes to a new block — the first child if the block has children,
 /// otherwise the next sibling. At offset 0 an empty block is inserted above instead, so the
 /// block keeps its id and properties.

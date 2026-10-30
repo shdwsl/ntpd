@@ -50,6 +50,7 @@ pub enum EditCmd {
     /// name is a date).
     Append { page: String, content: String },
     InsertAfter { block: BlockKey, content: String },
+    InsertBefore { block: BlockKey, content: String },
     Split { block: BlockKey, at: usize },
     Indent { block: BlockKey },
     Outdent { block: BlockKey },
@@ -63,6 +64,9 @@ pub enum EditCmd {
     RefBlock { block: BlockKey },
     /// Renames the page and rewrites references to it.
     RenamePage { from: String, to: String },
+    /// Several commands as one undo step, each seeing the result of the previous ones
+    /// (e.g. indenting a selection). Stops at the first error; earlier ones stay applied.
+    Batch { cmds: Vec<EditCmd> },
 }
 
 pub struct Core {
@@ -172,6 +176,28 @@ impl Core {
     }
 
     pub fn run_at(&mut self, cmd: EditCmd, now: Instant) -> Result<Outcome> {
+        if let EditCmd::Batch { cmds } = cmd {
+            self.next_group += 1;
+            let group = self.next_group;
+            let mut out = Outcome::default();
+            for c in cmds {
+                let o = self.run_grouped(c, now, Some(group))?;
+                out.focus = o.focus.or(out.focus);
+                out.block_id = o.block_id.or(out.block_id);
+                out.changed.extend(o.changed);
+                out.removed.extend(o.removed);
+            }
+            out.changed.sort();
+            out.changed.dedup();
+            out.removed.sort();
+            out.removed.dedup();
+            return Ok(out);
+        }
+        self.run_grouped(cmd, now, None)
+    }
+
+    /// `forced_group` puts the command into that undo step.
+    fn run_grouped(&mut self, cmd: EditCmd, now: Instant, forced_group: Option<u64>) -> Result<Outcome> {
         let g = &self.graph;
         let mut group = None;
         let mut block_id = None;
@@ -193,6 +219,7 @@ impl Core {
                 }
             },
             EditCmd::InsertAfter { block, content } => edit::insert_after(g, block, &content)?,
+            EditCmd::InsertBefore { block, content } => edit::insert_before(g, block, &content)?,
             EditCmd::Split { block, at } => {
                 let content = &g.block(block).ok_or(ntpd_model::Error::NoBlock(block))?.content;
                 edit::split(g, block, utf16_to_byte(content, at))?
@@ -222,9 +249,11 @@ impl Core {
                 edit::Edit { ops: op.into_iter().collect(), focus: None }
             }
             EditCmd::RenamePage { from, to } => rename::rename(g, &self.index, &from, &to)?,
+            EditCmd::Batch { cmds } => return self.run_at(EditCmd::Batch { cmds }, now),
         };
+        let group = forced_group.or(group);
         let typing = match (group, &e.ops[..]) {
-            (Some(grp), [Op::SetContent { block, .. }]) => Some((*block, now, grp)),
+            (Some(grp), [Op::SetContent { block, .. }]) if forced_group.is_none() => Some((*block, now, grp)),
             _ => None,
         };
         self.graph.transact_grouped(e.ops, group)?;

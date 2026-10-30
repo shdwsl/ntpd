@@ -156,9 +156,36 @@ main {
 /* --- outline --- */
 
 .row {
+  position: relative;
   display: flex;
   align-items: flex-start;
   min-height: 28px;
+  border-radius: 6px;
+}
+.row.selected {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.fold {
+  position: absolute;
+  left: -18px;
+  top: 0;
+  width: 18px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--fg-muted);
+  cursor: pointer;
+  visibility: hidden;
+  transition: transform 0.1s;
+}
+.fold.folded {
+  transform: rotate(-90deg);
+}
+.row:hover > .fold.shown {
+  visibility: visible;
 }
 .bullet {
   flex: none;
@@ -168,11 +195,37 @@ main {
   align-items: center;
   justify-content: center;
 }
+.bullet {
+  cursor: pointer;
+}
 .bullet > span {
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--bullet);
+}
+.bullet:hover > span {
+  background: var(--fg-muted);
+}
+/* Collapsed: the bullet gets a ring, like Logseq. */
+.bullet.folded > span {
+  box-shadow: 0 0 0 4px var(--line);
+}
+.crumbs {
+  font-size: 13px;
+  color: var(--fg-muted);
+  margin-bottom: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.crumbs .sep {
+  opacity: 0.6;
+}
+.zoomed > .block > .row {
+  font-size: 22px;
+  font-weight: 600;
+  margin-bottom: 8px;
 }
 .children {
   margin-left: 10px;

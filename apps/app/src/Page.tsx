@@ -1,27 +1,64 @@
 import { createEffect, createResource, createSignal, For, on, Show } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
-import { api, type PageView } from "./api";
+import { api, type BlockKey, type BlockView, type PageView } from "./api";
 import { Block } from "./Block";
-import { exec, navigate, openPage, refresh, setError, version } from "./state";
+import { splitMarker } from "./markdown";
+import {
+  collapsed,
+  exec,
+  navigate,
+  openPage,
+  refresh,
+  restoreCollapsed,
+  saveCollapsed,
+  setError,
+  version,
+} from "./state";
 
-/** A page's outline. Refetched on every change; `reconcile` keeps DOM (and the editor) in place. */
-export function PageBody(props: { name: string }) {
+/** Keys in document order (parents first) — how collapsed state is remembered. */
+function order(blocks: BlockView[], out: BlockKey[] = []): BlockKey[] {
+  for (const b of blocks) {
+    out.push(b.key);
+    order(b.children, out);
+  }
+  return out;
+}
+
+/** Fetches a page and keeps it current; restores and remembers its collapsed blocks. */
+function usePage(name: () => string) {
   const [store, setStore] = createStore<{ page: PageView | null }>({ page: null });
+  let restored: string | null = null;
   createEffect(
-    on([() => props.name, version], async ([name]) => {
+    on([name, version], async ([n]) => {
       try {
-        setStore("page", reconcile(await api.page(name), { key: "key" }));
+        const page = await api.page(n);
+        if (restored !== n) {
+          restoreCollapsed(n, order(page.blocks));
+          restored = n;
+        }
+        setStore("page", reconcile(page, { key: "key" }));
       } catch (e) {
         setError(String(e));
       }
     }),
   );
+  createEffect(() => {
+    collapsed();
+    const p = store.page;
+    if (p && restored === name()) saveCollapsed(name(), order(p.blocks));
+  });
+  return () => store.page;
+}
+
+/** A page's outline. Refetched on every change; `reconcile` keeps DOM (and the editor) in place. */
+export function PageBody(props: { name: string }) {
+  const page = usePage(() => props.name);
   const start = () => void exec({ cmd: "append", page: props.name, content: "" });
   return (
-    <Show when={store.page}>
+    <Show when={page()}>
       {(page) => (
         <div class="outline">
-          <For each={page().blocks}>{(b) => <Block block={b} />}</For>
+          <For each={page().blocks}>{(b) => <Block block={b} page={page().name} />}</For>
           <Show when={page().blocks.length === 0}>
             <div class="placeholder" onClick={start}>
               Нажмите, чтобы начать писать…
@@ -46,7 +83,7 @@ export function Backlinks(props: { name: string }) {
               <a class="ref-page" onClick={() => openPage(g.page)}>
                 {g.page}
               </a>
-              <For each={g.blocks}>{(b) => <Block block={b} readonly />}</For>
+              <For each={g.blocks}>{(b) => <Block block={b} page={g.page} readonly />}</For>
             </div>
           )}
         </For>
@@ -161,6 +198,49 @@ export function AllPages() {
       </ul>
       <Show when={filter().trim() && shown().length === 0}>
         <button onClick={() => void create()}>Создать «{filter().trim()}»</button>
+      </Show>
+    </article>
+  );
+}
+
+/** Path from a top-level block down to `key`, or null. */
+function pathTo(blocks: BlockView[], key: BlockKey): BlockView[] | null {
+  for (const b of blocks) {
+    if (b.key === key) return [b];
+    const rest = pathTo(b.children, key);
+    if (rest) return [b, ...rest];
+  }
+  return null;
+}
+
+const firstLine = (b: BlockView) => splitMarker(b.content)[1].split("\n")[0].slice(0, 60) || "…";
+
+/** Zoomed into a block: breadcrumbs and the block with its children. */
+export function BlockScreen(props: { page: string; block: BlockKey }) {
+  const page = usePage(() => props.page);
+  const path = () => {
+    const p = page();
+    return p ? pathTo(p.blocks, props.block) : null;
+  };
+  return (
+    <article class="page">
+      <nav class="crumbs">
+        <a onClick={() => openPage(props.page)}>{props.page}</a>
+        <For each={path()?.slice(0, -1)}>
+          {(b) => (
+            <>
+              <span class="sep">›</span>
+              <a onClick={() => navigate({ kind: "block", page: props.page, block: b.key })}>{firstLine(b)}</a>
+            </>
+          )}
+        </For>
+      </nav>
+      <Show when={path()} fallback={<Show when={page()}><p class="muted">Блок больше не существует.</p></Show>}>
+        {(p) => (
+          <div class="outline zoomed">
+            <Block block={p()[p().length - 1]} page={props.page} />
+          </div>
+        )}
       </Show>
     </article>
   );

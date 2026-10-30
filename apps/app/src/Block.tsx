@@ -1,20 +1,57 @@
-import { createEffect, createSignal, For, on, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type BlockView } from "./api";
 import { cycleMarker, render, splitMarker } from "./markdown";
-import { editing, exec, flush, hasLocalText, openPage, setEditing, setError, typed } from "./state";
+import {
+  contentOf,
+  editing,
+  exec,
+  flush,
+  hasLocalText,
+  isCollapsed,
+  isSelected,
+  navigate,
+  openPage,
+  select,
+  selection,
+  setCollapsedFor,
+  setEditing,
+  setError,
+  typed,
+} from "./state";
 
 /** A block with its children. `readonly` blocks (backlinks) aren't edited in place. */
-export function Block(props: { block: BlockView; readonly?: boolean }) {
-  const isEditing = () => !props.readonly && editing()?.block === props.block.key;
+export function Block(props: { block: BlockView; page: string; readonly?: boolean }) {
+  const key = () => props.block.key;
+  const isEditing = () => !props.readonly && editing()?.block === key();
+  const hasChildren = () => props.block.children.length > 0;
+  const folded = () => hasChildren() && isCollapsed(key());
+  createEffect(() => {
+    if (!props.readonly) contentOf.set(key(), props.block.content);
+  });
+  onCleanup(() => contentOf.delete(key()));
   return (
-    <div class="block">
+    <div class="block" data-key={key()} data-children={hasChildren()}>
       <div
         class="row"
-        data-block={props.readonly ? undefined : props.block.key}
+        classList={{ selected: !props.readonly && isSelected(key()) }}
+        data-block={props.readonly ? undefined : key()}
         data-len={props.block.content.length}
       >
-        <span class="bullet">
+        <span
+          class="fold"
+          classList={{ shown: hasChildren(), folded: folded() }}
+          title={folded() ? "Развернуть" : "Свернуть"}
+          onClick={() => setCollapsedFor(key(), !folded())}
+        >
+          ▾
+        </span>
+        <span
+          class="bullet"
+          classList={{ folded: folded() }}
+          title="Открыть блок"
+          onClick={() => navigate({ kind: "block", page: props.page, block: key() })}
+        >
           <span />
         </span>
         <div class="content">
@@ -35,9 +72,11 @@ export function Block(props: { block: BlockView; readonly?: boolean }) {
           </Show>
         </div>
       </div>
-      <Show when={props.block.children.length > 0}>
+      <Show when={hasChildren() && !folded()}>
         <div class="children">
-          <For each={props.block.children}>{(c) => <Block block={c} readonly={props.readonly} />}</For>
+          <For each={props.block.children}>
+            {(c) => <Block block={c} page={props.page} readonly={props.readonly} />}
+          </For>
         </div>
       </Show>
     </div>
@@ -102,6 +141,9 @@ function Rendered(props: { block: BlockView; readonly?: boolean }) {
   const onClick = (e: MouseEvent) => {
     if (clickLink(e) || props.readonly) return;
     if (window.getSelection()?.toString()) return;
+    const s = selection();
+    if (e.shiftKey && s) return select({ anchor: s.anchor, head: props.block.key });
+    select(null);
     setEditing({ block: props.block.key, caret: props.block.content.length });
   };
   return (
@@ -273,6 +315,7 @@ function Editor(props: { block: BlockView }) {
       e.preventDefault();
       void flush();
       setEditing(null);
+      select({ anchor: key, head: key });
     } else if (mod && (e.key === "z" || e.key === "Z" || e.key === "я" || e.key === "Я")) {
       e.preventDefault();
       void exec(e.shiftKey ? "redo" : "undo", here);
