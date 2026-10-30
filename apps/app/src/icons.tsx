@@ -67,3 +67,23 @@ export const IconSidebarRight = () => (
     <path d="M15 4v16" />
   </Svg>
 );
+
+/** Tabler "refresh". */
+export const IconSync = () => (
+  <Svg>
+    <path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4" />
+    <path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4" />
+  </Svg>
+);
+
+/** Tabler "git-branch". */
+export const IconGit = () => (
+  <Svg>
+    <path d="M7 18m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0" />
+    <path d="M7 6m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0" />
+    <path d="M17 6m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0" />
+    <path d="M7 8l0 8" />
+    <path d="M9 18h6a2 2 0 0 0 2 -2v-5" />
+    <path d="M14 14l3 -3l3 3" />
+  </Svg>
+);

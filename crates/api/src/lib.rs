@@ -5,6 +5,8 @@
 //!
 //! Text offsets at this boundary are UTF-16 code units, as in JS editors.
 
+mod conflict;
+pub mod git;
 mod rename;
 mod views;
 mod watch;
@@ -46,6 +48,8 @@ pub enum Error {
     BadFrontmatter(String),
     #[error("transformation: {0}")]
     Transform(String),
+    #[error(transparent)]
+    Git(ntpd_vcs::Error),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -137,6 +141,10 @@ pub enum EditCmd {
         key: String,
         value: Option<String>,
     },
+    /// Keeps the version of a merge conflict that `block` belongs to (`conflict:: N side`).
+    ResolveConflict {
+        block: BlockKey,
+    },
     /// Several commands as one undo step, each seeing the result of the previous ones
     /// (e.g. indenting a selection). Stops at the first error; earlier ones stay applied.
     Batch {
@@ -199,6 +207,8 @@ pub struct Core {
     next_group: u64,
     /// Rebuilt after every change (cheap: only frontmatter is read).
     schema: Schema,
+    /// When the graph last changed (auto sync waits for a pause).
+    changed_at: Option<Instant>,
 }
 
 impl Core {
@@ -222,6 +232,7 @@ impl Core {
             typing: None,
             next_group: 1,
             schema,
+            changed_at: None,
         };
         core.graph.take_changes();
         Ok((core, warnings))
@@ -915,6 +926,7 @@ impl Core {
                 }
                 set_frontmatter(g, &page, (!m.is_empty()).then_some(Frontmatter::Map(m)))?
             }
+            EditCmd::ResolveConflict { block } => self.resolve_edit(block)?,
             EditCmd::Batch { cmds } => return self.run_at(EditCmd::Batch { cmds }, now),
         };
         let group = forced_group.or(group);
@@ -968,6 +980,11 @@ impl Core {
         }
     }
 
+    /// When the graph last changed (by an edit or on disk).
+    pub fn changed_at(&self) -> Option<Instant> {
+        self.changed_at
+    }
+
     pub fn has_unsaved(&self) -> bool {
         self.dirty_since.is_some()
     }
@@ -994,6 +1011,7 @@ impl Core {
         let changes = self.graph.take_changes();
         if !changes.pages.is_empty() || !changes.removed.is_empty() {
             self.schema = Schema::build(&self.graph);
+            self.changed_at = Some(now);
         }
         self.index.apply(&self.graph, &changes)?;
         if self.graph.dirty_pages().next().is_some() {

@@ -1,15 +1,24 @@
 import { createEffect, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, type GraphInfo } from "./api";
+import { api, type GraphInfo, type SyncEvent } from "./api";
+import { GitScreen } from "./Git";
+import { CloneForm, GraphMenu, graphName } from "./Graphs";
 import { normalKey, resetNormalMode, visual } from "./keys";
-import { IconBack, IconCalendar, IconFolder, IconPages, IconSearch, IconSidebar, IconSidebarRight } from "./icons";
+import { IconBack, IconCalendar, IconFolder, IconGit, IconPages, IconSearch, IconSidebar, IconSidebarRight, IconSync } from "./icons";
 import { AllPages, BlockScreen, Journals, PageScreen, RightSidebar } from "./Page";
 import { Search } from "./Search";
 import {
   back,
   editing,
   error,
+  gitStatus,
+  loadGitStatus,
+  setLastSync,
+  setSyncError,
+  setSyncing,
+  syncError,
+  syncing,
   leftOpen,
   loadRecent,
   loadSideItems,
@@ -31,6 +40,7 @@ export default function App() {
   const [graph, setGraph] = createSignal<GraphInfo | null>(null);
   const [loading, setLoading] = createSignal(true);
   const [searching, setSearching] = createSignal(false);
+  const [graphMenu, setGraphMenu] = createSignal(false);
 
   const openGraph = async (path: string | null) => {
     try {
@@ -39,6 +49,10 @@ export default function App() {
       loadRecent();
       loadSideItems();
       setGraph(info);
+      setGraphMenu(false);
+      setSyncError(null);
+      setLastSync(null);
+      if (info) void loadGitStatus();
       if (info?.warnings.length) setError(`Предупреждения при загрузке:\n${info.warnings.join("\n")}`);
       navigate({ kind: "journals" });
       refresh();
@@ -61,7 +75,38 @@ export default function App() {
         setError(`Изменены на диске, пока здесь были несохранённые правки (оставлены правки): ${e.payload.conflicts.join(", ")}`);
     });
     onCleanup(() => void unlisten.then((f) => f()));
+    const unlistenSync = listen<SyncEvent>("git-sync", (e) => {
+      const ev = e.payload;
+      setSyncing(ev.state === "running");
+      if (ev.state === "error") setSyncError(ev.error);
+      if (ev.state === "done") {
+        setSyncError(null);
+        setLastSync({ at: new Date(), report: ev.report });
+      }
+      if (ev.state !== "running") void loadGitStatus();
+    });
+    onCleanup(() => void unlistenSync.then((f) => f()));
   });
+
+  /** Sync indicator: what the header icon shows. */
+  const syncState = () => {
+    const s = gitStatus();
+    if (syncing()) return "running";
+    if (syncError()) return "error";
+    if (!s?.repo) return "off";
+    if (s.conflicts.length) return "conflict";
+    if (s.files.length || s.ahead) return "pending";
+    return "ok";
+  };
+  const syncTitle = () =>
+    ({
+      running: "Синхронизация…",
+      error: `Ошибка синхронизации: ${syncError()?.startsWith("auth:") ? "нужен доступ" : syncError()}`,
+      off: "Граф не в git",
+      conflict: "Есть конфликты слияния",
+      pending: "Есть незакоммиченные или неотправленные изменения",
+      ok: "Всё синхронизировано",
+    })[syncState()];
 
   // Global shortcuts. Typing in a block handles its own keys; otherwise it's block-level
   // normal mode (keys.ts).
@@ -96,6 +141,8 @@ export default function App() {
             <h1>ntpd</h1>
             <p>Граф — это папка с markdown-файлами (обычно git-репозиторий).</p>
             <button onClick={() => void pickGraph()}>Открыть папку графа</button>
+            <p class="muted">или клонировать репозиторий:</p>
+            <CloneForm onCloned={(p) => void openGraph(p)} />
           </Show>
           <Show when={error()}>
             <pre class="error">{error()}</pre>
@@ -106,11 +153,14 @@ export default function App() {
       {(g) => (
         <div class="app" classList={{ "sidebar-closed": !leftOpen(), "right-open": rightOpen() }}>
           <nav class="sidebar">
-            <div class="graph-name" title={`${g().root}\nНажмите, чтобы открыть другой граф`} onClick={() => void pickGraph()}>
+            <div class="graph-name" title={`${g().root}\nДругие графы`} onClick={() => setGraphMenu(!graphMenu())}>
               <span class="graph-avatar">{graphName(g().root).slice(0, 1).toUpperCase()}</span>
               <span class="graph-title">{graphName(g().root)}</span>
               <IconFolder />
             </div>
+            <Show when={graphMenu()}>
+              <GraphMenu current={g().root} onOpen={(p) => void openGraph(p)} onPick={() => void pickGraph()} onClose={() => setGraphMenu(false)} />
+            </Show>
             <a class="nav-item" classList={{ active: route().kind === "journals" }} onClick={() => navigate({ kind: "journals" })}>
               <IconCalendar />
               Журналы
@@ -118,6 +168,13 @@ export default function App() {
             <a class="nav-item" classList={{ active: route().kind === "pages" }} onClick={() => navigate({ kind: "pages" })}>
               <IconPages />
               Все страницы
+            </a>
+            <a class="nav-item" classList={{ active: route().kind === "git" }} onClick={() => navigate({ kind: "git" })}>
+              <IconGit />
+              Синхронизация
+              <Show when={gitStatus()?.conflicts.length}>
+                <span class="nav-badge">{gitStatus()!.conflicts.length}</span>
+              </Show>
             </a>
             <Show when={recent().length > 0}>
               <div class="nav-header">Недавние</div>
@@ -143,6 +200,11 @@ export default function App() {
                 <IconSearch />
               </button>
               <span class="spacer" />
+              <Show when={syncState() !== "off"}>
+                <button class={`icon-button sync-indicator sync-${syncState()}`} title={syncTitle()} onClick={() => navigate({ kind: "git" })}>
+                  <IconSync />
+                </button>
+              </Show>
               <button class="icon-button" title="Назад (Alt ←)" onClick={back}>
                 <IconBack />
               </button>
@@ -168,6 +230,9 @@ export default function App() {
                 <Match when={(() => { const r = route(); return r.kind === "block" ? r : null; })()}>
                   {(r) => <BlockScreen page={r().page} block={r().block} />}
                 </Match>
+                <Match when={route().kind === "git"}>
+                  <GitScreen />
+                </Match>
               </Switch>
             </main>
           </div>
@@ -187,6 +252,4 @@ export default function App() {
     </Show>
   );
 }
-
-const graphName = (root: string) => root.split(/[\\/]/).filter(Boolean).pop() ?? root;
 

@@ -37,6 +37,12 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
     if (!props.readonly) contentOf.set(key(), props.block.content);
   });
   onCleanup(() => contentOf.delete(key()));
+  /** `conflict:: N ours|theirs` from a merge that kept both versions. */
+  const conflict = () => {
+    const v = props.block.properties.find(([k]) => k === "conflict")?.[1];
+    const m = v?.match(/^(\d+)\s+(ours|theirs)/);
+    return m ? { group: Number(m[1]), side: m[2] } : null;
+  };
   return (
     <div class="block" data-key={key()} data-children={hasChildren()}>
       <div
@@ -70,15 +76,29 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
         >
           <span />
         </span>
-        <div class="content">
+        <div class="content" classList={{ [`conflict-${conflict()?.side}`]: !!conflict() }}>
+          <Show when={conflict()}>
+            {(c) => (
+              <div class="conflict-bar">
+                <span>{c().side === "ours" ? "Конфликт слияния: версия с этого устройства" : "Конфликт слияния: версия с другого устройства"}</span>
+                <Show when={!props.readonly}>
+                  <button title="Удалить другую версию" onClick={() => void exec({ cmd: "resolve_conflict", block: key() }, null)}>
+                    Оставить эту
+                  </button>
+                </Show>
+              </div>
+            )}
+          </Show>
           <Show when={isEditing()} fallback={<Rendered block={props.block} readonly={props.readonly} />}>
             <Editor block={props.block} />
           </Show>
           <PropsBox
-            entries={props.block.properties}
+            entries={props.block.properties.filter(([k]) => k !== "conflict")}
             types={props.block.types}
             readonly={props.readonly}
-            onChange={(properties) => void exec({ cmd: "set_properties", block: key(), properties }, null)}
+            onChange={(properties) =>
+              void exec({ cmd: "set_properties", block: key(), properties: [...properties, ...props.block.properties.filter(([k]) => k === "conflict")] }, null)
+            }
           />
         </div>
       </div>

@@ -1329,3 +1329,264 @@ mark {
   border: none;
   background: none;
 }
+
+/* --- git --- */
+.sidebar {
+  position: relative;
+}
+.menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+}
+.graph-menu.popup {
+  top: 52px;
+  left: 8px;
+  right: 8px;
+  min-width: 0;
+  max-width: none;
+  max-height: 70vh;
+}
+.graph-item {
+  display: flex;
+  align-items: center;
+}
+.graph-item a {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.graph-item.missing a {
+  opacity: 0.5;
+  cursor: default;
+}
+.graph-path {
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.graph-avatar.small {
+  width: 18px;
+  height: 18px;
+  font-size: 10px;
+}
+.icon-button.small {
+  width: 22px;
+  height: 22px;
+  font-size: 16px;
+  color: var(--fg-faint);
+}
+.clone-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 10px 8px;
+}
+.welcome .clone-form {
+  width: min(460px, 100%);
+}
+.nav-badge {
+  margin-left: auto;
+  font-size: 11px;
+  padding: 0 6px;
+  border-radius: 9px;
+  color: #fff;
+  background: var(--danger);
+}
+.sync-indicator {
+  position: relative;
+}
+.sync-indicator::after {
+  content: "";
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1.5px solid var(--bg);
+}
+.sync-ok::after {
+  background: #22c55e;
+}
+.sync-pending::after {
+  background: #eab308;
+}
+.sync-conflict::after,
+.sync-error::after {
+  background: var(--danger);
+}
+.sync-running .icon {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+.git-screen h2 {
+  font-size: 15px;
+  margin: 0 0 8px;
+}
+.git-section {
+  margin: 0 0 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.git-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.git-line .spacer {
+  flex: 1;
+}
+.git-branch {
+  font-family: var(--mono);
+  font-size: 13px;
+  padding: 1px 8px;
+  border-radius: 4px;
+  background: var(--bg-secondary);
+}
+.git-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+  min-width: 0;
+}
+.git-path {
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.git-path:hover {
+  text-decoration: underline;
+}
+.git-state {
+  flex: none;
+  width: 16px;
+  text-align: center;
+  font: 600 12px var(--mono);
+}
+.git-new {
+  color: #16a34a;
+}
+.git-modified {
+  color: #ca8a04;
+}
+.git-deleted {
+  color: var(--danger);
+}
+.git-secret {
+  font-size: 12px;
+  color: #ca8a04;
+  white-space: nowrap;
+}
+.git-warning {
+  font-size: 13px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border-left: 3px solid #eab308;
+  background: color-mix(in srgb, #eab308 10%, transparent);
+}
+.git-diff {
+  margin: 2px 0 8px 24px;
+  max-height: 360px;
+  overflow: auto;
+}
+.diff-gap {
+  color: var(--fg-faint);
+  text-align: center;
+}
+.git-input,
+.git-message {
+  font: inherit;
+  font-size: 13px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 4px 8px;
+}
+.git-input:focus,
+.git-message:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.git-input.wide {
+  flex: 1;
+  min-width: 200px;
+}
+.git-input.narrow {
+  width: 80px;
+}
+.git-message {
+  resize: vertical;
+}
+.git-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.git-field > span:first-child {
+  font-size: 13px;
+  color: var(--fg-muted);
+}
+.git-radio {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.git-token {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  font-size: 13px;
+}
+.git-last {
+  font-size: 13px;
+}
+
+/* Both versions of a merge conflict, side by side in the outline. */
+.content.conflict-ours,
+.content.conflict-theirs {
+  border-left: 3px solid var(--danger);
+  padding-left: 8px;
+  border-radius: 2px;
+}
+.content.conflict-theirs {
+  border-left-color: #a855f7;
+  background: color-mix(in srgb, #a855f7 5%, transparent);
+}
+.conflict-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.conflict-bar button {
+  font: inherit;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--fg);
+  border-radius: 4px;
+  padding: 0 8px;
+  cursor: pointer;
+}
+.conflict-bar button:hover {
+  border-color: var(--accent);
+}

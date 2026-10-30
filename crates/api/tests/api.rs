@@ -470,3 +470,81 @@ fn lua_views_draw_cards_and_collections() {
     core.undo().unwrap();
     assert!(core.page("Shelf").unwrap().blocks[0].properties.is_empty());
 }
+
+#[test]
+fn git_sync_merges_and_conflicts_are_resolved_in_one_step() {
+    use ntpd_api::git;
+    use std::sync::Mutex;
+    let tmp = tempfile::tempdir().unwrap();
+    let remote = tmp.path().join("remote.git");
+    std::fs::create_dir_all(&remote).unwrap();
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "--bare", "-q"])
+            .arg(&remote)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let url = remote.to_str().unwrap().to_owned();
+
+    let a_root = tmp.path().join("a");
+    write(&a_root, "pages/Plan.md", "- x ^abc123\n  - child\n- y\n");
+    let (mut a, _) = Core::open(&a_root).unwrap();
+    assert!(!a.git_status().unwrap().repo);
+    a.git_init().unwrap();
+    a.git_set_remote(Some(&url)).unwrap();
+    let mut cfg = a.git_status().unwrap().config;
+    cfg.mode = ntpd_api::git::Mode::Auto;
+    a.git_set_config(&cfg).unwrap();
+    let a = Mutex::new(Some(a));
+    let r = git::sync(&a).unwrap();
+    assert!(r.committed && r.pushed);
+
+    let b_root = tmp.path().join("b");
+    git::clone(&url, &b_root).unwrap();
+    let (b, _) = Core::open(&b_root).unwrap();
+    let b = Mutex::new(Some(b));
+
+    // The same block edited on both devices.
+    let edit = |m: &Mutex<Option<Core>>, text: &str| {
+        let mut g = m.lock().unwrap();
+        let c = g.as_mut().unwrap();
+        let key = c.page("Plan").unwrap().blocks[0].key;
+        c.run(EditCmd::SetContent {
+            block: key,
+            content: text.into(),
+        })
+        .unwrap();
+    };
+    edit(&a, "x from laptop");
+    edit(&b, "x from phone");
+    git::sync(&a).unwrap();
+    let r = git::sync(&b).unwrap();
+    assert_eq!(r.merge.conflicts, vec!["pages/Plan.md".to_owned()]);
+    assert_eq!(r.changed, vec!["Plan".to_owned()]);
+
+    let mut g = b.lock().unwrap();
+    let c = g.as_mut().unwrap();
+    let st = c.git_status().unwrap();
+    assert_eq!(st.conflicts.len(), 1);
+    assert!(st.files.is_empty(), "the merge is committed");
+    let page = c.page("Plan").unwrap();
+    let theirs = &page.blocks[1];
+    assert_eq!(theirs.content, "x from laptop");
+    assert_eq!(theirs.id, None, "the id stays with our copy");
+    c.run(EditCmd::ResolveConflict { block: theirs.key })
+        .unwrap();
+    let page = c.page("Plan").unwrap();
+    assert_eq!(page.blocks.len(), 2);
+    assert_eq!(page.blocks[0].content, "x from laptop");
+    assert_eq!(
+        page.blocks[0].id.as_ref().map(|i| i.as_str()),
+        Some("abc123")
+    );
+    assert!(page.blocks[0].properties.is_empty());
+    assert!(c.git_status().unwrap().conflicts.is_empty());
+    // One undo brings the conflict back.
+    c.undo().unwrap();
+    assert_eq!(c.page("Plan").unwrap().blocks.len(), 3);
+}

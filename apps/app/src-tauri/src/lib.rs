@@ -2,6 +2,7 @@
 //! and file watching, and the UI hears about changes through the `graph-changed` event.
 
 mod appearance;
+mod git;
 
 use ntpd_api::{
     BlockId, BlockKey, BlockView, Core, EditCmd, Outcome, PageSummary, PageView, QueryResult,
@@ -14,19 +15,21 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Default)]
-struct App {
-    core: Arc<Mutex<Option<Core>>>,
+pub(crate) struct App {
+    pub(crate) core: Arc<Mutex<Option<Core>>>,
     watcher: Mutex<Option<Watcher>>,
+    /// One sync at a time (manual and automatic).
+    pub(crate) syncing: Arc<Mutex<()>>,
 }
 
-type Res<T> = Result<T, String>;
+pub(crate) type Res<T> = Result<T, String>;
 
-fn err(e: impl std::fmt::Display) -> String {
+pub(crate) fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
 impl App {
-    fn with<T>(&self, f: impl FnOnce(&mut Core) -> ntpd_api::Result<T>) -> Res<T> {
+    pub(crate) fn with<T>(&self, f: impl FnOnce(&mut Core) -> ntpd_api::Result<T>) -> Res<T> {
         let mut guard = self.core.lock().unwrap();
         let core = guard.as_mut().ok_or("no graph is open")?;
         f(core).map_err(err)
@@ -41,10 +44,10 @@ struct GraphInfo {
 
 /// Sent when pages change outside a UI command (files edited elsewhere).
 #[derive(Clone, Serialize)]
-struct GraphChanged {
-    changed: Vec<String>,
-    removed: Vec<String>,
-    conflicts: Vec<String>,
+pub(crate) struct GraphChanged {
+    pub(crate) changed: Vec<String>,
+    pub(crate) removed: Vec<String>,
+    pub(crate) conflicts: Vec<String>,
 }
 
 /// Opens a graph folder. Without a path: `NTPD_GRAPH`, then the last opened graph.
@@ -87,6 +90,7 @@ async fn open_graph(
         let _ = std::fs::create_dir_all(f.parent().expect("config dir"));
         let _ = std::fs::write(f, &root);
     }
+    remember_graph(&app, &root);
 
     let core = Arc::clone(&state.core);
     let handle = app.clone();
@@ -116,6 +120,62 @@ async fn open_graph(
         .map(|w| format!("{}:{}: {}", w.path.display(), w.line, w.message))
         .collect();
     Ok(Some(GraphInfo { root, warnings }))
+}
+
+fn graphs_file(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_config_dir().ok().map(|d| d.join("graphs"))
+}
+
+/// Graphs opened before, most recent first (one path per line).
+fn known_graphs(app: &AppHandle) -> Vec<String> {
+    graphs_file(app)
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .map(|s| {
+            s.lines()
+                .map(str::to_owned)
+                .filter(|l| !l.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn save_graphs(app: &AppHandle, list: &[String]) {
+    if let Some(f) = graphs_file(app) {
+        let _ = std::fs::create_dir_all(f.parent().expect("config dir"));
+        let _ = std::fs::write(f, list.join("\n"));
+    }
+}
+
+fn remember_graph(app: &AppHandle, root: &str) {
+    let mut list = known_graphs(app);
+    list.retain(|p| p != root);
+    list.insert(0, root.to_owned());
+    list.truncate(20);
+    save_graphs(app, &list);
+}
+
+#[derive(Serialize)]
+struct KnownGraph {
+    path: String,
+    exists: bool,
+}
+
+#[tauri::command]
+async fn recent_graphs(app: AppHandle) -> Vec<KnownGraph> {
+    known_graphs(&app)
+        .into_iter()
+        .map(|path| KnownGraph {
+            exists: std::path::Path::new(&path).is_dir(),
+            path,
+        })
+        .collect()
+}
+
+#[tauri::command]
+async fn forget_graph(app: AppHandle, path: String) {
+    let mut list = known_graphs(&app);
+    list.retain(|p| *p != path);
+    save_graphs(&app, &list);
 }
 
 fn last_graph_file(app: &AppHandle) -> Option<PathBuf> {
@@ -235,6 +295,7 @@ pub fn run() {
             appearance::watch(move |a| {
                 let _ = handle.emit("appearance", a);
             });
+            git::spawn_auto_sync(app.handle().clone());
             // Autosave.
             let core = Arc::clone(&app.state::<App>().core);
             std::thread::spawn(move || {
@@ -260,6 +321,17 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             system_appearance,
             open_graph,
+            recent_graphs,
+            forget_graph,
+            git::git_status,
+            git::git_init,
+            git::git_set_remote,
+            git::git_set_config,
+            git::git_file,
+            git::git_commit,
+            git::git_sync,
+            git::git_set_token,
+            git::clone_graph,
             pages,
             page,
             journal_name,

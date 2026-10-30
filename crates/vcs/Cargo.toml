@@ -1,0 +1,21 @@
+[package]
+name = "ntpd-vcs"
+version.workspace = true
+edition.workspace = true
+description = "ntpd git sync: commits, fetch/merge/push, block-level merge of pages, credentials in the system keyring"
+
+[lib]
+name = "ntpd_vcs"
+
+[dependencies]
+git2 = "0.20"
+jiff = "0.2"
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+ntpd-syntax.workspace = true
+serde = { workspace = true, features = ["derive"] }
+thiserror = "2"
+toml = "0.9"
+
+[dev-dependencies]
+git2 = "0.20"
+tempfile = "3.27.0"

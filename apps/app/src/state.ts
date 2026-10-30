@@ -5,14 +5,29 @@
 // so visible pages refetch.
 
 import { createContext, createSignal } from "solid-js";
-import { api, type BlockKey, type CardSpec, type EditCmd, type EnumValue, type Outcome, type PropSpec, type Schema, type TransformPreview, type ViewTarget } from "./api";
+import {
+  api,
+  type BlockKey,
+  type CardSpec,
+  type EditCmd,
+  type EnumValue,
+  type GitStatus,
+  type Outcome,
+  type PropSpec,
+  type Schema,
+  type SyncReport,
+  type TransformPreview,
+  type ViewTarget,
+} from "./api";
 
 export type Route =
   | { kind: "journals" }
   | { kind: "pages" }
   | { kind: "page"; name: string }
   /** Zoomed into a block. */
-  | { kind: "block"; page: string; block: BlockKey };
+  | { kind: "block"; page: string; block: BlockKey }
+  /** Git: changes, commit, sync, conflicts. */
+  | { kind: "git" };
 
 const [route, setRouteSignal] = createSignal<Route>({ kind: "journals" });
 const backStack: Route[] = [];
@@ -438,3 +453,42 @@ export function viewEvent(target: ViewTarget, handler: number, value: unknown): 
 
 /** Saves typing now (leaving a block, closing the window). */
 export const flush = () => queue(flushNow);
+
+// --- git ---
+
+const [gitStatus, setGitStatus] = createSignal<GitStatus | null>(null);
+export { gitStatus };
+/** Sync running, and the last one's result or error (`auth:<host>` when a token is needed). */
+const [syncing, setSyncing] = createSignal(false);
+const [syncError, setSyncError] = createSignal<string | null>(null);
+const [lastSync, setLastSync] = createSignal<{ at: Date; report: SyncReport } | null>(null);
+export { lastSync, setLastSync, setSyncError, setSyncing, syncError, syncing };
+
+/** Reloads the git status (saves typing first, so the file list is current). */
+export function loadGitStatus(): Promise<GitStatus | null> {
+  return queue(async () => {
+    try {
+      await flushNow();
+      const s = await api.gitStatus();
+      setGitStatus(s);
+      return s;
+    } catch (e) {
+      setGitStatus(null);
+      setError(String(e));
+      return null;
+    }
+  });
+}
+
+/** Commit (if auto), fetch, merge, push. Progress also arrives as `git-sync` events. */
+export async function syncNow(): Promise<SyncReport | null> {
+  await flush();
+  try {
+    return await api.gitSync();
+  } catch {
+    // Reported through the `git-sync` event.
+    return null;
+  } finally {
+    void loadGitStatus();
+  }
+}

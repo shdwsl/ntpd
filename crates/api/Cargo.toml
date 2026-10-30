@@ -12,6 +12,7 @@ ntpd-model = { path = "../model" }
 ntpd-index = { path = "../index" }
 ntpd-schema = { path = "../schema" }
 ntpd-query = { path = "../query" }
+ntpd-vcs = { path = "../vcs" }
 ntpd-syntax.workspace = true
 serde.workspace = true
 serde_json.workspace = true

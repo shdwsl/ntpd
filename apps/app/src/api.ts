@@ -153,6 +153,7 @@ export type EditCmd =
   | { cmd: "rename_page"; from: string; to: string }
   | { cmd: "set_frontmatter"; page: string; frontmatter: string }
   | { cmd: "set_page_property"; page: string; key: string; value: string | null }
+  | { cmd: "resolve_conflict"; block: BlockKey }
   | { cmd: "batch"; cmds: EditCmd[] };
 
 export interface ItemView {
@@ -207,6 +208,41 @@ export interface QueryView {
   custom: UiView | null;
 }
 
+export interface SyncConfig {
+  mode: "auto" | "manual";
+  interval: number;
+  idle: number;
+  commit: string;
+}
+
+export interface FileChange {
+  path: string;
+  state: "new" | "modified" | "deleted";
+  secrets: { line: number; kind: string }[];
+}
+
+export interface GitStatus {
+  repo: boolean;
+  branch: string;
+  remote: string | null;
+  files: FileChange[];
+  ahead: number;
+  behind: number;
+  config: SyncConfig;
+  conflicts: { page: string; count: number }[];
+  device: string;
+}
+
+export interface SyncReport {
+  committed: boolean;
+  merge: { changed: string[]; conflicts: string[]; kind: "up_to_date" | "fast_forward" | "merged" };
+  pushed: boolean;
+  changed: string[];
+  removed: string[];
+}
+
+export type SyncEvent = { state: "running" } | { state: "done"; report: SyncReport } | { state: "error"; error: string };
+
 export const api = {
   query: (block: BlockKey) => invoke<QueryView>("query", { block }),
   openGraph: (path: string | null) => invoke<GraphInfo | null>("open_graph", { path }),
@@ -225,4 +261,15 @@ export const api = {
   edit: (cmd: EditCmd) => invoke<Outcome>("edit", { cmd }),
   undo: () => invoke<Outcome>("undo"),
   redo: () => invoke<Outcome>("redo"),
+  recentGraphs: () => invoke<{ path: string; exists: boolean }[]>("recent_graphs"),
+  forgetGraph: (path: string) => invoke<void>("forget_graph", { path }),
+  cloneGraph: (url: string, path: string) => invoke<void>("clone_graph", { url, path }),
+  gitStatus: () => invoke<GitStatus>("git_status"),
+  gitInit: () => invoke<void>("git_init"),
+  gitSetRemote: (url: string | null) => invoke<void>("git_set_remote", { url }),
+  gitSetConfig: (config: SyncConfig) => invoke<void>("git_set_config", { config }),
+  gitFile: (path: string) => invoke<[string | null, string | null]>("git_file", { path }),
+  gitCommit: (paths: string[] | null, message: string) => invoke<boolean>("git_commit", { paths, message }),
+  gitSync: () => invoke<SyncReport>("git_sync"),
+  gitSetToken: (host: string, user: string, token: string) => invoke<void>("git_set_token", { host, user, token }),
 };
