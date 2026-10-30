@@ -71,11 +71,15 @@ try:
     check("Ctrl+Enter adds TODO", saved("- a\n  - a1\n  - a2\n- TODO new\n- b\n"), day.read_text())
     check("status shown as an icon", s.js("return !!document.querySelector('.task.status-todo svg')"))
 
-    # t l / t r toggle the sidebars.
+    # t l / t r toggle the sidebars (their state is remembered between runs, so compare).
+    left = lambda: not s.js("return document.querySelector('.app').classList.contains('sidebar-closed')")
+    right = lambda: bool(s.find(".right-sidebar"))
+    was = left(); s.keys("tl"); time.sleep(0.2)
+    check("t l toggles the left sidebar", left() != was)
     s.keys("tl"); time.sleep(0.2)
-    check("t l hides the left sidebar", s.js("return document.querySelector('.app').classList.contains('sidebar-closed')"))
-    s.keys("tl"); s.keys("tr"); time.sleep(0.2)
-    check("t r opens the right sidebar", bool(s.find(".right-sidebar")) and not s.js("return document.querySelector('.app').classList.contains('sidebar-closed')"))
+    was = right(); s.keys("tr"); time.sleep(0.2)
+    check("t r toggles the right sidebar", right() != was)
+    if not right(): s.keys("tr"); time.sleep(0.2)
     s.js("document.querySelectorAll('main [data-block] .bullet')[0].dispatchEvent(new MouseEvent('click', {bubbles: true, shiftKey: true}))")
     time.sleep(0.6)
     side = s.js("return [...document.querySelectorAll('.right-sidebar [data-block] .rendered')].map(e => e.innerText)")
