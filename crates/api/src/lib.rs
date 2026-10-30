@@ -9,6 +9,7 @@ mod rename;
 mod views;
 mod watch;
 
+pub use ntpd_model::edit::Placement;
 pub use ntpd_model::{BlockId, BlockKey, LoadWarning, PageKind, SaveReport};
 pub use views::{BlockView, FileReport, Focus, Outcome, PageSummary, PageView, RefGroup, SearchResult};
 pub use watch::{Watcher, watch};
@@ -51,6 +52,8 @@ pub enum EditCmd {
     Append { page: String, content: String },
     InsertAfter { block: BlockKey, content: String },
     InsertBefore { block: BlockKey, content: String },
+    /// Drag and drop.
+    Move { block: BlockKey, target: BlockKey, placement: edit::Placement },
     Split { block: BlockKey, at: usize },
     Indent { block: BlockKey },
     Outdent { block: BlockKey },
@@ -220,6 +223,7 @@ impl Core {
             },
             EditCmd::InsertAfter { block, content } => edit::insert_after(g, block, &content)?,
             EditCmd::InsertBefore { block, content } => edit::insert_before(g, block, &content)?,
+            EditCmd::Move { block, target, placement } => edit::move_to(g, block, target, placement)?,
             EditCmd::Split { block, at } => {
                 let content = &g.block(block).ok_or(ntpd_model::Error::NoBlock(block))?.content;
                 edit::split(g, block, utf16_to_byte(content, at))?

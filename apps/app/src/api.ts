@@ -54,12 +54,15 @@ export interface GraphInfo {
   warnings: string[];
 }
 
+export type Placement = "before" | "after" | "first_child" | "last_child";
+
 export type EditCmd =
   | { cmd: "create_page"; name: string }
   | { cmd: "delete_page"; name: string }
   | { cmd: "append"; page: string; content: string }
   | { cmd: "insert_after"; block: BlockKey; content: string }
   | { cmd: "insert_before"; block: BlockKey; content: string }
+  | { cmd: "move"; block: BlockKey; target: BlockKey; placement: Placement }
   | { cmd: "split"; block: BlockKey; at: number }
   | { cmd: "indent"; block: BlockKey }
   | { cmd: "outdent"; block: BlockKey }

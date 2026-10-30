@@ -459,3 +459,19 @@ fn undone_rename_overwrites_in_place() {
     assert_eq!(report.written, [Path::new("pages/old.md")]);
     assert!(report.removed.is_empty(), "{report:?}");
 }
+
+#[test]
+fn drag_and_drop() {
+    use edit::Placement::*;
+    let (mut g, p) = graph("- a\n  - a1\n- b\n- c");
+    let (a, a1, b, c) = (find(&g, p, "a"), find(&g, p, "a1"), find(&g, p, "b"), find(&g, p, "c"));
+    check(&mut g, p, |g| edit::move_to(g, a, c, After), "- b\n- c\n- a\n  - a1\n");
+    check(&mut g, p, |g| edit::move_to(g, c, b, Before), "- c\n- b\n- a\n  - a1\n");
+    check(&mut g, p, |g| edit::move_to(g, b, a, FirstChild), "- c\n- a\n  - b\n  - a1\n");
+    check(&mut g, p, |g| edit::move_to(g, b, a, LastChild), "- c\n- a\n  - a1\n  - b\n");
+    check(&mut g, p, |g| edit::move_to(g, a1, c, After), "- c\n- a1\n- a\n  - b\n");
+    assert!(edit::move_to(&g, a, a, Before).unwrap().ops.is_empty());
+    assert!(edit::move_to(&g, c, a1, Before).unwrap().ops.is_empty(), "already there");
+    let into_own_child = edit::move_to(&g, a, b, FirstChild).unwrap();
+    assert_eq!(g.transact(into_own_child.ops), Err(Error::Cycle));
+}

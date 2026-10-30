@@ -58,6 +58,13 @@ class Session:
         up = [{"type": "keyUp", "value": k} for k in reversed(keys)]
         req("POST", f"/session/{self.id}/actions", {"actions": [{"type": "key", "id": "kb", "actions": down + up}]})
 
+    def drag(self, src, dst, dx=0, dy=0):
+        """Presses on element `src`, moves in steps onto `dst` (offset from its centre), releases."""
+        mv = lambda el, x, y: {"type": "pointerMove", "duration": 50, "origin": {"element-6066-11e4-a52e-4f735466cecf": el}, "x": x, "y": y}
+        acts = [mv(src, 0, 0), {"type": "pointerDown", "button": 0}, mv(src, 0, 8), mv(dst, dx, dy // 2), mv(dst, dx, dy),
+                {"type": "pause", "duration": 50}, {"type": "pointerUp", "button": 0}]
+        req("POST", f"/session/{self.id}/actions", {"actions": [{"type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"}, "actions": acts}]})
+
     def screenshot(self, path):
         with open(path, "wb") as f:
             f.write(base64.b64decode(req("GET", f"/session/{self.id}/screenshot")))

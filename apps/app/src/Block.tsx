@@ -1,6 +1,7 @@
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type BlockView } from "./api";
+import { dragging, drop, startDrag, takeSuppressedClick } from "./dnd";
 import { cycleMarker, render, splitMarker } from "./markdown";
 import {
   contentOf,
@@ -34,7 +35,11 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
     <div class="block" data-key={key()} data-children={hasChildren()}>
       <div
         class="row"
-        classList={{ selected: !props.readonly && isSelected(key()) }}
+        classList={{
+          selected: !props.readonly && isSelected(key()),
+          dragged: dragging().includes(key()),
+          [`drop-${drop()?.placement}`]: drop()?.target === key(),
+        }}
         data-block={props.readonly ? undefined : key()}
         data-len={props.block.content.length}
       >
@@ -49,8 +54,9 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
         <span
           class="bullet"
           classList={{ folded: folded() }}
-          title="Открыть блок"
-          onClick={() => navigate({ kind: "block", page: props.page, block: key() })}
+          title="Открыть блок; перетащите, чтобы переместить"
+          onPointerDown={(e) => !props.readonly && startDrag(e, key())}
+          onClick={() => takeSuppressedClick() || navigate({ kind: "block", page: props.page, block: key() })}
         >
           <span />
         </span>

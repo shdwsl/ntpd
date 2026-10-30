@@ -207,6 +207,35 @@ main {
 .bullet:hover > span {
   background: var(--fg-muted);
 }
+/* Dragging: the dragged rows fade, a line shows where they land. */
+body.dragging-blocks,
+body.dragging-blocks * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+.row.dragged {
+  opacity: 0.4;
+}
+.row[class*="drop-"]::after {
+  content: "";
+  position: absolute;
+  left: 22px;
+  right: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.row.drop-before::after {
+  top: -1px;
+}
+.row.drop-after::after,
+.row.drop-first_child::after {
+  bottom: -1px;
+}
+.row.drop-first_child::after {
+  left: 44px;
+}
 /* Collapsed: the bullet gets a ring, like Logseq. */
 .bullet.folded > span {
   box-shadow: 0 0 0 4px var(--line);

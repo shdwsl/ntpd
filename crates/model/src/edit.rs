@@ -119,6 +119,41 @@ pub fn move_down(g: &Graph, block: BlockKey) -> Result<Edit> {
     Ok(Edit::new(vec![Op::MoveBlock { block, to: Position { index: pos.index + 1, ..pos } }], None))
 }
 
+/// Where a dragged block lands relative to the target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Placement {
+    Before,
+    After,
+    FirstChild,
+    LastChild,
+}
+
+/// Drag and drop: moves `block` (with its children) next to or into `target`, on any page.
+pub fn move_to(g: &Graph, block: BlockKey, target: BlockKey, placement: Placement) -> Result<Edit> {
+    if block == target {
+        return Ok(Edit::default());
+    }
+    let from = g.position(block)?;
+    let t = g.position(target)?;
+    let mut to = match placement {
+        Placement::Before => t,
+        Placement::After => Position { index: t.index + 1, ..t },
+        Placement::FirstChild => Position { page: t.page, parent: Some(target), index: 0 },
+        Placement::LastChild => {
+            Position { page: t.page, parent: Some(target), index: g.children(t.page, Some(target))?.len() }
+        }
+    };
+    // `to.index` is counted after the block leaves its place.
+    if to.page == from.page && to.parent == from.parent && from.index < to.index {
+        to.index -= 1;
+    }
+    if to == from {
+        return Ok(Edit::default());
+    }
+    Ok(Edit::new(vec![Op::MoveBlock { block, to }], None))
+}
+
 pub fn delete(g: &Graph, blocks: &[BlockKey]) -> Result<Edit> {
     let mut ops = Vec::new();
     for &b in blocks {
