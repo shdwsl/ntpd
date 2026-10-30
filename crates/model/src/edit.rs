@@ -1,0 +1,176 @@
+//! Outliner commands as op lists. They read the graph and don't change it; the caller passes
+//! `ops` to [`Graph::transact`], so each command is one undo step.
+
+use crate::{BlockKey, Error, Graph, Op, PageKey, PageKind, Position, Result, Tree, op::check_name};
+
+#[derive(Debug, Default)]
+pub struct Edit {
+    pub ops: Vec<Op>,
+    /// Where the cursor should go after applying: block and byte offset in its content.
+    pub focus: Option<(BlockKey, usize)>,
+}
+
+impl Edit {
+    fn new(ops: Vec<Op>, focus: Option<(BlockKey, usize)>) -> Self {
+        Self { ops, focus }
+    }
+}
+
+pub fn create_page(g: &Graph, name: &str, kind: PageKind) -> Result<(PageKey, Edit)> {
+    let name = check_name(name)?;
+    if g.page_by_name(&name).is_some() {
+        return Err(Error::NameTaken(name));
+    }
+    let page = g.new_page_key();
+    let op = Op::CreatePage { page, name, kind, frontmatter: None, blocks: vec![], path: None };
+    Ok((page, Edit::new(vec![op], None)))
+}
+
+/// New top-level block at the end of the page.
+pub fn append(g: &Graph, page: PageKey, content: &str) -> Result<Edit> {
+    let index = g.children(page, None)?.len();
+    let key = g.new_block_key();
+    let op = Op::InsertBlock { at: Position { page, parent: None, index }, tree: Tree::leaf(key, content) };
+    Ok(Edit::new(vec![op], Some((key, content.len()))))
+}
+
+/// New sibling right after `block`.
+pub fn insert_after(g: &Graph, block: BlockKey, content: &str) -> Result<Edit> {
+    let mut at = g.position(block)?;
+    at.index += 1;
+    let key = g.new_block_key();
+    Ok(Edit::new(vec![Op::InsertBlock { at, tree: Tree::leaf(key, content) }], Some((key, content.len()))))
+}
+
+/// Enter: the text after `at` goes to a new block — the first child if the block has children,
+/// otherwise the next sibling. At offset 0 an empty block is inserted above instead, so the
+/// block keeps its id and properties.
+pub fn split(g: &Graph, block: BlockKey, at: usize) -> Result<Edit> {
+    let b = g.block(block).ok_or(Error::NoBlock(block))?;
+    if !b.content.is_char_boundary(at) {
+        return Err(Error::BadIndex(at));
+    }
+    let pos = g.position(block)?;
+    let key = g.new_block_key();
+    if at == 0 && !b.content.is_empty() {
+        let op = Op::InsertBlock { at: pos, tree: Tree::leaf(key, "") };
+        return Ok(Edit::new(vec![op], Some((block, 0))));
+    }
+    let (head, tail) = b.content.split_at(at);
+    let new_at = if b.children.is_empty() {
+        Position { index: pos.index + 1, ..pos }
+    } else {
+        Position { page: pos.page, parent: Some(block), index: 0 }
+    };
+    let ops = vec![
+        Op::SetContent { block, content: head.to_owned() },
+        Op::InsertBlock { at: new_at, tree: Tree::leaf(key, tail) },
+    ];
+    Ok(Edit::new(ops, Some((key, 0))))
+}
+
+/// Tab: becomes the last child of the previous sibling. No-op for a first child.
+pub fn indent(g: &Graph, block: BlockKey) -> Result<Edit> {
+    let pos = g.position(block)?;
+    if pos.index == 0 {
+        return Ok(Edit::default());
+    }
+    let prev = g.children(pos.page, pos.parent)?[pos.index - 1];
+    let index = g.children(pos.page, Some(prev))?.len();
+    let op = Op::MoveBlock { block, to: Position { page: pos.page, parent: Some(prev), index } };
+    Ok(Edit::new(vec![op], None))
+}
+
+/// Shift+Tab: goes right after its parent; the siblings that followed it become its children
+/// (Logseq's default, keeps the visual order). No-op at the top level.
+pub fn outdent(g: &Graph, block: BlockKey) -> Result<Edit> {
+    let pos = g.position(block)?;
+    let Some(parent) = pos.parent else { return Ok(Edit::default()) };
+    let parent_pos = g.position(parent)?;
+    let mut ops = vec![Op::MoveBlock { block, to: Position { index: parent_pos.index + 1, ..parent_pos } }];
+    let own = g.children(pos.page, Some(block))?.len();
+    let following = &g.children(pos.page, Some(parent))?[pos.index + 1..];
+    for (i, &s) in following.iter().enumerate() {
+        ops.push(Op::MoveBlock { block: s, to: Position { page: pos.page, parent: Some(block), index: own + i } });
+    }
+    Ok(Edit::new(ops, None))
+}
+
+pub fn move_up(g: &Graph, block: BlockKey) -> Result<Edit> {
+    let pos = g.position(block)?;
+    if pos.index == 0 {
+        return Ok(Edit::default());
+    }
+    Ok(Edit::new(vec![Op::MoveBlock { block, to: Position { index: pos.index - 1, ..pos } }], None))
+}
+
+pub fn move_down(g: &Graph, block: BlockKey) -> Result<Edit> {
+    let pos = g.position(block)?;
+    if pos.index + 1 >= g.children(pos.page, pos.parent)?.len() {
+        return Ok(Edit::default());
+    }
+    Ok(Edit::new(vec![Op::MoveBlock { block, to: Position { index: pos.index + 1, ..pos } }], None))
+}
+
+pub fn delete(g: &Graph, blocks: &[BlockKey]) -> Result<Edit> {
+    let mut ops = Vec::new();
+    for &b in blocks {
+        g.block(b).ok_or(Error::NoBlock(b))?;
+        // A block whose ancestor is also deleted goes away with it.
+        if !blocks.iter().any(|&other| other != b && is_ancestor(g, other, b)) {
+            ops.push(Op::DeleteBlock { block: b });
+        }
+    }
+    Ok(Edit::new(ops, None))
+}
+
+/// Backspace at the start: the text is appended to the block above (in visual order), the
+/// children keep their visual place, and the id moves over if the target has none.
+/// No-op for the first block of a page.
+pub fn join_with_previous(g: &Graph, block: BlockKey) -> Result<Edit> {
+    let b = g.block(block).ok_or(Error::NoBlock(block))?;
+    let pos = g.position(block)?;
+    let target = if pos.index > 0 {
+        let mut t = g.children(pos.page, pos.parent)?[pos.index - 1];
+        while let Some(&last) = g.children(pos.page, Some(t))?.last() {
+            t = last;
+        }
+        t
+    } else if let Some(parent) = pos.parent {
+        parent
+    } else {
+        return Ok(Edit::default());
+    };
+    let t = g.block(target).expect("exists");
+
+    let mut ops = vec![Op::SetContent { block: target, content: format!("{}{}", t.content, b.content) }];
+    if Some(target) == pos.parent {
+        // Children take the block's place among the target's children.
+        for (i, &c) in b.children.iter().enumerate() {
+            ops.push(Op::MoveBlock { block: c, to: Position { index: pos.index + i, ..pos } });
+        }
+    } else {
+        let own = t.children.len();
+        for (i, &c) in b.children.iter().enumerate() {
+            ops.push(Op::MoveBlock {
+                block: c,
+                to: Position { page: pos.page, parent: Some(target), index: own + i },
+            });
+        }
+    }
+    ops.push(Op::DeleteBlock { block });
+    if t.id.is_none() && b.id.is_some() {
+        ops.push(Op::SetBlockId { block: target, id: b.id.clone() });
+    }
+    Ok(Edit::new(ops, Some((target, t.content.len()))))
+}
+
+fn is_ancestor(g: &Graph, ancestor: BlockKey, mut b: BlockKey) -> bool {
+    while let Some(p) = g.block(b).and_then(|x| x.parent) {
+        if p == ancestor {
+            return true;
+        }
+        b = p;
+    }
+    false
+}

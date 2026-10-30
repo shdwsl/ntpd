@@ -28,11 +28,12 @@ mod parse;
 mod write;
 
 pub use inline::{Ref, RefKind, refs};
-pub use lines::normalize_content;
+pub use lines::{is_property_key, normalize_content};
 pub use parse::{Parsed, Warning, WarningKind, parse};
 pub use serde_yaml_ng::{Mapping, Value};
 pub use write::serialize;
 
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -41,7 +42,8 @@ pub struct Page {
     pub blocks: Vec<Block>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Frontmatter {
     Map(Mapping),
     /// Not a YAML mapping; kept verbatim (without the `---` lines) so nothing is lost.
@@ -60,7 +62,8 @@ pub struct Block {
 }
 
 /// Block id: 6 characters of lowercase base36, written as `^k3f9x2`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct BlockId(String);
 
 impl BlockId {
@@ -76,6 +79,20 @@ impl BlockId {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl TryFrom<String> for BlockId {
+    type Error = String;
+
+    fn try_from(s: String) -> Result<Self, String> {
+        Self::new(&s).ok_or_else(|| format!("invalid block id {s:?}"))
+    }
+}
+
+impl From<BlockId> for String {
+    fn from(id: BlockId) -> String {
+        id.0
     }
 }
 

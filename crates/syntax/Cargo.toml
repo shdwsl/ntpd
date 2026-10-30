@@ -8,6 +8,7 @@ description = "ntpd page format: outline Markdown parser and canonical serialize
 name = "ntpd_syntax"
 
 [dependencies]
+serde.workspace = true
 serde_yaml_ng = "0.10"
 
 [dev-dependencies]

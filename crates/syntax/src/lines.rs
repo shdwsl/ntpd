@@ -107,13 +107,18 @@ pub(crate) fn dedent(line: &str, cols: usize) -> &str {
 
 // --- properties ---
 
-/// `key:: value` (no leading whitespace). Keys: letters, digits, `_`, `-`.
+fn is_key_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '-'
+}
+
+/// Property keys: letters, digits, `_`, `-`.
+pub fn is_property_key(key: &str) -> bool {
+    !key.is_empty() && key.chars().all(is_key_char)
+}
+
+/// `key:: value` (no leading whitespace).
 pub(crate) fn property(line: &str) -> Option<(&str, &str)> {
-    let key_len: usize = line
-        .chars()
-        .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
-        .map(char::len_utf8)
-        .sum();
+    let key_len: usize = line.chars().take_while(|&c| is_key_char(c)).map(char::len_utf8).sum();
     if key_len == 0 {
         return None;
     }

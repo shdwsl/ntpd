@@ -1,0 +1,20 @@
+[package]
+name = "ntpd-model"
+version.workspace = true
+edition.workspace = true
+description = "ntpd graph: pages and blocks, operations, transactions, undo, persistence"
+
+[lib]
+name = "ntpd_model"
+
+[dependencies]
+ntpd-syntax.workspace = true
+serde.workspace = true
+fastrand = "2"
+thiserror = "2"
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile = "3"
+proptest = "1"
+ntpd-syntax.workspace = true
