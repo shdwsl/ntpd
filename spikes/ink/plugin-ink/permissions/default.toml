@@ -1,0 +1,12 @@
+[default]
+description = "All ink commands"
+permissions = [
+  "allow-app-ready",
+  "allow-set-enabled",
+  "allow-set-camera",
+  "allow-set-tools",
+  "allow-set-debug",
+  "allow-ink-committed",
+  "allow-register-listener",
+  "allow-remove-listener",
+]

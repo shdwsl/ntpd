@@ -1,0 +1,13 @@
+[package]
+name = "tauri-plugin-ink"
+version = "0.1.0"
+description = "Native wet-ink layer over the webview (iOS)"
+edition = "2024"
+rust-version = "1.90"
+links = "tauri-plugin-ink"
+
+[dependencies]
+tauri = { version = "2.12.5" }
+
+[build-dependencies]
+tauri-plugin = { version = "2.7.2", features = ["build"] }

@@ -1,0 +1,12 @@
+[package]
+name = "ntpd-ink"
+version = "0.1.0"
+edition = "2024"
+description = "Stroke geometry for ntpd: smoothing, pressure, outline (port of perfect-freehand 1.2.3)"
+
+[lib]
+name = "ntpd_ink"
+crate-type = ["rlib"]
+
+[dev-dependencies]
+serde_json = "1"
