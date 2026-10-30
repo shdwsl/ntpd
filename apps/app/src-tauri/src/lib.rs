@@ -5,7 +5,7 @@ mod appearance;
 
 use ntpd_api::{
     BlockId, BlockKey, BlockView, Core, EditCmd, Outcome, PageSummary, PageView, QueryResult,
-    QueryView, RefGroup, SearchResult, TransformPreview, Watcher,
+    QueryView, RefGroup, SearchResult, TransformPreview, ViewTarget, Watcher,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -164,6 +164,17 @@ async fn apply_transform(state: State<'_, App>, block: BlockKey, token: String) 
     state.with(|c| c.apply_transform(block, &token))
 }
 
+/// A Lua view's handler (button, checkbox): its edits as one undo step.
+#[tauri::command]
+async fn view_event(
+    state: State<'_, App>,
+    target: ViewTarget,
+    handler: usize,
+    value: serde_json::Value,
+) -> Res<Outcome> {
+    state.with(|c| c.view_event(target, handler, value))
+}
+
 /// Types and property definitions (`ntpd_schema::Schema`).
 #[tauri::command]
 async fn schema(state: State<'_, App>) -> Res<serde_json::Value> {
@@ -258,6 +269,7 @@ pub fn run() {
             run_query,
             preview_transform,
             apply_transform,
+            view_event,
             block_by_id,
             search,
             find_pages,

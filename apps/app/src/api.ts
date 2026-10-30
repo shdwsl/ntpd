@@ -148,6 +148,7 @@ export type EditCmd =
   | { cmd: "delete"; blocks: BlockKey[] }
   | { cmd: "set_content"; block: BlockKey; content: string }
   | { cmd: "set_properties"; block: BlockKey; properties: [string, string][] }
+  | { cmd: "set_property"; block: BlockKey; key: string; value: string | null }
   | { cmd: "ref_block"; block: BlockKey }
   | { cmd: "rename_page"; from: string; to: string }
   | { cmd: "set_frontmatter"; page: string; frontmatter: string }
@@ -163,6 +164,8 @@ export interface ItemView {
   status: string | null;
   types: string[];
   properties: [string, string][];
+  /** Drawn by the type's Lua card view. */
+  card: UiCard | null;
 }
 
 export type QueryResult =
@@ -171,9 +174,37 @@ export type QueryResult =
   | { kind: "text"; text: string }
   | { kind: "error"; message: string };
 
+/** An object as Lua views refer to it. */
+export interface UiItem {
+  kind: "page" | "block";
+  key: number;
+  page: string;
+  types: string[];
+}
+
+/** A Lua view's output for one object. */
+export interface UiCard {
+  view: string;
+  item: { kind: "page" | "block"; key: number };
+  node: unknown;
+  css: string;
+  error: string | null;
+}
+
+export interface UiView {
+  view: string;
+  nodes: unknown[];
+  css: string;
+  error: string | null;
+}
+
+export type ViewTarget = { kind: "query"; block: BlockKey } | { kind: "card"; item: { kind: "page" | "block"; key: number }; view: string };
+
 export interface QueryView {
   view: string | null;
   result: QueryResult;
+  /** When `view=` names a view page. */
+  custom: UiView | null;
 }
 
 export const api = {
@@ -185,6 +216,7 @@ export const api = {
   schema: () => invoke<Schema>("schema"),
   previewTransform: (block: BlockKey) => invoke<TransformPreview>("preview_transform", { block }),
   applyTransform: (block: BlockKey, token: string) => invoke<Outcome>("apply_transform", { block, token }),
+  viewEvent: (target: ViewTarget, handler: number, value: unknown) => invoke<Outcome>("view_event", { target, handler, value }),
   runQuery: (source: string) => invoke<QueryResult>("run_query", { source }),
   backlinks: (name: string) => invoke<RefGroup[]>("backlinks", { name }),
   blockById: (id: string) => invoke<[string, BlockView] | null>("block_by_id", { id }),

@@ -2,7 +2,8 @@
 // part of the block (`view=` on the fence line), so switching it is an ordinary, undoable edit.
 
 import { createMemo, createResource, createSignal, For, Match, Show, Switch } from "solid-js";
-import { api, type BlockView, type ItemView, type QueryResult } from "./api";
+import { api, type BlockKey, type BlockView, type ItemView, type QueryResult, type UiView } from "./api";
+import { UiRoot } from "./Ui";
 import { clickLink, Html } from "./html";
 import { markerInfo, render, splitMarker } from "./markdown";
 import { colorOf, withProperty } from "./Props";
@@ -48,6 +49,8 @@ export function QueryBlock(props: { block: BlockView; onEdit: () => void }) {
       title="Запрос"
       onTitle={props.onEdit}
       result={data()?.result}
+      custom={data()?.custom ?? null}
+      block={props.block.key}
       view={(data()?.view as View | null) ?? null}
       onView={(v) => void exec({ cmd: "set_content", block: props.block.key, content: withView(props.block.content, v) }, null)}
     />
@@ -81,7 +84,16 @@ export function TypeObjects(props: { type: string }) {
 }
 
 /** A query result with its view switcher. */
-export function Collection(props: { title: string; onTitle?: () => void; result: QueryResult | undefined; view: View | null; onView: (v: View) => void }) {
+export function Collection(props: {
+  title: string;
+  onTitle?: () => void;
+  result: QueryResult | undefined;
+  /** Drawn by a Lua collection view (`view=` names a view page). */
+  custom?: UiView | null;
+  block?: BlockKey;
+  view: View | null;
+  onView: (v: View) => void;
+}) {
   const view = (): View => {
     const v = props.view;
     if (v && VIEWS.some(([k]) => k === v)) return v;
@@ -106,14 +118,21 @@ export function Collection(props: { title: string; onTitle?: () => void; result:
           </Show>
         </span>
         <span class="spacer" />
+        <Show when={props.custom}>
+          <button class="view-button active">{props.custom!.view}</button>
+        </Show>
         <For each={collection() ? VIEWS : []}>
           {([k, label]) => (
-            <button class="view-button" classList={{ active: view() === k }} onClick={() => props.onView(k)}>
+            <button class="view-button" classList={{ active: !props.custom && view() === k }} onClick={() => props.onView(k)}>
               {label}
             </button>
           )}
         </For>
       </div>
+      <Show
+        when={!props.custom || props.result?.kind === "error"}
+        fallback={<UiRoot nodes={props.custom!.nodes} css={props.custom!.css} error={props.custom!.error} target={{ kind: "query", block: props.block! }} />}
+      >
       <Show when={props.result} fallback={<div class="query-empty">…</div>}>
         {(r) => (
           <Switch>
@@ -128,6 +147,7 @@ export function Collection(props: { title: string; onTitle?: () => void; result:
             </Match>
           </Switch>
         )}
+      </Show>
       </Show>
     </div>
   );
@@ -375,6 +395,19 @@ function imageOf(item: ItemView): string | null {
 }
 
 function Card(props: { item: ItemView; image?: boolean; onPointerDown?: (e: PointerEvent) => void }) {
+  return (
+    <Show when={props.item.card} fallback={<SchemaCard {...props} />}>
+      {(c) => (
+        <div class="card lua-card" classList={{ dragging: dragged() === props.item }} onPointerDown={(e) => props.onPointerDown?.(e)}>
+          <UiRoot nodes={c().node ? [c().node] : []} css={c().css} error={c().error} target={{ kind: "card", item: c().item, view: c().view }} />
+        </div>
+      )}
+    </Show>
+  );
+}
+
+/** A card laid out from the type's `card:` spec (or its first properties). */
+function SchemaCard(props: { item: ItemView; image?: boolean; onPointerDown?: (e: PointerEvent) => void }) {
   const spec = () => cardFor(props.item.types);
   const prop = (k: string | null | undefined) => (k ? (props.item.properties.find(([x]) => x === k)?.[1] ?? "") : "");
   const img = () => {

@@ -5,7 +5,7 @@
 // so visible pages refetch.
 
 import { createContext, createSignal } from "solid-js";
-import { api, type BlockKey, type CardSpec, type EditCmd, type EnumValue, type Outcome, type PropSpec, type Schema, type TransformPreview } from "./api";
+import { api, type BlockKey, type CardSpec, type EditCmd, type EnumValue, type Outcome, type PropSpec, type Schema, type TransformPreview, type ViewTarget } from "./api";
 
 export type Route =
   | { kind: "journals" }
@@ -412,6 +412,21 @@ export function applyTransform(block: BlockKey, token: string): Promise<Outcome 
     try {
       await flushNow();
       const out = await api.applyTransform(block, token);
+      refresh();
+      return out;
+    } catch (e) {
+      setError(String(e));
+      return null;
+    }
+  });
+}
+
+/** A Lua view's handler ran (button, checkbox): its edits are one undo step. */
+export function viewEvent(target: ViewTarget, handler: number, value: unknown): Promise<Outcome | null> {
+  return queue(async () => {
+    try {
+      await flushNow();
+      const out = await api.viewEvent(target, handler, value);
       refresh();
       return out;
     } catch (e) {

@@ -14,11 +14,11 @@ ntpd-schema = { path = "../schema" }
 ntpd-query = { path = "../query" }
 ntpd-syntax.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror = "2"
 jiff = "0.2"
 serde_yaml_ng = "0.10"
 notify-debouncer-mini = "0.7"
 
 [dev-dependencies]
-serde_json.workspace = true
 tempfile = "3"

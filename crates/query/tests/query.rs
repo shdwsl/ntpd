@@ -417,3 +417,105 @@ fn transforms_record_changes() {
     // Queries can't edit.
     assert!(q(&g, r#"set(pages():first(), "x", 1)"#).is_err());
 }
+
+#[test]
+fn views_build_ui_trees_and_run_handlers() {
+    use ntpd_query::{Change, ViewInput, render_view, sanitize_css, view_event};
+    let (_d, g) = graph();
+    let s = Schema::build(&g);
+    let none = |_: &str| -> Vec<BlockKey> { vec![] };
+    let env = Env {
+        graph: &g,
+        schema: &s,
+        this: None,
+        search: &none,
+    };
+    let books: Vec<ItemRef> = s
+        .objects(&g, "Book", false)
+        .into_iter()
+        .map(|o| match o {
+            ntpd_schema::Object::Page(p) => ItemRef::Page(p),
+            ntpd_schema::Object::Block(b) => ItemRef::Block(b),
+        })
+        .collect();
+    let card = r#"
+        return function(b, ctx)
+            return ui.card{ class = "book",
+                ui.title(b.name),
+                ui.prop(b, "rating"),
+                ui.button{ label = "+1", on_click = function() set(b, "rating", (b.rating or 0) + 1) end },
+                ctx.mode,
+            }
+        end
+    "#;
+    let trees = render_view(
+        &env,
+        card,
+        &ViewInput::Each(books.clone()),
+        Limits::default(),
+    )
+    .unwrap();
+    assert_eq!(trees.len(), 2);
+    assert_eq!(trees[0]["t"], "card");
+    assert_eq!(trees[0]["props"]["class"], "book");
+    assert_eq!(trees[0]["children"][0]["props"]["text"], "Solaris #Book");
+    assert_eq!(trees[1]["children"][0]["props"]["text"], "Dune");
+    assert_eq!(trees[0]["children"][1]["props"]["key"], "rating");
+    assert_eq!(trees[1]["children"][1]["props"]["item"]["page"], "Dune");
+    assert_eq!(trees[0]["children"][2]["props"]["on_click"]["handler"], 0);
+    assert_eq!(trees[0]["children"][3], "card");
+
+    let changes = view_event(
+        &env,
+        card,
+        &ViewInput::Each(books.clone()),
+        0,
+        0,
+        serde_json::Value::Null,
+        Limits::default(),
+    )
+    .unwrap();
+    assert!(
+        matches!(&changes[..], [Change::Block { properties, .. }] if properties[0] == ("rating".to_owned(), "5".to_owned())),
+        "{changes:?}"
+    );
+
+    let list = r#"return function(q) return ui.stack(q:sort("name"):map(function(b) return ui.text(b.name) end)) end"#;
+    let t = render_view(&env, list, &ViewInput::Collection(books), Limits::default()).unwrap();
+    assert_eq!(t[0]["children"][0]["props"]["text"], "Dune");
+
+    let bad = |src: &str| {
+        render_view(&env, src, &ViewInput::Collection(vec![]), Limits::default()).unwrap_err()
+    };
+    assert!(bad("return 1").contains("returns a function"));
+    assert!(
+        bad("return function() return { __ui = 'script', props = {}, children = {} } end")
+            .contains("unknown ui element")
+    );
+    assert!(
+        bad("return function() return ui.text('x', { onClick = 1 }) end").contains("bad option")
+    );
+    let e = bad("return function() set(pages():first(), 'x', 1) end");
+    assert!(e.contains("nil"), "views can't edit while rendering: {e}");
+
+    let sneaky = "return function(b) set(b, 'x', 1); return ui.button{ label = 'go', on_click = function() end } end";
+    let e = view_event(
+        &env,
+        sneaky,
+        &ViewInput::Each(vec![ItemRef::Block(BlockKey(1))]),
+        0,
+        0,
+        serde_json::Value::Null,
+        Limits::default(),
+    );
+    assert!(e.is_err(), "{e:?}");
+
+    let css = sanitize_css(
+        ".a { color: red; background: url(https://evil/x.png); }\n@import 'x.css';\n.b{position : fixed;top:0}\n.c/**/{ background-image: u/**/rl(x) }",
+    );
+    assert!(
+        !css.contains("url") && !css.contains("@import") && !css.contains("fixed"),
+        "{css}"
+    );
+    assert!(css.contains("color: red") && css.contains("top:0"), "{css}");
+}

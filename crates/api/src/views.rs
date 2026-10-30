@@ -172,6 +172,30 @@ pub struct ItemView {
     pub types: Vec<String>,
     /// Block properties, or page frontmatter.
     pub properties: Vec<(String, String)>,
+    /// Drawn by its type's Lua card view (`views: { card: … }`), if it has one.
+    pub card: Option<UiCard>,
+}
+
+/// A Lua view's output for one object (ARCHITECTURE §6).
+#[derive(Clone, Debug, Serialize)]
+pub struct UiCard {
+    pub view: String,
+    /// For events.
+    pub item: ntpd_query::ItemRef,
+    /// UI tree (`{ t, props, children }`), null on error.
+    pub node: serde_json::Value,
+    /// Sanitized CSS of the view page.
+    pub css: String,
+    pub error: Option<String>,
+}
+
+/// A Lua collection view's output for a query block.
+#[derive(Clone, Debug, Serialize)]
+pub struct UiView {
+    pub view: String,
+    pub nodes: Vec<serde_json::Value>,
+    pub css: String,
+    pub error: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -197,6 +221,8 @@ pub struct QueryView {
     /// `view=` of the query block: `table`, `list`, `kanban`, `gallery`.
     pub view: Option<String>,
     pub result: QueryResult,
+    /// When `view=` names a view page: what it drew.
+    pub custom: Option<UiView>,
 }
 
 pub(crate) fn item(g: &Graph, s: &Schema, r: ntpd_query::ItemRef) -> Option<ItemView> {
@@ -212,6 +238,7 @@ pub(crate) fn item(g: &Graph, s: &Schema, r: ntpd_query::ItemRef) -> Option<Item
                 status: None,
                 types: s.page_types(p.frontmatter.as_ref()),
                 properties: frontmatter_properties(p.frontmatter.as_ref()),
+                card: None,
             }
         }
         ntpd_query::ItemRef::Block(bk) => {
@@ -229,6 +256,7 @@ pub(crate) fn item(g: &Graph, s: &Schema, r: ntpd_query::ItemRef) -> Option<Item
                 status,
                 types: s.block_types(&b.content, &b.properties),
                 properties: b.properties.clone(),
+                card: None,
             }
         }
     })

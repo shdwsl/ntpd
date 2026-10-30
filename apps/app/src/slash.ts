@@ -104,6 +104,7 @@ export const COMMANDS: SlashCommand[] = [
   },
   { label: "Запрос", hint: "```query", keywords: "query lua запрос таблица", apply: fence("query") },
   { label: "Диаграмма", hint: "```mermaid", keywords: "mermaid diagram схема", apply: fence("mermaid") },
+  { label: "Lua-код", hint: "```lua", keywords: "lua view представление код", apply: fence("lua") },
   { label: "Трансформация", hint: "```transform", keywords: "transform lua script скрипт правка массово", apply: fence("transform") },
 ];
 

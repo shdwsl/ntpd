@@ -22,9 +22,11 @@ use std::time::{Duration, Instant};
 const PRELUDE: &str = include_str!("prelude.lua");
 
 mod transform;
+mod view;
 pub use transform::{Change, Recorder};
+pub use view::{ViewInput, render_view, sanitize_css, view_event};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(tag = "kind", content = "key", rename_all = "snake_case")]
 pub enum ItemRef {
     Page(PageKey),
@@ -118,6 +120,20 @@ fn run_with(
     limits: Limits,
     edits: Option<&std::cell::RefCell<Recorder>>,
 ) -> Result<Output, String> {
+    session(env, limits, edits, |lua| {
+        let v: Value = lua.load(source).set_name("query").eval()?;
+        output(env, &v)
+    })
+}
+
+/// A sandboxed Lua state with the query API (and the edit functions when recording), in which
+/// `body` runs. Everything the state can reach lives only as long as this call.
+pub(crate) fn session<T>(
+    env: &Env,
+    limits: Limits,
+    edits: Option<&std::cell::RefCell<Recorder>>,
+    body: impl FnOnce(&Lua) -> mlua::Result<T>,
+) -> Result<T, String> {
     let lua = Lua::new_with(StdLib::ALL_SAFE, LuaOptions::default()).map_err(|e| e.to_string())?;
     lua.set_memory_limit(limits.memory)
         .map_err(|e| e.to_string())?;
@@ -234,12 +250,12 @@ fn run_with(
         if edits.is_some() {
             lua.load(transform::PRELUDE).set_name("edits").exec()?;
         }
+        lua.load(view::PRELUDE).set_name("ui").exec()?;
         if let Some(b) = env.this {
             g.set("this", item(&lua, env, ItemRef::Block(b))?)?;
         }
         lua.sandbox(true)?;
-        let v: Value = lua.load(source).set_name("query").eval()?;
-        output(env, &v)
+        body(&lua)
     });
     result.map_err(|e| clean_error(&e.to_string()))
 }
@@ -249,6 +265,7 @@ fn clean_error(e: &str) -> String {
     let first = e.lines().next().unwrap_or(e);
     first
         .replace("[string \"query\"]:", "строка ")
+        .replace("[string \"view\"]:", "строка ")
         .trim()
         .to_owned()
 }
@@ -404,7 +421,7 @@ fn category(c: ntpd_schema::Category) -> &'static str {
     }
 }
 
-fn items(lua: &Lua, env: &Env, refs: Vec<ItemRef>) -> mlua::Result<Table> {
+pub(crate) fn items(lua: &Lua, env: &Env, refs: Vec<ItemRef>) -> mlua::Result<Table> {
     let t = lua.create_table_with_capacity(refs.len(), 0)?;
     for r in refs {
         t.raw_push(item(lua, env, r)?)?;
@@ -424,7 +441,7 @@ fn value(lua: &Lua, v: &str) -> mlua::Result<Value> {
     }
 }
 
-fn item(lua: &Lua, env: &Env, r: ItemRef) -> mlua::Result<Table> {
+pub(crate) fn item(lua: &Lua, env: &Env, r: ItemRef) -> mlua::Result<Table> {
     let t = lua.create_table()?;
     match r {
         ItemRef::Page(pk) => {

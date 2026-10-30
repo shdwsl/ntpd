@@ -410,3 +410,63 @@ fn transforms_preview_then_apply_as_one_step() {
     .unwrap();
     assert!(core.preview_transform(broken).unwrap().error.is_some());
 }
+
+#[test]
+fn lua_views_draw_cards_and_collections() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "pages/Book.md",
+        "---\nkind: type\nviews:\n  card: BookCard\n---\n",
+    );
+    write(
+        root,
+        "pages/BookCard.md",
+        "---\nkind: view\n---\n- ```lua\n  return function(b)\n    return ui.card{ ui.title(b.name), ui.button{ label = \"+\", on_click = function() set(b, \"rating\", (b.rating or 0) + 1) end } }\n  end\n  ```\n- ```css\n  .x { color: red; background: url(http://evil) }\n  ```\n",
+    );
+    write(
+        root,
+        "pages/Count.md",
+        "---\nkind: view\n---\n- ```lua\n  return function(q) return ui.text(#q .. \" books\") end\n  ```\n",
+    );
+    write(root, "pages/Shelf.md", "- Dune #Book\n");
+    write(
+        root,
+        "pages/Q.md",
+        "- ```query view=Count\n  return objects(\"Book\")\n  ```\n",
+    );
+    let (mut core, _) = Core::open(root).unwrap();
+    let q = core.page("Q").unwrap().blocks[0].key;
+    let v = core.query(q).unwrap();
+    let custom = v.custom.expect("custom view");
+    assert_eq!(custom.error, None);
+    assert_eq!(custom.nodes[0]["props"]["text"], "1 books");
+    let ntpd_api::QueryResult::Items { items } = v.result else {
+        panic!()
+    };
+    let card = items[0].card.clone().expect("card view");
+    assert_eq!(card.error, None);
+    assert_eq!(card.node["children"][0]["props"]["text"], "Dune #Book");
+    assert!(
+        card.css.contains("color: red") && !card.css.contains("url"),
+        "{}",
+        card.css
+    );
+
+    core.view_event(
+        ntpd_api::ViewTarget::Card {
+            item: card.item,
+            view: card.view.clone(),
+        },
+        0,
+        serde_json::Value::Null,
+    )
+    .unwrap();
+    assert_eq!(
+        core.page("Shelf").unwrap().blocks[0].properties,
+        [("rating".to_owned(), "1".to_owned())]
+    );
+    core.undo().unwrap();
+    assert!(core.page("Shelf").unwrap().blocks[0].properties.is_empty());
+}

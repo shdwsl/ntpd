@@ -147,6 +147,8 @@ pub struct TypeDef {
     pub ancestors: Vec<String>,
     /// Own, or the nearest ancestor's.
     pub card: Option<CardSpec>,
+    /// Lua views by role (`card`), own over inherited: names of view pages.
+    pub views: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -155,6 +157,8 @@ pub struct Schema {
     types: BTreeMap<String, TypeDef>,
     /// Property pages by key.
     properties: BTreeMap<String, PropSpec>,
+    /// View pages (`kind: view`) by lowercased name.
+    pub views: BTreeMap<String, String>,
     /// Workflow of untagged markers: the `Task` type's when it declares one, else the built-in
     /// TODO / DOING / DONE / CANCELED (plus Logseq's LATER / NOW).
     pub task: PropSpec,
@@ -191,6 +195,7 @@ struct RawType {
     icon: Option<String>,
     props: Vec<(String, Value)>,
     card: Option<CardSpec>,
+    views: BTreeMap<String, String>,
 }
 
 impl Schema {
@@ -222,6 +227,15 @@ impl Schema {
                             .collect(),
                         _ => vec![],
                     },
+                    views: match m.get("views") {
+                        Some(Value::Mapping(v)) => v
+                            .iter()
+                            .filter_map(|(k, x)| {
+                                Some((k.as_str()?.to_owned(), clean_name(x.as_str()?).to_owned()))
+                            })
+                            .collect(),
+                        _ => BTreeMap::new(),
+                    },
                     card: match m.get("card") {
                         Some(Value::Mapping(c)) => Some(CardSpec {
                             cover: str_of(c, "cover"),
@@ -233,6 +247,9 @@ impl Schema {
                         _ => None,
                     },
                 }),
+                Some("view") => {
+                    s.views.insert(p.name.to_lowercase(), p.name.clone());
+                }
                 Some("property") => {
                     let key = str_of(m, "key").unwrap_or_else(|| p.name.clone());
                     let spec = s.spec(&key, &Value::Mapping(m.clone()), &p.name);
@@ -260,6 +277,12 @@ impl Schema {
             let card = std::iter::once(&t.name)
                 .chain(&ancestors)
                 .find_map(|n| cards.get(&n.to_lowercase()).cloned());
+            let mut views = BTreeMap::new();
+            for n in ancestors.iter().rev().chain(std::iter::once(&t.name)) {
+                if let Some(r) = raw.iter().find(|r| r.name.eq_ignore_ascii_case(n)) {
+                    views.extend(r.views.clone());
+                }
+            }
             let mut props: Vec<PropSpec> = Vec::new();
             for name in std::iter::once(t.name.clone()).chain(ancestors.iter().cloned()) {
                 for p in own.get(&name.to_lowercase()).into_iter().flatten() {
@@ -278,6 +301,7 @@ impl Schema {
                     properties: props,
                     ancestors,
                     card,
+                    views,
                 },
             );
         }
@@ -451,6 +475,22 @@ impl Schema {
             color: v.color.clone(),
             task: w.task,
         })
+    }
+
+    /// The view page for `role` of an object with these types (first type that has one).
+    pub fn view_for(&self, types: &[String], role: &str) -> Option<&str> {
+        types
+            .iter()
+            .filter_map(|t| self.get(t))
+            .find_map(|t| t.views.get(role))
+            .map(String::as_str)
+    }
+
+    /// The name of a view page, if `name` is one.
+    pub fn view_page(&self, name: &str) -> Option<&str> {
+        self.views
+            .get(&clean_name(name).to_lowercase())
+            .map(String::as_str)
     }
 
     pub fn types(&self) -> impl Iterator<Item = &TypeDef> {

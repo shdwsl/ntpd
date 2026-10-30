@@ -51,6 +51,8 @@ export function PropsBox(props: {
   readonly?: boolean;
   /** Keys not shown here (shown elsewhere). */
   hide?: string[];
+  /** Only these keys (one property drawn by a Lua view). */
+  only?: string[];
   onChange: (next: [string, string][]) => void;
 }) {
   const [editing, setEditing] = createSignal<{ key: string; field: "key" | "value" } | null>(null);
@@ -63,7 +65,8 @@ export function PropsBox(props: {
     const unset: Row[] = props.readonly
       ? []
       : specs.filter((s) => !props.entries.some(([k]) => k === s.key) && !hidden.has(s.key)).map((spec) => ({ key: spec.key, value: "", at: -1, spec }));
-    return [...set, ...unset];
+    const all = [...set, ...unset];
+    return props.only ? all.filter((r) => props.only!.includes(r.key)) : all;
   };
 
   const setValue = (row: Row, value: string) => {

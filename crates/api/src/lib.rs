@@ -14,7 +14,7 @@ pub use ntpd_model::{BlockId, BlockKey, LoadWarning, PageKind, SaveReport};
 pub use ntpd_schema::{PropSpec, PropType, Schema, TypeDef};
 pub use views::{
     BlockView, ChangeView, FileReport, Focus, ItemView, Outcome, PageSummary, PageView,
-    QueryResult, QueryView, RefGroup, SearchResult, TransformPreview,
+    QueryResult, QueryView, RefGroup, SearchResult, TransformPreview, UiCard, UiView,
 };
 pub use watch::{Watcher, watch};
 
@@ -110,6 +110,12 @@ pub enum EditCmd {
         block: BlockKey,
         properties: Vec<(String, String)>,
     },
+    /// Sets one block property in place (`None` removes it).
+    SetProperty {
+        block: BlockKey,
+        key: String,
+        value: Option<String>,
+    },
     /// Gives the block an id (for `((id))`), returned in [`Outcome::block_id`].
     RefBlock {
         block: BlockKey,
@@ -136,6 +142,30 @@ pub enum EditCmd {
     Batch {
         cmds: Vec<EditCmd>,
     },
+}
+
+/// What a Lua view's handler belongs to.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ViewTarget {
+    /// A query block with `view=` naming a view page.
+    Query { block: BlockKey },
+    /// An object's card drawn by `view`.
+    Card {
+        item: ntpd_query::ItemRef,
+        view: String,
+    },
+}
+
+/// The items of a query's output (groups flattened).
+fn refs_of(out: &std::result::Result<ntpd_query::Output, String>) -> Vec<ntpd_query::ItemRef> {
+    match out {
+        Ok(ntpd_query::Output::Items { items }) => items.clone(),
+        Ok(ntpd_query::Output::Groups { groups, .. }) => {
+            groups.iter().flat_map(|(_, x)| x.iter().copied()).collect()
+        }
+        _ => vec![],
+    }
 }
 
 /// Names a list of changes (for checking that what is applied is what was previewed).
@@ -294,12 +324,217 @@ impl Core {
                 result: QueryResult::Error {
                     message: "not a query block".into(),
                 },
+                custom: None,
             });
+        };
+        let out = self.with_env(Some(block), |env| {
+            ntpd_query::run(env, &source, ntpd_query::Limits::default())
+        });
+        let custom = match &view {
+            Some(v) if self.schema.view_page(v).is_some() => {
+                Some(self.render_collection(v, refs_of(&out), Some(block)))
+            }
+            _ => None,
         };
         Ok(QueryView {
             view,
-            result: self.run_query(&source, Some(block)),
+            result: self.query_result(out),
+            custom,
         })
+    }
+
+    /// A Lua collection view over the query's items.
+    fn render_collection(
+        &self,
+        name: &str,
+        refs: Vec<ntpd_query::ItemRef>,
+        this: Option<BlockKey>,
+    ) -> UiView {
+        let (nodes, css, error) = match self.view_source(name) {
+            Some((code, css)) => match self.with_env(this, |env| {
+                ntpd_query::render_view(
+                    env,
+                    &code,
+                    &ntpd_query::ViewInput::Collection(refs),
+                    ntpd_query::Limits::default(),
+                )
+            }) {
+                Ok(nodes) => (nodes, css, None),
+                Err(e) => (vec![], css, Some(e)),
+            },
+            None => (
+                vec![],
+                String::new(),
+                Some(format!("view page {name:?} has no ```lua block")),
+            ),
+        };
+        UiView {
+            view: name.to_owned(),
+            nodes,
+            css,
+            error,
+        }
+    }
+
+    /// Code and sanitized CSS of a view page: its first ```` ```lua ```` and ```` ```css ```` blocks.
+    fn view_source(&self, name: &str) -> Option<(String, String)> {
+        let page = self.graph.page_by_name(self.schema.view_page(name)?)?;
+        let mut code = None;
+        let mut css = String::new();
+        for b in self.graph.blocks_in_order(page).ok()? {
+            let content = &self.graph.block(b)?.content;
+            if code.is_none()
+                && let Some((c, _)) = ntpd_query::parse_fence(content, "lua")
+            {
+                code = Some(c);
+            } else if css.is_empty()
+                && let Some((c, _)) = ntpd_query::parse_fence(content, "css")
+            {
+                css = ntpd_query::sanitize_css(&c);
+            }
+        }
+        Some((code?, css))
+    }
+
+    /// Runs a handler of a Lua view (a button, a checkbox) and applies its edits as one undo step.
+    pub fn view_event(
+        &mut self,
+        target: ViewTarget,
+        handler: usize,
+        value: serde_json::Value,
+    ) -> Result<Outcome> {
+        let limits = ntpd_query::Limits::default();
+        let changes = match target {
+            ViewTarget::Query { block } => {
+                let b = self
+                    .graph
+                    .block(block)
+                    .ok_or(ntpd_model::Error::NoBlock(block))?;
+                let (source, view) = ntpd_query::parse_block(&b.content)
+                    .ok_or_else(|| Error::Transform("not a query block".into()))?;
+                let view = view.ok_or_else(|| Error::Transform("no view".into()))?;
+                let (code, _) = self
+                    .view_source(&view)
+                    .ok_or_else(|| Error::Transform(format!("no view {view:?}")))?;
+                self.with_env(Some(block), |env| {
+                    let refs = refs_of(&ntpd_query::run(env, &source, limits));
+                    ntpd_query::view_event(
+                        env,
+                        &code,
+                        &ntpd_query::ViewInput::Collection(refs),
+                        0,
+                        handler,
+                        value,
+                        limits,
+                    )
+                })
+            }
+            ViewTarget::Card { item, view } => {
+                let (code, _) = self
+                    .view_source(&view)
+                    .ok_or_else(|| Error::Transform(format!("no view {view:?}")))?;
+                self.with_env(None, |env| {
+                    ntpd_query::view_event(
+                        env,
+                        &code,
+                        &ntpd_query::ViewInput::Each(vec![item]),
+                        0,
+                        handler,
+                        value,
+                        limits,
+                    )
+                })
+            }
+        }
+        .map_err(Error::Transform)?;
+        self.apply_changes(changes)
+    }
+
+    /// The environment scripts run in: this graph, its schema and the search index.
+    fn with_env<T>(&self, this: Option<BlockKey>, f: impl FnOnce(&ntpd_query::Env) -> T) -> T {
+        let search = |text: &str| -> Vec<BlockKey> {
+            self.index
+                .search(text, 200)
+                .map(|hits| {
+                    hits.into_iter()
+                        .filter_map(|h| h.block.resolve(&self.graph))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        f(&ntpd_query::Env {
+            graph: &self.graph,
+            schema: &self.schema,
+            this,
+            search: &search,
+        })
+    }
+
+    /// Items with their Lua cards drawn (one run per card view).
+    fn items(&self, refs: Vec<ntpd_query::ItemRef>) -> Vec<ItemView> {
+        let mut out: Vec<(ntpd_query::ItemRef, ItemView)> = refs
+            .into_iter()
+            .filter_map(|r| Some((r, views::item(&self.graph, &self.schema, r)?)))
+            .collect();
+        let mut by_view: std::collections::BTreeMap<String, Vec<usize>> = Default::default();
+        for (i, (_, v)) in out.iter().enumerate() {
+            if let Some(name) = self.schema.view_for(&v.types, "card") {
+                by_view.entry(name.to_owned()).or_default().push(i);
+            }
+        }
+        for (name, idx) in by_view {
+            let refs: Vec<_> = idx.iter().map(|i| out[*i].0).collect();
+            let drawn = match self.view_source(&name) {
+                Some((code, css)) => self
+                    .with_env(None, |env| {
+                        ntpd_query::render_view(
+                            env,
+                            &code,
+                            &ntpd_query::ViewInput::Each(refs.clone()),
+                            ntpd_query::Limits::default(),
+                        )
+                    })
+                    .map(|nodes| (nodes, css)),
+                None => Err(format!("view page {name:?} has no ```lua block")),
+            };
+            for (k, i) in idx.iter().enumerate() {
+                let (r, v) = &mut out[*i];
+                v.card = Some(match &drawn {
+                    Ok((nodes, css)) => UiCard {
+                        view: name.clone(),
+                        item: *r,
+                        node: nodes.get(k).cloned().unwrap_or_default(),
+                        css: css.clone(),
+                        error: None,
+                    },
+                    Err(e) => UiCard {
+                        view: name.clone(),
+                        item: *r,
+                        node: serde_json::Value::Null,
+                        css: String::new(),
+                        error: Some(e.clone()),
+                    },
+                });
+            }
+        }
+        out.into_iter().map(|(_, v)| v).collect()
+    }
+
+    fn query_result(&self, out: std::result::Result<ntpd_query::Output, String>) -> QueryResult {
+        match out {
+            Ok(ntpd_query::Output::Items { items }) => QueryResult::Items {
+                items: self.items(items),
+            },
+            Ok(ntpd_query::Output::Groups { key, groups }) => QueryResult::Groups {
+                key,
+                groups: groups
+                    .into_iter()
+                    .map(|(k, refs)| (k, self.items(refs)))
+                    .collect(),
+            },
+            Ok(ntpd_query::Output::Text { text }) => QueryResult::Text { text },
+            Err(message) => QueryResult::Error { message },
+        }
     }
 
     /// Runs the ```` ```transform ```` block's script and lists what it would change.
@@ -329,6 +564,11 @@ impl Core {
                 "the graph changed since the preview; look at it again".into(),
             ));
         }
+        self.apply_changes(changes)
+    }
+
+    /// Recorded script changes as edit commands, applied as one undo step; all or nothing.
+    fn apply_changes(&mut self, changes: Vec<ntpd_query::Change>) -> Result<Outcome> {
         let mut cmds = Vec::new();
         for c in changes {
             use ntpd_query::Change as C;
@@ -403,28 +643,14 @@ impl Core {
         let Some((source, _)) = ntpd_query::parse_fence(&b.content, "transform") else {
             return Ok(Err("not a transform block".into()));
         };
-        let search = |text: &str| -> Vec<BlockKey> {
-            self.index
-                .search(text, 200)
-                .map(|hits| {
-                    hits.into_iter()
-                        .filter_map(|h| h.block.resolve(&self.graph))
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
-        let env = ntpd_query::Env {
-            graph: &self.graph,
-            schema: &self.schema,
-            this: Some(block),
-            search: &search,
-        };
         // Transformations go over the whole graph: more time than a query.
         let limits = ntpd_query::Limits {
             time: std::time::Duration::from_secs(2),
             ..ntpd_query::Limits::default()
         };
-        Ok(ntpd_query::transform(&env, &source, limits))
+        Ok(self.with_env(Some(block), |env| {
+            ntpd_query::transform(env, &source, limits)
+        }))
     }
 
     fn change_view(&self, c: &ntpd_query::Change) -> ChangeView {
@@ -481,41 +707,10 @@ impl Core {
 
     /// Runs Lua query source (type pages list their objects this way). `this` is the block it's in.
     pub fn run_query(&self, source: &str, this: Option<BlockKey>) -> QueryResult {
-        let search = |text: &str| -> Vec<BlockKey> {
-            self.index
-                .search(text, 200)
-                .map(|hits| {
-                    hits.into_iter()
-                        .filter_map(|h| h.block.resolve(&self.graph))
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
-        let env = ntpd_query::Env {
-            graph: &self.graph,
-            schema: &self.schema,
-            this,
-            search: &search,
-        };
-        let items = |refs: Vec<ntpd_query::ItemRef>| -> Vec<ItemView> {
-            refs.into_iter()
-                .filter_map(|r| views::item(&self.graph, &self.schema, r))
-                .collect()
-        };
-        match ntpd_query::run(&env, source, ntpd_query::Limits::default()) {
-            Ok(ntpd_query::Output::Items { items: refs }) => {
-                QueryResult::Items { items: items(refs) }
-            }
-            Ok(ntpd_query::Output::Groups { key, groups }) => QueryResult::Groups {
-                key,
-                groups: groups
-                    .into_iter()
-                    .map(|(k, refs)| (k, items(refs)))
-                    .collect(),
-            },
-            Ok(ntpd_query::Output::Text { text }) => QueryResult::Text { text },
-            Err(message) => QueryResult::Error { message },
-        }
+        let out = self.with_env(this, |env| {
+            ntpd_query::run(env, source, ntpd_query::Limits::default())
+        });
+        self.query_result(out)
     }
 
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchResult>> {
@@ -644,6 +839,25 @@ impl Core {
                 ops: vec![Op::SetProperties { block, properties }],
                 focus: None,
             },
+            EditCmd::SetProperty { block, key, value } => {
+                let mut properties = g
+                    .block(block)
+                    .ok_or(ntpd_model::Error::NoBlock(block))?
+                    .properties
+                    .clone();
+                match (properties.iter().position(|(k, _)| *k == key), value) {
+                    (Some(i), Some(v)) => properties[i].1 = v,
+                    (Some(i), None) => {
+                        properties.remove(i);
+                    }
+                    (None, Some(v)) => properties.push((key, v)),
+                    (None, None) => {}
+                }
+                edit::Edit {
+                    ops: vec![Op::SetProperties { block, properties }],
+                    focus: None,
+                }
+            }
             EditCmd::RefBlock { block } => {
                 let (id, op) = g.ensure_id(block)?;
                 block_id = Some(id);
