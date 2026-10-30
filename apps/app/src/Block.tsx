@@ -3,6 +3,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type BlockKey, type BlockView } from "./api";
 import { dragging, drop, startDrag, takeSuppressedClick } from "./dnd";
 import { cycleMarker, render, splitMarker } from "./markdown";
+import { findCommands, type SlashCommand } from "./slash";
 import {
   contentOf,
   editing,
@@ -305,15 +306,16 @@ function Rendered(props: { block: BlockView; readonly?: boolean }) {
 
 interface Suggestion {
   label: string;
-  /** Page of a block suggestion. */
+  /** Page of a block suggestion, or what a command inserts. */
   detail?: string;
   /** Block for `((`; absent for page names. */
   block?: BlockKey;
+  command?: SlashCommand;
 }
 
 interface Autocomplete {
-  kind: "page" | "block";
-  /** Offset of `[[` or `((`. */
+  kind: "page" | "block" | "slash";
+  /** Offset of `[[`, `((` or `/`. */
   start: number;
   items: Suggestion[];
   sel: number;
@@ -361,10 +363,11 @@ function Editor(props: { block: BlockView }) {
     ),
   );
 
-  const change = (v: string, caret: number) => {
+  const change = (v: string, caret: number, selEnd?: number) => {
     setText(v);
     ta.value = v;
     setCaret(caret);
+    if (selEnd !== undefined) ta.setSelectionRange(caret, selEnd);
     typed(key, v);
     resize();
     void suggest();
@@ -372,6 +375,14 @@ function Editor(props: { block: BlockView }) {
 
   const suggest = async () => {
     const before = ta.value.slice(0, ta.selectionStart);
+    // `/` at the start or after a space opens the command menu.
+    const slash = /(?:^|\s)\/([^\s/]*)$/.exec(before);
+    if (slash) {
+      acRequest++;
+      const items = findCommands(slash[1]).map((c) => ({ label: c.label, detail: c.hint, command: c }));
+      const start = before.length - slash[1].length - 1;
+      return setAc(items.length ? { kind: "slash", start, items, sel: 0 } : null);
+    }
     const page = /\[\[([^[\]\n]*)$/.exec(before);
     const block = /\(\(([^()\n]*)$/.exec(before);
     const m = page ?? block;
@@ -398,6 +409,12 @@ function Editor(props: { block: BlockView }) {
     const a = ac()!;
     setAc(null);
     const caret = ta.selectionStart;
+    if (a.kind === "slash") {
+      const v = ta.value;
+      const r = item.command!.apply(v.slice(0, a.start) + v.slice(caret), a.start);
+      change(r.text, r.caret, r.selEnd);
+      return;
+    }
     let ref = `[[${item.label}]]`;
     if (a.kind === "block") {
       // The block gets an id if it has none.
@@ -542,6 +559,7 @@ function Editor(props: { block: BlockView }) {
                 <div
                   class="item"
                   classList={{ sel: i() === a().sel }}
+                  ref={(el) => createEffect(() => i() === a().sel && el.scrollIntoView({ block: "nearest" }))}
                   onMouseDown={(e) => {
                     e.preventDefault();
                     void choose(item);
