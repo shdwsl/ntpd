@@ -13,6 +13,8 @@ day.write_text(
     "-\n  ```query\n  return objects(\"Book\"):sort(\"-rating\")\n  ```\n"
     "-\n  ```query view=kanban\n  return tasks():group(\"status\")\n  ```\n"
     "- ```query\n  return nope(\n  ```\n"
+    "-\n  ```mermaid\n  graph LR\n    A[Idea] --> B[Note]\n  ```\n"
+    "-\n  ```mermaid\n  graph LR\n    A --> \n  ```\n"
 )
 (G / "pages/Book.md").write_text("---\nkind: type\nproperties:\n  rating: { type: number, max: 5, display: stars }\n---\n")
 (G / "pages/Reading.md").write_text("- Dune #Book\n  rating:: 5\n- Solaris #Book\n  rating:: 3\n- TODO read Dune\n- DONE buy Solaris\n")
@@ -50,6 +52,13 @@ try:
     check("kanban columns from groups", cols == ["TODO", "DONE"], cols)
     err = s.js("return document.querySelector('.query-error')?.innerText || ''")
     check("errors are shown", "error" in err, err)
+
+    s.wait(".mermaid.drawn svg", timeout=15)
+    label = s.js("return document.querySelector('.mermaid.drawn svg').textContent")
+    check("mermaid diagram is drawn", "Idea" in label and "Note" in label, label)
+    s.wait(".mermaid.failed")
+    check("broken diagram keeps its source", "graph LR" in s.js("return document.querySelector('.mermaid.failed').innerText"))
+    check("no stray error svg", not s.js("return document.querySelector('body > [id^=dmermaid], body > svg')"))
 
     # Switching the view rewrites the fence line.
     s.click([b for b in s.find(".query:first-of-type .view-button") if s.js("return arguments[0].innerText", {"element-6066-11e4-a52e-4f735466cecf": b}) == "Список"][0])

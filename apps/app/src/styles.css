@@ -1208,3 +1208,16 @@ mark {
 .card-key {
   color: var(--fg-faint);
 }
+
+.mermaid.drawn {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0;
+}
+.mermaid.drawn svg {
+  max-width: 100%;
+  height: auto;
+}
+.mermaid.failed pre {
+  border-left: 2px solid var(--danger);
+}

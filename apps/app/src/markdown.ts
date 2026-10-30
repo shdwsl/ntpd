@@ -62,6 +62,11 @@ const marked = new Marked({
       const t = title ? ` title="${esc(title)}"` : "";
       return `<a class="ext" href="${esc(href)}"${t}>${text}</a>`;
     },
+    code({ text, lang }: Tokens.Code) {
+      // Diagrams are drawn after rendering (html.tsx); the source shows until then or on error.
+      if (lang?.trim() === "mermaid") return `<div class="mermaid" data-src="${esc(text)}"><pre><code>${esc(text)}</code></pre></div>`;
+      return false;
+    },
     image({ href, text }: Tokens.Image) {
       // Remote images over https, or files in the graph's `assets/` (paths from the graph root).
       const local = /^assets\/[^/\\]+$/.test(href) && !href.includes("..");

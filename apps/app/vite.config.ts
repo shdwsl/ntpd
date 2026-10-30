@@ -7,6 +7,8 @@ const host = process.env.TAURI_DEV_HOST;
 // https://vite.dev/config/
 export default defineConfig(() => ({
   plugins: [solid()],
+  // Mermaid is loaded on demand in its own (large) chunks; the app bundle stays small.
+  build: { chunkSizeWarningLimit: 1000 },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
