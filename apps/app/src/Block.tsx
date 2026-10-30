@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, on, onCleanup, onMount, Show, useContext } from "solid-js";
+import { createEffect, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, useContext } from "solid-js";
 import { api, type BlockKey, type BlockView } from "./api";
 import { dragging, drop, startDrag, takeSuppressedClick } from "./dnd";
 import { type Category, cycleMarker, markerInfo, render, splitMarker, toggleMarker } from "./markdown";
@@ -6,6 +6,7 @@ import { findCommands, type SlashCommand } from "./slash";
 import { clickLink, Html } from "./html";
 import { colorOf, PROPERTY_LINE, PropsBox, withProperty } from "./Props";
 import { isQuery, QueryBlock } from "./Query";
+import { isTransform, TransformBlock } from "./Transform";
 import {
   contentOf,
   editing,
@@ -130,6 +131,7 @@ function Rendered(props: { block: BlockView; readonly?: boolean }) {
     if (props.readonly) return;
     void exec({ cmd: "set_content", block: props.block.key, content: toggleMarker(props.block.content, wf()) });
   };
+  const edit = () => !props.readonly && (select(null), setEditing({ block: props.block.key, caret: props.block.content.length, pane }));
   const onClick = (e: MouseEvent) => {
     if (clickLink(e) || props.readonly) return;
     if (window.getSelection()?.toString()) return;
@@ -154,15 +156,14 @@ function Rendered(props: { block: BlockView; readonly?: boolean }) {
         )}
       </Show>
       <Show when={props.block.content.trim()} fallback={<span class="empty">&nbsp;</span>}>
-        <Show
-          when={isQuery(props.block.content)}
-          fallback={<Html class="md" html={render(parts()[1])} onClick={() => {}} />}
-        >
-          <QueryBlock
-            block={props.block}
-            onEdit={() => !props.readonly && (select(null), setEditing({ block: props.block.key, caret: props.block.content.length, pane }))}
-          />
-        </Show>
+        <Switch fallback={<Html class="md" html={render(parts()[1])} onClick={() => {}} />}>
+          <Match when={isQuery(props.block.content)}>
+            <QueryBlock block={props.block} onEdit={edit} />
+          </Match>
+          <Match when={isTransform(props.block.content)}>
+            <TransformBlock block={props.block} onEdit={edit} />
+          </Match>
+        </Switch>
       </Show>
     </div>
   );

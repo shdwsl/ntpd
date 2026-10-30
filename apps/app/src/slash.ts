@@ -104,6 +104,7 @@ export const COMMANDS: SlashCommand[] = [
   },
   { label: "Запрос", hint: "```query", keywords: "query lua запрос таблица", apply: fence("query") },
   { label: "Диаграмма", hint: "```mermaid", keywords: "mermaid diagram схема", apply: fence("mermaid") },
+  { label: "Трансформация", hint: "```transform", keywords: "transform lua script скрипт правка массово", apply: fence("transform") },
 ];
 
 /** Commands matching `query`: a word of the name or keywords starts with it, or the name contains

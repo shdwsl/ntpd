@@ -314,3 +314,106 @@ fn traversal_paths_and_dates() {
     );
     assert!(q(&g, r#"return blocks():where{ read = { after = "soon" } }"#).is_err());
 }
+
+#[test]
+fn transforms_record_changes() {
+    use ntpd_query::{Change, transform};
+    let (_d, g) = graph();
+    let s = Schema::build(&g);
+    let none = |_: &str| -> Vec<BlockKey> { vec![] };
+    let env = Env {
+        graph: &g,
+        schema: &s,
+        this: None,
+        search: &none,
+    };
+    let run = |src: &str| transform(&env, src, Limits::default());
+
+    let (changes, msg) = run(r#"
+        local n = 0
+        objects("Book"):each(function(b)
+            set(b, "rating", (b.rating or 0) + 1)
+            set(b, "seen", true)
+            add_tag(b, "favorite")
+            n += 1
+        end)
+        return n .. " books"
+    "#)
+    .unwrap();
+    assert_eq!(msg, "2 books");
+    let blocks: Vec<_> = changes
+        .iter()
+        .filter_map(|c| match c {
+            Change::Block {
+                content,
+                properties,
+                ..
+            } => Some((content.as_str(), properties.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        blocks,
+        [(
+            "Solaris #Book #favorite",
+            vec![
+                ("rating".into(), "5".into()),
+                ("status".into(), "reading".into()),
+                ("seen".into(), "true".into())
+            ],
+        )]
+    );
+    assert!(changes.contains(&Change::PageProperty {
+        page: "Dune".into(),
+        key: "rating".into(),
+        value: Some("6".into())
+    }));
+    assert!(changes.contains(&Change::PageProperty {
+        page: "Dune".into(),
+        key: "tags".into(),
+        value: Some("Book, favorite".into())
+    }));
+
+    let (changes, _) = run(r#"
+        for t in tasks() do
+            if t.status == "DONE" then delete(t) else set_status(t, "DOING") end
+        end
+        remove_tag(blocks():where{ name = { contains = "Alien" } }:first(), "Media")
+        append("Inbox", "new note")
+        create_page("Inbox")
+    "#)
+    .unwrap();
+    let kinds: Vec<String> = changes
+        .iter()
+        .map(|c| match c {
+            Change::Block { content, .. } => content.clone(),
+            Change::Delete { .. } => "delete".into(),
+            Change::Append { page, content } => format!("{page}: {content}"),
+            Change::CreatePage { name } => format!("create {name}"),
+            other => format!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "DOING buy milk",
+            "delete",
+            "Alien",
+            "Inbox: new note",
+            "create Inbox"
+        ]
+    );
+
+    assert!(
+        run(r#"set_status(tasks():first(), "WAT")"#)
+            .unwrap_err()
+            .contains("unknown status")
+    );
+    assert!(
+        run(r#"set(pages():first(), "a:b", 1)"#)
+            .unwrap_err()
+            .contains("bad property")
+    );
+    // Queries can't edit.
+    assert!(q(&g, r#"set(pages():first(), "x", 1)"#).is_err());
+}

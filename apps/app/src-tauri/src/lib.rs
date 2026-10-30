@@ -5,7 +5,7 @@ mod appearance;
 
 use ntpd_api::{
     BlockId, BlockKey, BlockView, Core, EditCmd, Outcome, PageSummary, PageView, QueryResult,
-    QueryView, RefGroup, SearchResult, Watcher,
+    QueryView, RefGroup, SearchResult, TransformPreview, Watcher,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -152,6 +152,18 @@ async fn run_query(state: State<'_, App>, source: String) -> Res<QueryResult> {
     state.with(|c| Ok(c.run_query(&source, None)))
 }
 
+/// What a ```` ```transform ```` block would change.
+#[tauri::command]
+async fn preview_transform(state: State<'_, App>, block: BlockKey) -> Res<TransformPreview> {
+    state.with(|c| c.preview_transform(block))
+}
+
+/// Applies a previewed transformation (one undo step).
+#[tauri::command]
+async fn apply_transform(state: State<'_, App>, block: BlockKey, token: String) -> Res<Outcome> {
+    state.with(|c| c.apply_transform(block, &token))
+}
+
 /// Types and property definitions (`ntpd_schema::Schema`).
 #[tauri::command]
 async fn schema(state: State<'_, App>) -> Res<serde_json::Value> {
@@ -244,6 +256,8 @@ pub fn run() {
             schema,
             query,
             run_query,
+            preview_transform,
+            apply_transform,
             block_by_id,
             search,
             find_pages,

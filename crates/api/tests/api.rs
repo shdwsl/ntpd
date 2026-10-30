@@ -337,3 +337,76 @@ fn query_blocks() {
         bad.result
     );
 }
+
+#[test]
+fn transforms_preview_then_apply_as_one_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "pages/Book.md", "---\nkind: type\n---\n");
+    write(
+        root,
+        "pages/Shelf.md",
+        "- Dune #Book\n- Solaris #Book\n  rating:: 3\n",
+    );
+    write(
+        root,
+        "pages/Tools.md",
+        "- ```transform\n  for b in objects(\"Book\") do\n    set(b, \"rating\", (b.rating or 0) + 1)\n  end\n  append(\"Log\", \"bumped\")\n  return \"ok\"\n  ```\n",
+    );
+    let (mut core, _) = Core::open(root).unwrap();
+    let tool = core.page("Tools").unwrap().blocks[0].key;
+    let p = core.preview_transform(tool).unwrap();
+    assert_eq!(p.error, None);
+    assert_eq!(p.message, "ok");
+    let summary: Vec<(String, String, String)> = p
+        .changes
+        .iter()
+        .map(|c| (c.kind.to_owned(), c.before.clone(), c.after.clone()))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            (
+                "edit".into(),
+                "Dune #Book".into(),
+                "Dune #Book\nrating:: 1".into()
+            ),
+            (
+                "edit".into(),
+                "Solaris #Book\nrating:: 3".into(),
+                "Solaris #Book\nrating:: 4".into()
+            ),
+            ("add".into(), "".into(), "bumped".into()),
+        ]
+    );
+    // Nothing changed yet.
+    assert_eq!(core.page("Shelf").unwrap().blocks[1].properties[0].1, "3");
+
+    assert!(core.apply_transform(tool, "stale").is_err());
+    core.apply_transform(tool, &p.token).unwrap();
+    let shelf = core.page("Shelf").unwrap();
+    assert_eq!(
+        shelf.blocks[0].properties,
+        [("rating".to_owned(), "1".to_owned())]
+    );
+    assert_eq!(shelf.blocks[1].properties[0].1, "4");
+    assert_eq!(core.page("Log").unwrap().blocks[0].content, "bumped");
+    // The preview of the new state differs, so the old token no longer applies.
+    assert!(core.apply_transform(tool, &p.token).is_err());
+
+    core.undo().unwrap();
+    let shelf = core.page("Shelf").unwrap();
+    assert!(
+        shelf.blocks[0].properties.is_empty(),
+        "one undo reverts the whole transformation"
+    );
+    assert_eq!(shelf.blocks[1].properties[0].1, "3");
+
+    let broken = core.page("Tools").unwrap().blocks[0].key;
+    core.run(EditCmd::SetContent {
+        block: broken,
+        content: "```transform\nset(1, 2)\n```".into(),
+    })
+    .unwrap();
+    assert!(core.preview_transform(broken).unwrap().error.is_some());
+}

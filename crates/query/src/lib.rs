@@ -21,6 +21,9 @@ use std::time::{Duration, Instant};
 
 const PRELUDE: &str = include_str!("prelude.lua");
 
+mod transform;
+pub use transform::{Change, Recorder};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", content = "key", rename_all = "snake_case")]
 pub enum ItemRef {
@@ -70,9 +73,14 @@ pub struct Env<'a> {
 
 /// The source of a query block: the body of a ```` ```query ```` fence and its `view=` option.
 pub fn parse_block(content: &str) -> Option<(String, Option<String>)> {
+    parse_fence(content, "query")
+}
+
+/// The body of a ```` ```<lang> ```` block that is the whole block, and its `view=` option.
+pub fn parse_fence(content: &str, lang: &str) -> Option<(String, Option<String>)> {
     let mut lines = content.lines();
     let first = lines.next()?.trim();
-    let rest = first.strip_prefix("```query")?;
+    let rest = first.strip_prefix("```")?.strip_prefix(lang)?;
     if !(rest.is_empty() || rest.starts_with(' ')) {
         return None;
     }
@@ -89,6 +97,27 @@ pub fn parse_block(content: &str) -> Option<(String, Option<String>)> {
 }
 
 pub fn run(env: &Env, source: &str, limits: Limits) -> Result<Output, String> {
+    run_with(env, source, limits, None)
+}
+
+/// Runs a transformation (ARCHITECTURE §8): the query API plus edit functions that record
+/// changes instead of making them. Returns the changes and what the script returned (as text).
+pub fn transform(env: &Env, source: &str, limits: Limits) -> Result<(Vec<Change>, String), String> {
+    let rec = std::cell::RefCell::new(Recorder::default());
+    let out = run_with(env, source, limits, Some(&rec))?;
+    let text = match out {
+        Output::Text { text } => text,
+        _ => String::new(),
+    };
+    Ok((rec.into_inner().changes, text))
+}
+
+fn run_with(
+    env: &Env,
+    source: &str,
+    limits: Limits,
+    edits: Option<&std::cell::RefCell<Recorder>>,
+) -> Result<Output, String> {
     let lua = Lua::new_with(StdLib::ALL_SAFE, LuaOptions::default()).map_err(|e| e.to_string())?;
     lua.set_memory_limit(limits.memory)
         .map_err(|e| e.to_string())?;
@@ -198,7 +227,13 @@ pub fn run(env: &Env, source: &str, limits: Limits) -> Result<Output, String> {
                 }
             })?,
         )?;
+        if let Some(rec) = edits {
+            transform::register(&lua, scope, env, rec)?;
+        }
         lua.load(PRELUDE).set_name("prelude").exec()?;
+        if edits.is_some() {
+            lua.load(transform::PRELUDE).set_name("edits").exec()?;
+        }
         if let Some(b) = env.this {
             g.set("this", item(&lua, env, ItemRef::Block(b))?)?;
         }
@@ -410,7 +445,7 @@ fn item(lua: &Lua, env: &Env, r: ItemRef) -> mlua::Result<Table> {
             t.set("name", p.name.as_str())?;
             t.set("page", p.name.as_str())?;
             t.set("journal", p.kind == ntpd_model::PageKind::Journal)?;
-            t.set("tags", list(lua, &types)?)?;
+            t.set("tags", list(lua, &page_tags(p.frontmatter.as_ref()))?)?;
             t.set("types", list(lua, &types)?)?;
             t.set("__ref", format!("p{}", pk.0))?;
         }
@@ -456,6 +491,23 @@ fn item(lua: &Lua, env: &Env, r: ItemRef) -> mlua::Result<Table> {
     Ok(t)
 }
 
+/// Frontmatter `tags` as names.
+pub(crate) fn page_tags(fm: Option<&ntpd_model::Frontmatter>) -> Vec<String> {
+    let Some(ntpd_model::Frontmatter::Map(m)) = fm else {
+        return vec![];
+    };
+    let names: Vec<String> = match m.get("tags") {
+        Some(ntpd_syntax::Value::Sequence(l)) => l.iter().filter_map(scalar).collect(),
+        Some(ntpd_syntax::Value::String(s)) => s.split(',').map(str::to_owned).collect(),
+        _ => vec![],
+    };
+    names
+        .iter()
+        .map(|n| ntpd_schema::clean_name(n).to_owned())
+        .filter(|n| !n.is_empty())
+        .collect()
+}
+
 fn scalar(v: &ntpd_syntax::Value) -> Option<String> {
     use ntpd_syntax::Value as Y;
     match v {
@@ -467,7 +519,7 @@ fn scalar(v: &ntpd_syntax::Value) -> Option<String> {
     }
 }
 
-fn item_ref(env: &Env, t: &Table) -> Option<ItemRef> {
+pub(crate) fn item_ref(env: &Env, t: &Table) -> Option<ItemRef> {
     let r: String = t.raw_get("__ref").ok()?;
     let (kind, n) = r.split_at(1);
     let n: u64 = n.parse().ok()?;

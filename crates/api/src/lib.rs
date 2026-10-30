@@ -13,8 +13,8 @@ pub use ntpd_model::edit::Placement;
 pub use ntpd_model::{BlockId, BlockKey, LoadWarning, PageKind, SaveReport};
 pub use ntpd_schema::{PropSpec, PropType, Schema, TypeDef};
 pub use views::{
-    BlockView, FileReport, Focus, ItemView, Outcome, PageSummary, PageView, QueryResult, QueryView,
-    RefGroup, SearchResult,
+    BlockView, ChangeView, FileReport, Focus, ItemView, Outcome, PageSummary, PageView,
+    QueryResult, QueryView, RefGroup, SearchResult, TransformPreview,
 };
 pub use watch::{Watcher, watch};
 
@@ -44,6 +44,8 @@ pub enum Error {
     BadDate(String),
     #[error("frontmatter must be a YAML mapping: {0}")]
     BadFrontmatter(String),
+    #[error("transformation: {0}")]
+    Transform(String),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -134,6 +136,27 @@ pub enum EditCmd {
     Batch {
         cmds: Vec<EditCmd>,
     },
+}
+
+/// Names a list of changes (for checking that what is applied is what was previewed).
+fn token(changes: &[ntpd_query::Change]) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    format!("{changes:?}").hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+
+/// A frontmatter value on one line, for previews.
+fn yaml_inline(v: &ntpd_syntax::Value) -> String {
+    use ntpd_syntax::Value as Y;
+    match v {
+        Y::String(s) => s.clone(),
+        Y::Number(n) => n.to_string(),
+        Y::Bool(b) => b.to_string(),
+        Y::Sequence(l) => l.iter().map(yaml_inline).collect::<Vec<_>>().join(", "),
+        Y::Null => String::new(),
+        other => format!("{other:?}"),
+    }
 }
 
 pub struct Core {
@@ -277,6 +300,183 @@ impl Core {
             view,
             result: self.run_query(&source, Some(block)),
         })
+    }
+
+    /// Runs the ```` ```transform ```` block's script and lists what it would change.
+    pub fn preview_transform(&self, block: BlockKey) -> Result<TransformPreview> {
+        Ok(match self.transform_changes(block)? {
+            Ok((changes, message)) => TransformPreview {
+                token: token(&changes),
+                changes: changes.iter().map(|c| self.change_view(c)).collect(),
+                message,
+                error: None,
+            },
+            Err(e) => TransformPreview {
+                changes: vec![],
+                message: String::new(),
+                error: Some(e),
+                token: String::new(),
+            },
+        })
+    }
+
+    /// Applies the previewed changes as one undo step; all or nothing. Fails if the script now
+    /// gives something else than the preview with `token` showed (the graph changed meanwhile).
+    pub fn apply_transform(&mut self, block: BlockKey, token_: &str) -> Result<Outcome> {
+        let (changes, _) = self.transform_changes(block)?.map_err(Error::Transform)?;
+        if token(&changes) != token_ {
+            return Err(Error::Transform(
+                "the graph changed since the preview; look at it again".into(),
+            ));
+        }
+        let mut cmds = Vec::new();
+        for c in changes {
+            use ntpd_query::Change as C;
+            match c {
+                C::Block {
+                    block,
+                    content,
+                    properties,
+                    ..
+                } => {
+                    let b = self
+                        .graph
+                        .block(block)
+                        .ok_or(ntpd_model::Error::NoBlock(block))?;
+                    if b.content != content {
+                        cmds.push(EditCmd::SetContent { block, content });
+                    }
+                    if b.properties != properties {
+                        cmds.push(EditCmd::SetProperties { block, properties });
+                    }
+                }
+                C::Delete { block, .. } => cmds.push(EditCmd::Delete {
+                    blocks: vec![block],
+                }),
+                C::PageProperty { page, key, value } => {
+                    cmds.push(EditCmd::SetPageProperty { page, key, value })
+                }
+                C::Append { page, content } => cmds.push(EditCmd::Append { page, content }),
+                C::InsertAfter { block, content, .. } => {
+                    cmds.push(EditCmd::InsertAfter { block, content })
+                }
+                C::CreatePage { name } => cmds.push(EditCmd::CreatePage { name }),
+                C::RenamePage { from, to } => cmds.push(EditCmd::RenamePage { from, to }),
+            }
+        }
+        let now = Instant::now();
+        self.next_group += 1;
+        let group = self.next_group;
+        let mut out = Outcome::default();
+        let mut applied = 0;
+        for c in cmds {
+            match self.run_grouped(c, now, Some(group)) {
+                Ok(o) => {
+                    applied += 1;
+                    out.changed.extend(o.changed);
+                    out.removed.extend(o.removed);
+                }
+                Err(e) => {
+                    if applied > 0 {
+                        self.undo()?;
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        out.changed.sort();
+        out.changed.dedup();
+        out.removed.sort();
+        out.removed.dedup();
+        Ok(out)
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn transform_changes(
+        &self,
+        block: BlockKey,
+    ) -> Result<std::result::Result<(Vec<ntpd_query::Change>, String), String>> {
+        let b = self
+            .graph
+            .block(block)
+            .ok_or(ntpd_model::Error::NoBlock(block))?;
+        let Some((source, _)) = ntpd_query::parse_fence(&b.content, "transform") else {
+            return Ok(Err("not a transform block".into()));
+        };
+        let search = |text: &str| -> Vec<BlockKey> {
+            self.index
+                .search(text, 200)
+                .map(|hits| {
+                    hits.into_iter()
+                        .filter_map(|h| h.block.resolve(&self.graph))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let env = ntpd_query::Env {
+            graph: &self.graph,
+            schema: &self.schema,
+            this: Some(block),
+            search: &search,
+        };
+        // Transformations go over the whole graph: more time than a query.
+        let limits = ntpd_query::Limits {
+            time: std::time::Duration::from_secs(2),
+            ..ntpd_query::Limits::default()
+        };
+        Ok(ntpd_query::transform(&env, &source, limits))
+    }
+
+    fn change_view(&self, c: &ntpd_query::Change) -> ChangeView {
+        use ntpd_query::Change as C;
+        let text = |content: &str, props: &[(String, String)]| {
+            std::iter::once(content.to_owned())
+                .chain(props.iter().map(|(k, v)| format!("{k}:: {v}")))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let old = |b: BlockKey| {
+            self.graph
+                .block(b)
+                .map(|b| text(&b.content, &b.properties))
+                .unwrap_or_default()
+        };
+        let v = |kind, page: &str, before: String, after: String| ChangeView {
+            kind,
+            page: page.to_owned(),
+            before,
+            after,
+        };
+        match c {
+            C::Block {
+                block,
+                page,
+                content,
+                properties,
+            } => v("edit", page, old(*block), text(content, properties)),
+            C::Delete { block, page } => v("delete", page, old(*block), String::new()),
+            C::PageProperty { page, key, value } => {
+                let before = self
+                    .graph
+                    .page_by_name(page)
+                    .and_then(|p| self.graph.page(p))
+                    .and_then(|p| match &p.frontmatter {
+                        Some(ntpd_model::Frontmatter::Map(m)) => m.get(key.as_str()).cloned(),
+                        _ => None,
+                    })
+                    .map(|x| format!("{key}: {}", yaml_inline(&x)))
+                    .unwrap_or_default();
+                let after = value
+                    .as_ref()
+                    .map(|x| format!("{key}: {x}"))
+                    .unwrap_or_default();
+                v("page", page, before, after)
+            }
+            C::Append { page, content } => v("add", page, String::new(), content.clone()),
+            C::InsertAfter { page, content, .. } => v("add", page, String::new(), content.clone()),
+            C::CreatePage { name } => v("create", name, String::new(), name.clone()),
+            C::RenamePage { from, to } => v("rename", from, from.clone(), to.clone()),
+        }
     }
 
     /// Runs Lua query source (type pages list their objects this way). `this` is the block it's in.

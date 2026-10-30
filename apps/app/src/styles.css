@@ -1265,3 +1265,62 @@ mark {
   text-decoration: underline wavy var(--danger);
   text-underline-offset: 3px;
 }
+
+/* Transformations. */
+.transform-source {
+  margin: 0 0 6px;
+  max-height: 160px;
+  overflow: auto;
+  font: 12px/1.5 var(--mono);
+  background: var(--bg-code);
+  border-radius: 4px;
+  padding: 6px 8px;
+}
+.view-button.primary {
+  background: var(--accent);
+  color: white;
+}
+.view-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.transform-done,
+.transform-message {
+  font-size: 0.9em;
+  color: var(--fg-muted);
+  margin: 4px 0;
+}
+.change {
+  margin-top: 6px;
+}
+.change-head {
+  display: flex;
+  gap: 8px;
+  font-size: 0.85em;
+  margin-bottom: 2px;
+}
+.change-kind {
+  color: var(--fg-muted);
+}
+.diff {
+  margin: 0;
+  font: 12px/1.5 var(--mono);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow-x: auto;
+  white-space: pre-wrap;
+}
+.diff > div {
+  padding: 0 8px;
+}
+.diff-add {
+  background: color-mix(in srgb, #22c55e 15%, transparent);
+}
+.diff-del {
+  background: color-mix(in srgb, var(--danger) 15%, transparent);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--danger) 50%, transparent);
+}
+.diff-same {
+  color: var(--fg-muted);
+}

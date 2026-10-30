@@ -5,7 +5,7 @@
 // so visible pages refetch.
 
 import { createContext, createSignal } from "solid-js";
-import { api, type BlockKey, type CardSpec, type EditCmd, type EnumValue, type Outcome, type PropSpec, type Schema } from "./api";
+import { api, type BlockKey, type CardSpec, type EditCmd, type EnumValue, type Outcome, type PropSpec, type Schema, type TransformPreview } from "./api";
 
 export type Route =
   | { kind: "journals" }
@@ -385,6 +385,34 @@ export function exec(cmd: EditCmd | "undo" | "redo", keep?: Editing | null): Pro
       refresh();
       if (out.focus) setEditing({ block: out.focus.block, caret: out.focus.offset });
       else if (keep !== undefined) setEditing(keep);
+      return out;
+    } catch (e) {
+      setError(String(e));
+      return null;
+    }
+  });
+}
+
+/** A transformation's preview, after saving what was typed (the script sees the latest text). */
+export function previewTransform(block: BlockKey): Promise<TransformPreview | null> {
+  return queue(async () => {
+    try {
+      await flushNow();
+      return await api.previewTransform(block);
+    } catch (e) {
+      setError(String(e));
+      return null;
+    }
+  });
+}
+
+/** Applies a previewed transformation as one undo step. */
+export function applyTransform(block: BlockKey, token: string): Promise<Outcome | null> {
+  return queue(async () => {
+    try {
+      await flushNow();
+      const out = await api.applyTransform(block, token);
+      refresh();
       return out;
     } catch (e) {
       setError(String(e));

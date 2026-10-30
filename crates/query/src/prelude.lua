@@ -12,8 +12,13 @@ end
 Query.__len = function(self)
 	return #self.items
 end
+-- `for b in objects("Book") do … end` goes over the items themselves.
 Query.__iter = function(self)
-	return next, self.items
+	local i, items = 0, self.items
+	return function()
+		i += 1
+		return items[i]
+	end
 end
 
 local function num(v)
@@ -347,6 +352,14 @@ function Query:limit(n)
 		out[i] = self.items[i]
 	end
 	return q(out)
+end
+
+-- Calls `f` on each item (transformations: `objects("Book"):each(function(b) set(b, "read", true) end)`).
+function Query:each(f)
+	for _, it in ipairs(self.items) do
+		f(it)
+	end
+	return self
 end
 
 function Query:count()

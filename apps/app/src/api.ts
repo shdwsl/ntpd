@@ -81,6 +81,21 @@ export interface Schema {
   warnings: string[];
 }
 
+/** One change of a transformation: the text before and after. */
+export interface ChangeView {
+  kind: "edit" | "delete" | "add" | "page" | "create" | "rename";
+  page: string;
+  before: string;
+  after: string;
+}
+
+export interface TransformPreview {
+  changes: ChangeView[];
+  message: string;
+  error: string | null;
+  token: string;
+}
+
 export interface PageSummary {
   name: string;
   kind: PageKind;
@@ -168,6 +183,8 @@ export const api = {
   page: (name: string) => invoke<PageView>("page", { name }),
   journalName: (date: string | null = null) => invoke<string>("journal_name", { date }),
   schema: () => invoke<Schema>("schema"),
+  previewTransform: (block: BlockKey) => invoke<TransformPreview>("preview_transform", { block }),
+  applyTransform: (block: BlockKey, token: string) => invoke<Outcome>("apply_transform", { block, token }),
   runQuery: (source: string) => invoke<QueryResult>("run_query", { source }),
   backlinks: (name: string) => invoke<RefGroup[]>("backlinks", { name }),
   blockById: (id: string) => invoke<[string, BlockView] | null>("block_by_id", { id }),

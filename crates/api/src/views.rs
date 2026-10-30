@@ -233,3 +233,24 @@ pub(crate) fn item(g: &Graph, s: &Schema, r: ntpd_query::ItemRef) -> Option<Item
         }
     })
 }
+
+/// One change of a transformation, for the preview: the text before and after.
+#[derive(Clone, Debug, Serialize)]
+pub struct ChangeView {
+    /// `edit`, `delete`, `add`, `page`, `create`, `rename`.
+    pub kind: &'static str,
+    pub page: String,
+    pub before: String,
+    pub after: String,
+}
+
+/// What a transformation would do. `token` names exactly these changes: applying checks that the
+/// script still produces them, so nothing other than what was shown gets applied.
+#[derive(Clone, Debug, Serialize)]
+pub struct TransformPreview {
+    pub changes: Vec<ChangeView>,
+    /// What the script returned, as text.
+    pub message: String,
+    pub error: Option<String>,
+    pub token: String,
+}
