@@ -4,7 +4,7 @@
 // first (so the core always sees the text the user sees), and afterwards `version` is bumped
 // so visible pages refetch.
 
-import { createSignal } from "solid-js";
+import { createContext, createSignal } from "solid-js";
 import { api, type BlockKey, type EditCmd, type Outcome } from "./api";
 
 export type Route =
@@ -69,9 +69,58 @@ export interface Editing {
   block: BlockKey;
   /** Caret, UTF-16 offset. */
   caret: number;
+  /** Where: the same block can be on screen twice (main view and right sidebar). */
+  pane?: string;
 }
-const [editing, setEditing] = createSignal<Editing | null>(null);
-export { editing, setEditing };
+const [editing, setEditingSignal] = createSignal<Editing | null>(null);
+export { editing };
+/** Without a pane, editing stays in the pane it was in (main if none). */
+export function setEditing(e: Editing | null) {
+  setEditingSignal(e && !e.pane ? { ...e, pane: editing()?.pane ?? "main" } : e);
+}
+
+/** The pane a block is rendered in: "main" or a right sidebar item. */
+export const PaneContext = createContext("main");
+
+// --- sidebars (Logseq: `t l` / `t r`) ---
+
+function stored(key: string, fallback: boolean) {
+  try {
+    const v = localStorage.getItem(key);
+    return v === null ? fallback : v === "true";
+  } catch {
+    return fallback;
+  }
+}
+function store(key: string, value: boolean) {
+  try {
+    localStorage.setItem(key, String(value));
+  } catch {
+    // Not critical.
+  }
+}
+
+const [leftOpen, setLeftOpenSignal] = createSignal(stored("sidebar-open", true));
+const [rightOpen, setRightOpenSignal] = createSignal(stored("right-sidebar-open", false));
+export { leftOpen, rightOpen };
+export const setLeftOpen = (v: boolean) => (setLeftOpenSignal(v), store("sidebar-open", v));
+export const setRightOpen = (v: boolean) => (setRightOpenSignal(v), store("right-sidebar-open", v));
+
+/** Pages and blocks opened in the right sidebar (Shift+click), newest first. */
+export type SideItem = { id: number; kind: "page"; name: string } | { id: number; kind: "block"; page: string; block: BlockKey };
+const [sideItems, setSideItems] = createSignal<SideItem[]>([]);
+export { sideItems };
+let sideId = 0;
+
+type NewSideItem = { kind: "page"; name: string } | { kind: "block"; page: string; block: BlockKey };
+export function openInSidebar(item: NewSideItem) {
+  const same = (i: SideItem) =>
+    i.kind === item.kind &&
+    (item.kind === "page" ? i.kind === "page" && i.name.toLowerCase() === item.name.toLowerCase() : i.kind === "block" && i.block === item.block);
+  setSideItems([{ ...item, id: ++sideId } as SideItem, ...sideItems().filter((i) => !same(i))]);
+  setRightOpen(true);
+}
+export const closeSideItem = (id: number) => setSideItems(sideItems().filter((i) => i.id !== id));
 
 const [error, setError] = createSignal<string | null>(null);
 export { error, setError };
@@ -91,9 +140,9 @@ const [selected, setSelected] = createSignal<ReadonlySet<BlockKey>>(new Set());
 export { selection };
 export const isSelected = (k: BlockKey) => selected().has(k);
 
-/** Editable blocks on screen, in document order (collapsed children aren't rendered). */
+/** Editable blocks of the main view, in document order (collapsed children aren't rendered). */
 export function visibleRows(): HTMLElement[] {
-  return [...document.querySelectorAll<HTMLElement>("[data-block]")];
+  return [...document.querySelectorAll<HTMLElement>("main [data-block]")];
 }
 export const rowKey = (el: HTMLElement) => Number(el.dataset.block);
 

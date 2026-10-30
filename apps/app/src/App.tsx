@@ -3,40 +3,33 @@ import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, type GraphInfo } from "./api";
 import { normalKey, resetNormalMode, visual } from "./keys";
-import { IconBack, IconCalendar, IconFolder, IconPages, IconSearch, IconSidebar } from "./icons";
-import { AllPages, BlockScreen, Journals, PageScreen } from "./Page";
+import { IconBack, IconCalendar, IconFolder, IconPages, IconSearch, IconSidebar, IconSidebarRight } from "./icons";
+import { AllPages, BlockScreen, Journals, PageScreen, RightSidebar } from "./Page";
 import { Search } from "./Search";
 import {
   back,
   editing,
   error,
+  leftOpen,
   loadRecent,
   navigate,
   openPage,
   recent,
   refresh,
+  rightOpen,
   route,
   select,
   selection,
   setError,
   setGraphRoot,
+  setLeftOpen,
+  setRightOpen,
 } from "./state";
-
-const SIDEBAR_KEY = "sidebar-open";
 
 export default function App() {
   const [graph, setGraph] = createSignal<GraphInfo | null>(null);
   const [loading, setLoading] = createSignal(true);
   const [searching, setSearching] = createSignal(false);
-  const [sidebar, setSidebarSignal] = createSignal(readSidebar());
-  const setSidebar = (open: boolean) => {
-    setSidebarSignal(open);
-    try {
-      localStorage.setItem(SIDEBAR_KEY, String(open));
-    } catch {
-      // Not critical.
-    }
-  };
 
   const openGraph = async (path: string | null) => {
     try {
@@ -109,7 +102,7 @@ export default function App() {
       }
     >
       {(g) => (
-        <div class="app" classList={{ "sidebar-closed": !sidebar() }}>
+        <div class="app" classList={{ "sidebar-closed": !leftOpen(), "right-open": rightOpen() }}>
           <nav class="sidebar">
             <div class="graph-name" title={`${g().root}\nНажмите, чтобы открыть другой граф`} onClick={() => void pickGraph()}>
               <span class="graph-avatar">{graphName(g().root).slice(0, 1).toUpperCase()}</span>
@@ -141,7 +134,7 @@ export default function App() {
           </nav>
           <div class="main-col">
             <header class="header">
-              <button class="icon-button" title="Боковая панель" onClick={() => setSidebar(!sidebar())}>
+              <button class="icon-button" title="Левая панель (t l)" onClick={() => setLeftOpen(!leftOpen())}>
                 <IconSidebar />
               </button>
               <button class="icon-button" title="Поиск (Ctrl K)" onClick={() => setSearching(true)}>
@@ -151,8 +144,12 @@ export default function App() {
               <button class="icon-button" title="Назад (Alt ←)" onClick={back}>
                 <IconBack />
               </button>
+              <button class="icon-button" title="Правая панель (t r)" onClick={() => setRightOpen(!rightOpen())}>
+                <IconSidebarRight />
+              </button>
             </header>
             <main
+              class="pane"
               classList={{ visual: visual() }}
               onMouseDown={(e) => !(e.target as HTMLElement).closest(".block") && select(null)}
             >
@@ -172,6 +169,9 @@ export default function App() {
               </Switch>
             </main>
           </div>
+          <Show when={rightOpen()}>
+            <RightSidebar />
+          </Show>
           <Show when={searching()}>
             <Search onClose={() => setSearching(false)} />
           </Show>
@@ -188,10 +188,3 @@ export default function App() {
 
 const graphName = (root: string) => root.split(/[\\/]/).filter(Boolean).pop() ?? root;
 
-function readSidebar() {
-  try {
-    return localStorage.getItem(SIDEBAR_KEY) !== "false";
-  } catch {
-    return true;
-  }
-}

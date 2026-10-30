@@ -64,11 +64,27 @@ try:
     check("o + typing + Esc", sel() == ["new"], sel())
     check("o saved", saved("- a\n  - a1\n  - a2\n- b\n- new\n"), day.read_text())
 
-    # J/K move blocks; t toggles a task marker.
+    # J/K move blocks; Ctrl+Enter cycles the task marker (as in Logseq).
     s.keys("K"); time.sleep(0.1)
     check("K moves the block up", saved("- a\n  - a1\n  - a2\n- new\n- b\n"), day.read_text())
-    s.keys("t")
-    check("t adds TODO", saved("- a\n  - a1\n  - a2\n- TODO new\n- b\n"), day.read_text())
+    s.chord(CTRL, "\ue007")
+    check("Ctrl+Enter adds TODO", saved("- a\n  - a1\n  - a2\n- TODO new\n- b\n"), day.read_text())
+    check("status shown as an icon", s.js("return !!document.querySelector('.task.status-todo svg')"))
+
+    # t l / t r toggle the sidebars.
+    s.keys("tl"); time.sleep(0.2)
+    check("t l hides the left sidebar", s.js("return document.querySelector('.app').classList.contains('sidebar-closed')"))
+    s.keys("tl"); s.keys("tr"); time.sleep(0.2)
+    check("t r opens the right sidebar", bool(s.find(".right-sidebar")) and not s.js("return document.querySelector('.app').classList.contains('sidebar-closed')"))
+    s.js("document.querySelectorAll('main [data-block] .bullet')[0].dispatchEvent(new MouseEvent('click', {bubbles: true, shiftKey: true}))")
+    time.sleep(0.6)
+    side = s.js("return [...document.querySelectorAll('.right-sidebar [data-block] .rendered')].map(e => e.innerText)")
+    check("Shift+click on a bullet opens the block on the right", side[:1] == ["a"], side)
+    s.click(s.find(".right-sidebar [data-block] .rendered")[1]); s.wait(".right-sidebar textarea"); time.sleep(0.2)
+    check("block on the right edits only there", len(s.find("textarea")) == 1, len(s.find("textarea")))
+    s.keys(ESC); s.keys("tr"); time.sleep(0.2)
+    check("t r closes it", not s.find(".right-sidebar"))
+    s.keys("ggjjj"); time.sleep(0.1)
 
     # i edits at the start.
     s.keys("i"); s.wait("textarea"); time.sleep(0.1)

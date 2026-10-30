@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, on, onCleanup, onMount, Show, useContext } from "solid-js";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type BlockKey, type BlockView } from "./api";
 import { dragging, drop, startDrag, takeSuppressedClick } from "./dnd";
@@ -12,7 +12,9 @@ import {
   isCollapsed,
   isSelected,
   navigate,
+  openInSidebar,
   openPage,
+  PaneContext,
   select,
   selection,
   setCollapsedFor,
@@ -24,7 +26,8 @@ import {
 /** A block with its children. `readonly` blocks (backlinks) aren't edited in place. */
 export function Block(props: { block: BlockView; page: string; readonly?: boolean }) {
   const key = () => props.block.key;
-  const isEditing = () => !props.readonly && editing()?.block === key();
+  const pane = useContext(PaneContext);
+  const isEditing = () => !props.readonly && editing()?.block === key() && editing()?.pane === pane;
   const hasChildren = () => props.block.children.length > 0;
   const folded = () => hasChildren() && isCollapsed(key());
   createEffect(() => {
@@ -36,7 +39,7 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
       <div
         class="row"
         classList={{
-          selected: !props.readonly && isSelected(key()),
+          selected: !props.readonly && pane === "main" && isSelected(key()),
           dragged: dragging().includes(key()),
           [`drop-${drop()?.placement}`]: drop()?.target === key(),
         }}
@@ -54,9 +57,13 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
         <span
           class="bullet"
           classList={{ folded: folded() }}
-          title="Открыть блок; перетащите, чтобы переместить"
+          title="Открыть блок (Shift — в правой панели); перетащите, чтобы переместить"
           onPointerDown={(e) => !props.readonly && startDrag(e, key())}
-          onClick={() => takeSuppressedClick() || navigate({ kind: "block", page: props.page, block: key() })}
+          onClick={(e) => {
+            if (takeSuppressedClick()) return;
+            if (e.shiftKey) openInSidebar({ kind: "block", page: props.page, block: key() });
+            else navigate({ kind: "block", page: props.page, block: key() });
+          }}
         >
           <span />
         </span>
@@ -214,7 +221,9 @@ function clickLink(e: MouseEvent): boolean {
   if (ref) {
     e.preventDefault();
     e.stopPropagation();
-    openPage(ref.dataset.page!);
+    // Shift opens it in the right sidebar, as in Logseq.
+    if (e.shiftKey) openInSidebar({ kind: "page", name: ref.dataset.page! });
+    else openPage(ref.dataset.page!);
     return true;
   }
   const a = t.closest<HTMLAnchorElement>("a.ext");
@@ -227,10 +236,40 @@ function clickLink(e: MouseEvent): boolean {
   return false;
 }
 
+/** Task status icons, as in Logseq (Tabler circle family). */
+function StatusIcon(props: { marker: string }) {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      {props.marker === "DOING" ? (
+        <>
+          <path d="M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0 -18z" />
+          <path d="M12 3v18a9 9 0 0 0 0 -18z" fill="currentColor" />
+        </>
+      ) : props.marker === "DONE" ? (
+        <>
+          <path d="M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0 -18z" fill="currentColor" stroke="none" />
+          <path d="M8.5 12.5l2.5 2.5l4.5 -5" stroke="var(--bg)" />
+        </>
+      ) : props.marker === "CANCELED" ? (
+        <>
+          <path d="M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0 -18z" />
+          <path d="M9.5 9.5l5 5m0 -5l-5 5" />
+        </>
+      ) : (
+        <path d="M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0 -18z" />
+      )}
+    </svg>
+  );
+}
+
+const STATUS_NAMES: Record<string, string> = { TODO: "Сделать", DOING: "В работе", DONE: "Готово", CANCELED: "Отменено" };
+
 function Rendered(props: { block: BlockView; readonly?: boolean }) {
+  const pane = useContext(PaneContext);
   const parts = () => splitMarker(props.block.content);
   const toggle = (e: Event) => {
     e.stopPropagation();
+    if (props.readonly) return;
     const [marker, rest] = parts();
     const content = (marker === "DONE" ? "TODO " : "DONE ") + rest;
     void exec({ cmd: "set_content", block: props.block.key, content });
@@ -239,20 +278,22 @@ function Rendered(props: { block: BlockView; readonly?: boolean }) {
     if (clickLink(e) || props.readonly) return;
     if (window.getSelection()?.toString()) return;
     const s = selection();
-    if (e.shiftKey && s) return select({ anchor: s.anchor, head: props.block.key });
+    if (e.shiftKey && s && pane === "main") return select({ anchor: s.anchor, head: props.block.key });
     select(null);
-    setEditing({ block: props.block.key, caret: props.block.content.length });
+    setEditing({ block: props.block.key, caret: props.block.content.length, pane });
   };
   return (
     <div class="rendered" classList={{ done: parts()[0] === "DONE", canceled: parts()[0] === "CANCELED" }} onClick={onClick}>
       <Show when={parts()[0]}>
         {(m) => (
-          <>
-            <input type="checkbox" class="task" checked={m() === "DONE"} disabled={props.readonly} onClick={toggle} />
-            <Show when={m() === "DOING" || m() === "CANCELED"}>
-              <span class={`marker ${m().toLowerCase()}`}>{m()}</span>
-            </Show>
-          </>
+          <button
+            class={`task status-${m().toLowerCase()}`}
+            title={`${STATUS_NAMES[m()]} — нажмите, чтобы ${m() === "DONE" ? "вернуть" : "завершить"} (Ctrl+Enter — по кругу)`}
+            disabled={props.readonly}
+            onClick={toggle}
+          >
+            <StatusIcon marker={m()} />
+          </button>
         )}
       </Show>
       <Show when={props.block.content.trim()} fallback={<span class="empty">&nbsp;</span>}>
@@ -403,7 +444,7 @@ function Editor(props: { block: BlockView }) {
 
   /** Moves editing to the previous/next block on screen. */
   const moveFocus = (dir: -1 | 1) => {
-    const rows = [...document.querySelectorAll<HTMLElement>("[data-block]")];
+    const rows = [...(ta.closest(".pane") ?? document).querySelectorAll<HTMLElement>("[data-block]")];
     const i = rows.findIndex((r) => r.dataset.block === String(key));
     const next = rows[i + dir];
     if (next) setEditing({ block: Number(next.dataset.block), caret: dir < 0 ? Number(next.dataset.len) : 0 });
@@ -461,8 +502,9 @@ function Editor(props: { block: BlockView }) {
     } else if (e.key === "Escape") {
       e.preventDefault();
       void flush();
+      const pane = editing()?.pane;
       setEditing(null);
-      select({ anchor: key, head: key });
+      if (pane === "main") select({ anchor: key, head: key });
     } else if (mod && (e.key === "z" || e.key === "Z" || e.key === "я" || e.key === "Я")) {
       e.preventDefault();
       void exec(e.shiftKey ? "redo" : "undo", here);

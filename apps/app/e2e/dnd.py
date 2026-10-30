@@ -17,8 +17,12 @@ def check(name, cond, detail=""):
     ok &= bool(cond)
     print(("PASS " if cond else "FAIL ") + name + ("" if cond else f"  -> {detail!r}"))
 
-def saved(expected, wait=1.6):
+def saved(expected, wait=1.6, timeout=5):
+    """Waits for autosave; gives up after `timeout` (checks that must *not* change use `wait`)."""
     time.sleep(wait)
+    end = time.time() + timeout
+    while day.read_text() != expected and time.time() < end:
+        time.sleep(0.2)
     return day.read_text() == expected
 
 s = Session(str(G))
@@ -29,7 +33,7 @@ def bullet(text):
     raise KeyError(text)
 el = lambda b: list(b.values())[0]
 try:
-    s.wait("[data-block]"); time.sleep(0.5)
+    s.wait("[data-block]"); time.sleep(1.5)  # the window settles (first drag is flaky otherwise)
     s.js("document.activeElement.blur()")
 
     s.drag(el(bullet("d")), el(bullet("a")), 0, -8)

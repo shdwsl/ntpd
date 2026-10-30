@@ -148,6 +148,48 @@ kbd {
 .app.sidebar-closed {
   grid-template-columns: 0 1fr;
 }
+.app.right-open {
+  grid-template-columns: 240px 1fr minmax(320px, 36%);
+}
+.app.sidebar-closed.right-open {
+  grid-template-columns: 0 1fr minmax(320px, 36%);
+}
+.right-sidebar {
+  background: var(--bg-side);
+  border-left: 1px solid var(--line);
+  overflow-y: auto;
+  padding: 12px 16px 64px 28px;
+  min-width: 0;
+}
+.side-hint {
+  color: var(--fg-faint);
+  font-size: 14px;
+  margin: 40px 8px;
+  text-align: center;
+}
+.side-item {
+  background: var(--bg);
+  border-radius: 8px;
+  padding: 8px 12px 12px 28px;
+  margin-bottom: 12px;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.side-item-head {
+  display: flex;
+  align-items: center;
+  margin: 0 -6px 6px -16px;
+  font-weight: 600;
+}
+.side-item-head a {
+  flex: 1;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.side-item-head .icon-button {
+  font-size: 18px;
+}
 .app.sidebar-closed .sidebar {
   visibility: hidden;
 }
@@ -520,34 +562,43 @@ body.dragging-blocks * {
   display: inline-block;
   min-width: 40px;
 }
-/* Logseq-style checkbox. */
+/* Task status icons, as in Logseq: todo ○, doing ◐, done ●✓, canceled ⊗. */
 .task {
-  appearance: none;
   flex: none;
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  border: 1.5px solid var(--fg-faint);
-  border-radius: 4px;
-  transform: translateY(3px);
-  cursor: pointer;
+  align-self: flex-start;
   display: grid;
   place-items: center;
+  width: 22px;
+  height: 24px;
+  margin: 0 0 0 -2px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--fg-faint);
+  cursor: pointer;
 }
-.task:hover {
-  border-color: var(--accent);
+.task:hover:not(:disabled) {
+  background: none;
+  filter: brightness(1.15);
 }
-.task:checked {
-  background: var(--accent);
-  border-color: var(--accent);
+.task:hover:not(:disabled) svg {
+  transform: scale(1.1);
 }
-.task:checked::after {
-  content: "";
-  width: 4px;
-  height: 8px;
-  border: solid #fff;
-  border-width: 0 2px 2px 0;
-  transform: translateY(-1px) rotate(45deg);
+.task:disabled {
+  cursor: default;
+}
+.task.status-todo:hover:not(:disabled) {
+  color: var(--fg-muted);
+}
+.task.status-doing {
+  color: #eab308;
+}
+.task.status-done {
+  color: var(--accent);
+}
+.task.status-canceled {
+  color: var(--danger);
+  opacity: 0.7;
 }
 .marker {
   font: 600 11px var(--font);
@@ -583,8 +634,10 @@ body.dragging-blocks * {
   min-height: 24px;
 }
 .prop-name {
+  flex: none;
   font-weight: 500;
   color: var(--fg-muted);
+  white-space: nowrap;
 }
 .prop-name::after {
   content: ":";
@@ -815,8 +868,17 @@ mark {
 
 @media (max-width: 720px) {
   .app,
-  .app.sidebar-closed {
+  .app.sidebar-closed,
+  .app.right-open,
+  .app.sidebar-closed.right-open {
     grid-template-columns: 1fr;
+  }
+  .right-sidebar {
+    position: fixed;
+    z-index: 15;
+    inset: 48px 0 0 auto;
+    width: min(420px, 90vw);
+    box-shadow: var(--shadow);
   }
   /* On narrow screens the sidebar slides over the content. */
   .sidebar {

@@ -14,7 +14,11 @@ import {
   selectedRoots,
   selection,
   setCollapsedFor,
+  leftOpen,
+  rightOpen,
   setEditing,
+  setLeftOpen,
+  setRightOpen,
   visibleRows,
 } from "./state";
 import type { BlockKey, EditCmd } from "./api";
@@ -83,6 +87,9 @@ async function deleteSelection() {
   select(next === undefined ? null : { anchor: next, head: next });
 }
 
+const cycleTasks = () =>
+  forSelection((block) => ({ cmd: "set_content", block, content: cycleMarker(contentOf.get(block) ?? "") }));
+
 function setCollapsedSel(value: boolean | "toggle") {
   for (const k of selectedRoots()) {
     if (hasChildren(k)) setCollapsedFor(k, value === "toggle" ? !isCollapsed(k) : value);
@@ -105,6 +112,10 @@ export function normalKey(e: KeyboardEvent): boolean {
     if (code === "KeyA") return (navigate({ kind: "pages" }), true);
   }
   if (p === "d" && code === "KeyD") return (void deleteSelection(), true);
+  if (p === "t") {
+    if (code === "KeyL") return (setLeftOpen(!leftOpen()), true);
+    if (code === "KeyR") return (setRightOpen(!rightOpen()), true);
+  }
   if (p === "z") {
     if (code === "KeyC") return (setCollapsedSel(true), true);
     if (code === "KeyO") return (setCollapsedSel(false), true);
@@ -116,6 +127,7 @@ export function normalKey(e: KeyboardEvent): boolean {
     if (code === "KeyR" || code === "KeyY") return (void exec("redo", null), true);
     if (code === "ArrowUp") return (setCollapsedSel(true), true);
     if (code === "ArrowDown") return (setCollapsedSel(false), true);
+    if (code === "Enter") return (cycleTasks(), !!s);
     return false;
   }
 
@@ -194,8 +206,8 @@ export function normalKey(e: KeyboardEvent): boolean {
       void exec("undo", null);
       return true;
     case "KeyT":
-      forSelection((block) => ({ cmd: "set_content", block, content: cycleMarker(contentOf.get(block) ?? "") }));
-      return !!s;
+      prefix = "t";
+      return true;
     case "Escape":
       if (visual()) {
         setVisual(false);

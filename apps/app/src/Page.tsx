@@ -4,14 +4,17 @@ import { api, type BlockKey, type BlockView, type PageView } from "./api";
 import { Block } from "./Block";
 import { splitMarker } from "./markdown";
 import {
+  closeSideItem,
   collapsed,
   exec,
   navigate,
   openPage,
+  PaneContext,
   refresh,
   restoreCollapsed,
   saveCollapsed,
   setError,
+  sideItems,
   version,
 } from "./state";
 
@@ -245,5 +248,53 @@ export function BlockScreen(props: { page: string; block: BlockKey }) {
         )}
       </Show>
     </article>
+  );
+}
+
+/** One block with its children, without breadcrumbs (right sidebar). */
+function SideBlock(props: { page: string; block: BlockKey }) {
+  const page = usePage(() => props.page);
+  const block = () => {
+    const p = page();
+    return p ? pathTo(p.blocks, props.block)?.at(-1) ?? null : null;
+  };
+  return (
+    <Show when={block()} fallback={<Show when={page()}><p class="muted">Блок больше не существует.</p></Show>}>
+      {(b) => (
+        <div class="outline">
+          <Block block={b()} page={props.page} />
+        </div>
+      )}
+    </Show>
+  );
+}
+
+/** Logseq's right sidebar: pages and blocks opened with Shift+click, editable in place. */
+export function RightSidebar() {
+  return (
+    <aside class="right-sidebar">
+      <Show
+        when={sideItems().length > 0}
+        fallback={<p class="side-hint">Shift+клик по ссылке или буллету открывает страницу или блок здесь.</p>}
+      >
+        <For each={sideItems()}>
+          {(item) => (
+            <PaneContext.Provider value={`side-${item.id}`}>
+              <section class="side-item pane">
+                <header class="side-item-head">
+                  <a onClick={() => openPage(item.kind === "page" ? item.name : item.page)}>
+                    {item.kind === "page" ? item.name : `${item.page} › блок`}
+                  </a>
+                  <button class="icon-button" title="Закрыть" onClick={() => closeSideItem(item.id)}>
+                    ×
+                  </button>
+                </header>
+                {item.kind === "page" ? <PageBody name={item.name} /> : <SideBlock page={item.page} block={item.block} />}
+              </section>
+            </PaneContext.Provider>
+          )}
+        </For>
+      </Show>
+    </aside>
   );
 }
