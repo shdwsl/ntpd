@@ -1,0 +1,13 @@
+[package]
+name = "ntpd-board"
+version.workspace = true
+edition.workspace = true
+description = "ntpd boards: elements and their JSON Lines file format"
+
+[lib]
+name = "ntpd_board"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+fastrand = "2"

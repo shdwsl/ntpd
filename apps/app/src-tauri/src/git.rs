@@ -36,13 +36,15 @@ fn run_sync(app: &AppHandle) -> Res<SyncReport> {
     let res = git::sync(&state.core).map_err(git_err);
     match &res {
         Ok(report) => {
-            if !(report.changed.is_empty() && report.removed.is_empty()) {
+            if !(report.changed.is_empty() && report.removed.is_empty() && report.boards.is_empty())
+            {
                 let _ = app.emit(
                     "graph-changed",
                     GraphChanged {
                         changed: report.changed.clone(),
                         removed: report.removed.clone(),
                         conflicts: vec![],
+                        boards: report.boards.clone(),
                     },
                 );
             }

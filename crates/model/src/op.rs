@@ -1,5 +1,6 @@
 //! Primitive operations. Each one is validated before anything changes and returns its inverse.
 
+use crate::board::BoardKey;
 use crate::{
     Block, BlockId, BlockKey, Error, Frontmatter, Graph, Page, PageKey, PageKind, Result, name_key,
 };
@@ -57,6 +58,25 @@ pub enum Op {
         page: PageKey,
         frontmatter: Option<Frontmatter>,
     },
+    CreateBoard {
+        board: BoardKey,
+        name: String,
+        elements: Vec<ntpd_board::Element>,
+        invalid: Vec<String>,
+        path: Option<PathBuf>,
+    },
+    DeleteBoard {
+        board: BoardKey,
+    },
+    /// Adds the element or replaces the one with its id.
+    PutElement {
+        board: BoardKey,
+        element: Box<ntpd_board::Element>,
+    },
+    RemoveElement {
+        board: BoardKey,
+        id: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,6 +112,11 @@ impl Tree {
 impl Graph {
     pub(crate) fn apply(&mut self, op: Op) -> Result<Op> {
         match op {
+            Op::CreateBoard { .. }
+            | Op::DeleteBoard { .. }
+            | Op::PutElement { .. }
+            | Op::RemoveElement { .. } => self.apply_board(op),
+
             Op::InsertBlock { at, tree } => {
                 self.check_slot(at, None)?;
                 self.check_new_trees(std::slice::from_ref(&tree))?;

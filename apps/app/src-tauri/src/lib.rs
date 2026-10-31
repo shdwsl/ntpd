@@ -5,8 +5,9 @@ mod appearance;
 mod git;
 
 use ntpd_api::{
-    BlockId, BlockKey, BlockView, Core, EditCmd, Outcome, PageSummary, PageView, QueryResult,
-    QueryView, RefGroup, SearchResult, TransformPreview, ViewTarget, Watcher,
+    BlockId, BlockKey, BlockView, BoardSummary, BoardView, Core, EditCmd, Outcome, PageSummary,
+    PageView, QueryResult, QueryView, RefGroup, SearchResult, TransformPreview, ViewTarget,
+    Watcher,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -48,6 +49,7 @@ pub(crate) struct GraphChanged {
     pub(crate) changed: Vec<String>,
     pub(crate) removed: Vec<String>,
     pub(crate) conflicts: Vec<String>,
+    pub(crate) boards: Vec<String>,
 }
 
 /// Opens a graph folder. Without a path: `NTPD_GRAPH`, then the last opened graph.
@@ -98,13 +100,22 @@ async fn open_graph(
         let mut guard = core.lock().unwrap();
         let Some(core) = guard.as_mut() else { return };
         match core.files_changed(&paths) {
-            Ok(r) if !(r.changed.is_empty() && r.removed.is_empty() && r.conflicts.is_empty()) => {
+            Ok(r)
+                if !(r.changed.is_empty()
+                    && r.removed.is_empty()
+                    && r.conflicts.is_empty()
+                    && r.boards.is_empty()
+                    && r.removed_boards.is_empty()) =>
+            {
+                let mut boards = r.boards;
+                boards.extend(r.removed_boards);
                 let _ = handle.emit(
                     "graph-changed",
                     GraphChanged {
                         changed: r.changed,
                         removed: r.removed,
                         conflicts: r.conflicts,
+                        boards,
                     },
                 );
             }
@@ -280,6 +291,16 @@ async fn redo(state: State<'_, App>) -> Res<Outcome> {
 }
 
 #[tauri::command]
+async fn boards(state: State<'_, App>) -> Res<Vec<BoardSummary>> {
+    state.with(|c| Ok(c.boards()))
+}
+
+#[tauri::command]
+async fn board(state: State<'_, App>, name: String) -> Res<BoardView> {
+    state.with(|c| c.board(&name))
+}
+
+#[tauri::command]
 async fn system_appearance() -> appearance::Appearance {
     appearance::current()
 }
@@ -334,6 +355,8 @@ pub fn run() {
             git::clone_graph,
             pages,
             page,
+            boards,
+            board,
             journal_name,
             backlinks,
             schema,

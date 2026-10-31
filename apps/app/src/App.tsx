@@ -6,8 +6,9 @@ import { GitScreen } from "./Git";
 import { CloneForm, GraphMenu, graphName } from "./Graphs";
 import { normalKey, resetNormalMode, visual } from "./keys";
 import { isBack, isMac, mod, shortcut } from "./platform";
-import { IconBack, IconCalendar, IconFolder, IconGit, IconPages, IconSearch, IconSidebar, IconSidebarRight, IconSync } from "./icons";
+import { IconBack, IconBoard, IconCalendar, IconFolder, IconGit, IconPages, IconSearch, IconSidebar, IconSidebarRight, IconSync } from "./icons";
 import { AllPages, BlockScreen, Journals, PageScreen, RightSidebar } from "./Page";
+import { BoardList, BoardScreen } from "./Board";
 import { Search } from "./Search";
 import {
   back,
@@ -119,7 +120,8 @@ export default function App() {
     }
     if (isBack(e)) return back();
     const inField = (e.target as HTMLElement).closest("input, textarea");
-    if (inField || editing() || searching() || !graph()) return;
+    // A board has its own keys (Board.tsx).
+    if (inField || editing() || searching() || !graph() || route().kind === "board") return;
     if (normalKey(e)) e.preventDefault();
   };
   // Keep the cursor block on screen.
@@ -169,6 +171,10 @@ export default function App() {
               <IconPages />
               Все страницы
             </a>
+            <a class="nav-item" classList={{ active: route().kind === "boards" || route().kind === "board" }} onClick={() => navigate({ kind: "boards" })}>
+              <IconBoard />
+              Борды
+            </a>
             <a class="nav-item" classList={{ active: route().kind === "git" }} onClick={() => navigate({ kind: "git" })}>
               <IconGit />
               Синхронизация
@@ -214,7 +220,7 @@ export default function App() {
             </header>
             <main
               class="pane"
-              classList={{ visual: visual() }}
+              classList={{ visual: visual(), "board-pane": route().kind === "board" }}
               onMouseDown={(e) => !(e.target as HTMLElement).closest(".block") && select(null)}
             >
               <Switch>
@@ -232,6 +238,12 @@ export default function App() {
                 </Match>
                 <Match when={route().kind === "git"}>
                   <GitScreen />
+                </Match>
+                <Match when={route().kind === "boards"}>
+                  <BoardList />
+                </Match>
+                <Match when={(() => { const r = route(); return r.kind === "board" ? r.name : null; })()}>
+                  {(name) => <BoardScreen name={name()} />}
                 </Match>
               </Switch>
             </main>

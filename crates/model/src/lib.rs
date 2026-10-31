@@ -7,13 +7,16 @@
 //! Blocks have an internal [`BlockKey`] for their lifetime in memory; the short [`BlockId`]
 //! written to the file (`^k3f9x2`) exists only on blocks that something refers to.
 
+pub mod board;
 pub mod edit;
 mod history;
 mod names;
 mod op;
 mod store;
 
-pub use names::{name_to_path, path_to_name};
+pub use board::{Board, BoardKey};
+pub use names::{file_to_name, name_to_file, name_to_path, path_to_name};
+pub use ntpd_board::Element;
 pub use ntpd_syntax::{BlockId, Frontmatter};
 pub use op::{Op, Position, Tree};
 pub use store::{LoadWarning, Reload, SaveReport};
@@ -92,6 +95,14 @@ pub enum Error {
     IdTaken(BlockId),
     #[error("invalid property key {0:?}")]
     BadPropertyKey(String),
+    #[error("no such board {0:?}")]
+    NoBoard(BoardKey),
+    #[error("board {0:?} already exists")]
+    BoardExists(BoardKey),
+    #[error("no element {0:?} on the board")]
+    NoElement(String),
+    #[error("invalid element: {0}")]
+    BadElement(String),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -116,6 +127,12 @@ pub struct Graph {
     removed: HashSet<String>,
     /// Applying changes that came from the files: they don't need saving.
     quiet: bool,
+    boards: HashMap<board::BoardKey, Board>,
+    /// Lowercased board name → board.
+    board_names: HashMap<String, board::BoardKey>,
+    dirty_boards: HashSet<board::BoardKey>,
+    changed_boards: HashSet<board::BoardKey>,
+    removed_boards: HashSet<String>,
 }
 
 /// What changed since the last call to [`Graph::take_changes`].
@@ -125,6 +142,10 @@ pub struct Changes {
     pub pages: Vec<PageKey>,
     /// Lowercased names of pages that no longer exist.
     pub removed: Vec<String>,
+    /// Boards whose elements changed (or that were created).
+    pub boards: Vec<board::BoardKey>,
+    /// Lowercased names of boards that no longer exist.
+    pub removed_boards: Vec<String>,
 }
 
 impl Graph {
@@ -340,6 +361,11 @@ impl Graph {
         self.dirty.iter().copied()
     }
 
+    /// Whether anything (pages, boards) waits to be saved.
+    pub fn has_unsaved(&self) -> bool {
+        !self.dirty.is_empty() || !self.dirty_boards.is_empty()
+    }
+
     pub fn take_changes(&mut self) -> Changes {
         let mut pages: Vec<_> = self
             .changed
@@ -353,7 +379,24 @@ impl Graph {
             .filter(|n| !self.names.contains_key(n))
             .collect();
         removed.sort();
-        Changes { pages, removed }
+        let mut boards: Vec<_> = self
+            .changed_boards
+            .drain()
+            .filter(|k| self.boards.contains_key(k))
+            .collect();
+        boards.sort();
+        let mut removed_boards: Vec<_> = self
+            .removed_boards
+            .drain()
+            .filter(|n| !self.board_names.contains_key(n))
+            .collect();
+        removed_boards.sort();
+        Changes {
+            pages,
+            removed,
+            boards,
+            removed_boards,
+        }
     }
 
     pub(crate) fn touch(&mut self, page: PageKey) {

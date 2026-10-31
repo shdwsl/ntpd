@@ -29,6 +29,10 @@ pub enum Reload {
     Removed,
     /// The page has unsaved changes; they win and will overwrite the file on save.
     Conflict(PageKey),
+    /// The board was replaced by the file content (or created from it).
+    Board(crate::BoardKey),
+    /// The board has unsaved changes; they win.
+    BoardConflict(crate::BoardKey),
 }
 
 struct PageFile {
@@ -59,7 +63,7 @@ impl Graph {
         let mut warnings = Vec::new();
         for kind in [PageKind::Page, PageKind::Journal] {
             let mut files = Vec::new();
-            collect(&root.join(kind.dir()), &mut files)?;
+            collect(&root.join(kind.dir()), "md", &mut files)?;
             files.sort();
             for file in files {
                 let rel = file.strip_prefix(&root).expect("under root").to_owned();
@@ -67,6 +71,7 @@ impl Graph {
                 g.load_file(kind, rel, &text, &mut warnings);
             }
         }
+        g.load_boards(&root, &mut warnings)?;
         g.dirty.clear();
         g.root = Some(root);
         Ok((g, warnings))
@@ -228,6 +233,7 @@ impl Graph {
         let kind = match rel.components().next().and_then(|c| c.as_os_str().to_str()) {
             Some("pages") => PageKind::Page,
             Some("journals") => PageKind::Journal,
+            Some(crate::board::DIR) => return self.reload_board(&root, rel),
             _ => return Ok((Reload::Ignored, warnings)),
         };
         if names::path_to_name(rel).is_none()
@@ -358,7 +364,7 @@ impl Graph {
     }
 
     /// A transaction that mirrors the files: undoable, but nothing to save.
-    fn transact_external(&mut self, ops: Vec<Op>) -> crate::Result<()> {
+    pub(crate) fn transact_external(&mut self, ops: Vec<Op>) -> crate::Result<()> {
         self.quiet = true;
         let r = self.transact(ops);
         self.quiet = false;
@@ -396,6 +402,7 @@ impl Graph {
         let targets: HashSet<PathBuf> = dirty
             .iter()
             .filter_map(|k| self.pages[k].path.clone())
+            .chain(self.board_targets())
             .collect();
         let orphaned: Vec<_> = self.orphaned.iter().cloned().collect();
         for rel in orphaned {
@@ -422,6 +429,7 @@ impl Graph {
             }
             self.dirty.remove(&key);
         }
+        self.save_boards(&root, &mut report)?;
         Ok(report)
     }
 
@@ -451,8 +459,8 @@ impl Graph {
     }
 }
 
-/// `.md` files under `dir`, recursively; hidden entries are skipped.
-fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
+/// Files with extension `ext` under `dir`, recursively; hidden entries are skipped.
+pub(crate) fn collect(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) -> io::Result<()> {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -467,8 +475,8 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
             continue;
         }
         if path.is_dir() {
-            collect(&path, out)?;
-        } else if path.extension().is_some_and(|e| e == "md") {
+            collect(&path, ext, out)?;
+        } else if path.extension().is_some_and(|e| e == ext) {
             out.push(path);
         }
     }
@@ -476,7 +484,7 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
 }
 
 /// Removes the file and the folders it leaves empty (up to the page kind's folder).
-fn remove(root: &Path, rel: &Path) -> io::Result<bool> {
+pub(crate) fn remove(root: &Path, rel: &Path) -> io::Result<bool> {
     match std::fs::remove_file(root.join(rel)) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -492,7 +500,7 @@ fn remove(root: &Path, rel: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
-fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
     let dir = path.parent().expect("file in a directory");
     std::fs::create_dir_all(dir)?;
     let name = path.file_name().expect("file name").to_string_lossy();

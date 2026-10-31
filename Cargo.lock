@@ -2574,6 +2574,7 @@ version = "0.1.0"
 dependencies = [
  "jiff",
  "notify-debouncer-mini",
+ "ntpd-board",
  "ntpd-index",
  "ntpd-model",
  "ntpd-query",
@@ -2603,6 +2604,15 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
  "zbus 5.19.0",
+]
+
+[[package]]
+name = "ntpd-board"
+version = "0.1.0"
+dependencies = [
+ "fastrand",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2649,6 +2659,7 @@ name = "ntpd-model"
 version = "0.1.0"
 dependencies = [
  "fastrand",
+ "ntpd-board",
  "ntpd-syntax",
  "proptest",
  "serde",

@@ -123,6 +123,48 @@ export interface Outcome {
   changed: string[];
   removed: string[];
   block_id: string | null;
+  /** Ids of the elements `add_elements` added. */
+  elements: string[];
+  /** Boards whose elements changed. */
+  boards: string[];
+  removed_boards: string[];
+}
+
+/** A board element (crates/board). Zero and empty fields are left out. */
+export interface BoardElement {
+  id: string;
+  type: string;
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+  z?: number;
+  shape?: string;
+  color?: string;
+  text?: string;
+  tag?: string;
+  props?: [string, string][];
+  page?: string;
+  block?: string;
+  query?: string;
+  view?: string;
+  from?: string;
+  to?: string;
+  [extra: string]: unknown;
+}
+
+export interface BoardView {
+  name: string;
+  elements: BoardElement[];
+  /** Pages shown by refs, by the name the element uses. */
+  pages: Record<string, PageView>;
+  /** Blocks shown by refs, by short id: [page, block]. */
+  blocks: Record<string, [string, BlockView]>;
+}
+
+export interface BoardSummary {
+  name: string;
+  elements: number;
 }
 
 export interface GraphInfo {
@@ -154,6 +196,11 @@ export type EditCmd =
   | { cmd: "set_frontmatter"; page: string; frontmatter: string }
   | { cmd: "set_page_property"; page: string; key: string; value: string | null }
   | { cmd: "resolve_conflict"; block: BlockKey }
+  | { cmd: "create_board"; name: string }
+  | { cmd: "delete_board"; name: string }
+  | { cmd: "add_elements"; board: string; elements: BoardElement[] }
+  | { cmd: "put_elements"; board: string; elements: BoardElement[]; typing?: boolean }
+  | { cmd: "remove_elements"; board: string; ids: string[] }
   | { cmd: "batch"; cmds: EditCmd[] };
 
 export interface ItemView {
@@ -248,6 +295,8 @@ export const api = {
   openGraph: (path: string | null) => invoke<GraphInfo | null>("open_graph", { path }),
   pages: () => invoke<PageSummary[]>("pages"),
   page: (name: string) => invoke<PageView>("page", { name }),
+  boards: () => invoke<BoardSummary[]>("boards"),
+  board: (name: string) => invoke<BoardView>("board", { name }),
   journalName: (date: string | null = null) => invoke<string>("journal_name", { date }),
   schema: () => invoke<Schema>("schema"),
   previewTransform: (block: BlockKey) => invoke<TransformPreview>("preview_transform", { block }),

@@ -9,6 +9,7 @@ name = "ntpd_api"
 
 [dependencies]
 ntpd-model = { path = "../model" }
+ntpd-board = { path = "../board" }
 ntpd-index = { path = "../index" }
 ntpd-schema = { path = "../schema" }
 ntpd-query = { path = "../query" }

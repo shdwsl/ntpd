@@ -62,6 +62,12 @@ pub struct Outcome {
     pub removed: Vec<String>,
     /// For `RefBlock`.
     pub block_id: Option<BlockId>,
+    /// Ids of the elements `AddElements` added.
+    pub elements: Vec<String>,
+    /// Boards whose elements changed (names).
+    pub boards: Vec<String>,
+    /// Boards that no longer exist (lowercased names).
+    pub removed_boards: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -75,9 +81,11 @@ pub struct Focus {
 pub struct FileReport {
     pub changed: Vec<String>,
     pub removed: Vec<String>,
-    /// Pages changed on disk while they had unsaved edits; the edits were kept.
+    /// Pages (and boards) changed on disk while they had unsaved edits; the edits were kept.
     pub conflicts: Vec<String>,
     pub warnings: Vec<LoadWarning>,
+    pub boards: Vec<String>,
+    pub removed_boards: Vec<String>,
 }
 
 pub(crate) fn page(g: &Graph, s: &Schema, key: PageKey) -> Result<PageView> {

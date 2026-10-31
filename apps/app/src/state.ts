@@ -27,7 +27,9 @@ export type Route =
   /** Zoomed into a block. */
   | { kind: "block"; page: string; block: BlockKey }
   /** Git: changes, commit, sync, conflicts. */
-  | { kind: "git" };
+  | { kind: "git" }
+  | { kind: "boards" }
+  | { kind: "board"; name: string };
 
 const [route, setRouteSignal] = createSignal<Route>({ kind: "journals" });
 const backStack: Route[] = [];

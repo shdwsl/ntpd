@@ -5,12 +5,15 @@
 //!
 //! Text offsets at this boundary are UTF-16 code units, as in JS editors.
 
+mod board;
 mod conflict;
 pub mod git;
 mod rename;
 mod views;
 mod watch;
 
+pub use board::{BoardSummary, BoardView};
+pub use ntpd_model::Element;
 pub use ntpd_model::edit::Placement;
 pub use ntpd_model::{BlockId, BlockKey, LoadWarning, PageKind, SaveReport};
 pub use ntpd_schema::{PropSpec, PropType, Schema, TypeDef};
@@ -42,6 +45,8 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error("no page named {0:?}")]
     NoPage(String),
+    #[error("no board named {0:?}")]
+    NoBoard(String),
     #[error("invalid date {0:?}")]
     BadDate(String),
     #[error("frontmatter must be a YAML mapping: {0}")]
@@ -145,6 +150,31 @@ pub enum EditCmd {
     ResolveConflict {
         block: BlockKey,
     },
+    /// An empty board; its final name (cleaned up for the file path) is in [`Outcome::boards`].
+    CreateBoard {
+        name: String,
+    },
+    DeleteBoard {
+        name: String,
+    },
+    /// New elements; their ids (fresh where needed) are in [`Outcome::elements`].
+    AddElements {
+        board: String,
+        elements: Vec<Element>,
+    },
+    /// Replaces existing elements. `typing`: text edits of one element within a few seconds
+    /// are one undo step, like typing in a block.
+    PutElements {
+        board: String,
+        elements: Vec<Element>,
+        #[serde(default)]
+        typing: bool,
+    },
+    /// Removes elements and the arrows attached to them.
+    RemoveElements {
+        board: String,
+        ids: Vec<String>,
+    },
     /// Several commands as one undo step, each seeing the result of the previous ones
     /// (e.g. indenting a selection). Stops at the first error; earlier ones stay applied.
     Batch {
@@ -204,6 +234,8 @@ pub struct Core {
     dirty_since: Option<Instant>,
     /// Block being typed in, when, and its undo group.
     typing: Option<(BlockKey, Instant, u64)>,
+    /// The same for a board element's text.
+    board_typing: Option<(ntpd_model::BoardKey, String, Instant, u64)>,
     next_group: u64,
     /// Rebuilt after every change (cheap: only frontmatter is read).
     schema: Schema,
@@ -230,6 +262,7 @@ impl Core {
             index,
             dirty_since: None,
             typing: None,
+            board_typing: None,
             next_group: 1,
             schema,
             changed_at: None,
@@ -784,6 +817,8 @@ impl Core {
         let g = &self.graph;
         let mut group = None;
         let mut block_id = None;
+        let mut element_ids = vec![];
+        let mut board_typing = None;
         let e = match cmd {
             EditCmd::CreatePage { name } => edit::create_page(g, &name, kind_for(&name))?.1,
             EditCmd::DeletePage { name } => {
@@ -927,6 +962,46 @@ impl Core {
                 set_frontmatter(g, &page, (!m.is_empty()).then_some(Frontmatter::Map(m)))?
             }
             EditCmd::ResolveConflict { block } => self.resolve_edit(block)?,
+            EditCmd::CreateBoard { name } => board::create(g, &name)?.0,
+            EditCmd::DeleteBoard { name } => edit::Edit {
+                ops: vec![Op::DeleteBoard {
+                    board: self.board_key(&name)?,
+                }],
+                focus: None,
+            },
+            EditCmd::AddElements { board, elements } => {
+                let (e, ids) = board::add(g, self.board_key(&board)?, elements);
+                element_ids = ids;
+                e
+            }
+            EditCmd::PutElements {
+                board,
+                elements,
+                typing,
+            } => {
+                let key = self.board_key(&board)?;
+                if typing && let [one] = &elements[..] {
+                    let grp = match &self.board_typing {
+                        Some((b, id, at, grp))
+                            if *b == key
+                                && *id == one.id
+                                && now.duration_since(*at) < TYPING_GROUP =>
+                        {
+                            *grp
+                        }
+                        _ => {
+                            self.next_group += 1;
+                            self.next_group
+                        }
+                    };
+                    group = Some(grp);
+                    board_typing = Some((key, one.id.clone(), now, grp));
+                }
+                board::put(&self.graph, key, elements)?
+            }
+            EditCmd::RemoveElements { board, ids } => {
+                board::remove(g, self.board_key(&board)?, &ids)
+            }
             EditCmd::Batch { cmds } => return self.run_at(EditCmd::Batch { cmds }, now),
         };
         let group = forced_group.or(group);
@@ -938,21 +1013,25 @@ impl Core {
         };
         self.graph.transact_grouped(e.ops, group)?;
         self.typing = typing;
+        self.board_typing = board_typing.filter(|_| forced_group.is_none());
         let focus = e.focus.map(|(block, at)| self.focus(block, at));
         let mut out = self.after_change(now)?;
         out.focus = focus;
         out.block_id = block_id;
+        out.elements = element_ids;
         Ok(out)
     }
 
     pub fn undo(&mut self) -> Result<Outcome> {
         self.typing = None;
+        self.board_typing = None;
         self.graph.undo()?;
         self.after_change(Instant::now())
     }
 
     pub fn redo(&mut self) -> Result<Outcome> {
         self.typing = None;
+        self.board_typing = None;
         self.graph.redo()?;
         self.after_change(Instant::now())
     }
@@ -995,15 +1074,21 @@ impl Core {
         for rel in paths {
             let (r, warnings) = self.graph.reload_file(rel)?;
             report.warnings.extend(warnings);
-            if let ntpd_model::Reload::Conflict(p) = r {
-                report
+            match r {
+                ntpd_model::Reload::Conflict(p) => report
                     .conflicts
-                    .push(self.graph.page(p).expect("exists").name.clone());
+                    .push(self.graph.page(p).expect("exists").name.clone()),
+                ntpd_model::Reload::BoardConflict(b) => report
+                    .conflicts
+                    .push(self.graph.board(b).expect("exists").name.clone()),
+                _ => {}
             }
         }
         let out = self.after_change(Instant::now())?;
         report.changed = out.changed;
         report.removed = out.removed;
+        report.boards = out.boards;
+        report.removed_boards = out.removed_boards;
         Ok(report)
     }
 
@@ -1013,8 +1098,11 @@ impl Core {
             self.schema = Schema::build(&self.graph);
             self.changed_at = Some(now);
         }
+        if !changes.boards.is_empty() || !changes.removed_boards.is_empty() {
+            self.changed_at = Some(now);
+        }
         self.index.apply(&self.graph, &changes)?;
-        if self.graph.dirty_pages().next().is_some() {
+        if self.graph.has_unsaved() {
             self.dirty_since.get_or_insert(now);
         }
         let changed = changes
@@ -1023,11 +1111,20 @@ impl Core {
             .filter_map(|&p| self.graph.page(p))
             .map(|p| p.name.clone())
             .collect();
+        let boards = changes
+            .boards
+            .iter()
+            .filter_map(|&b| self.graph.board(b))
+            .map(|b| b.name.clone())
+            .collect();
         Ok(Outcome {
             focus: None,
             changed,
             removed: changes.removed,
             block_id: None,
+            elements: vec![],
+            boards,
+            removed_boards: changes.removed_boards,
         })
     }
 

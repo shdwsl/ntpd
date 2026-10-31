@@ -41,6 +41,8 @@ pub struct SyncReport {
     /// Pages reloaded after the merge.
     pub changed: Vec<String>,
     pub removed: Vec<String>,
+    /// Boards reloaded or removed after the merge.
+    pub boards: Vec<String>,
 }
 
 fn vcs(e: ntpd_vcs::Error) -> Error {
@@ -190,6 +192,8 @@ pub fn sync(core: &Mutex<Option<Core>>) -> Result<SyncReport> {
                 let f = c.files_changed(&paths)?;
                 report.changed = f.changed;
                 report.removed = f.removed;
+                report.boards = f.boards;
+                report.boards.extend(f.removed_boards);
             }
         }
         Ok(())

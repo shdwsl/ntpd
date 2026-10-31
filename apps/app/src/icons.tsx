@@ -87,3 +87,83 @@ export const IconGit = () => (
     <path d="M14 14l3 -3l3 3" />
   </Svg>
 );
+
+export const IconBoard = () => (
+  <Svg>
+    <path d="M4 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1z" />
+    <path d="M14 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1z" />
+    <path d="M4 16a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1z" />
+    <path d="M14 13a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1z" />
+  </Svg>
+);
+
+/** Board tools, keyed by tool name. */
+export const TOOL_ICONS: Record<string, () => any> = {
+  select: () => (
+    <Svg>
+      <path d="M7 7l5.5 13l1.9 -5.5l5.6 -1.9z" />
+    </Svg>
+  ),
+  hand: () => (
+    <Svg>
+      <path d="M8 13v-7.5a1.5 1.5 0 0 1 3 0v6.5" />
+      <path d="M11 5.5v-2a1.5 1.5 0 1 1 3 0v8.5" />
+      <path d="M14 5.5a1.5 1.5 0 0 1 3 0v6.5" />
+      <path d="M17 7.5a1.5 1.5 0 0 1 3 0v8.5a6 6 0 0 1 -6 6h-2h.208a6 6 0 0 1 -5.012 -2.7a69.74 69.74 0 0 1 -.196 -.3c-.312 -.479 -1.407 -2.388 -3.286 -5.728a1.5 1.5 0 0 1 .536 -2.022a1.867 1.867 0 0 1 2.28 .28l1.47 1.47" />
+    </Svg>
+  ),
+  card: () => (
+    <Svg>
+      <path d="M3 6a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2z" />
+      <path d="M7 9h10M7 13h6" />
+    </Svg>
+  ),
+  sticky: () => (
+    <Svg>
+      <path d="M13 20l7 -7" />
+      <path d="M13 20v-6a1 1 0 0 1 1 -1h6v-7a2 2 0 0 0 -2 -2h-12a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h7" />
+    </Svg>
+  ),
+  text: () => (
+    <Svg>
+      <path d="M6 4h12M12 4v16" />
+    </Svg>
+  ),
+  rect: () => (
+    <Svg>
+      <path d="M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z" />
+    </Svg>
+  ),
+  ellipse: () => (
+    <Svg>
+      <path d="M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0" />
+    </Svg>
+  ),
+  diamond: () => (
+    <Svg>
+      <path d="M12 3l9 9l-9 9l-9 -9z" />
+    </Svg>
+  ),
+  arrow: () => (
+    <Svg>
+      <path d="M5 19l14 -14M10 5h9v9" />
+    </Svg>
+  ),
+  line: () => (
+    <Svg>
+      <path d="M5 19l14 -14" />
+    </Svg>
+  ),
+  frame: () => (
+    <Svg>
+      <path d="M4 7h16M4 17h16M7 4v16M17 4v16" />
+    </Svg>
+  ),
+  page: () => (
+    <Svg>
+      <path d="M14 3v4a1 1 0 0 0 1 1h4" />
+      <path d="M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2z" />
+      <path d="M9 13h6M9 17h4" />
+    </Svg>
+  ),
+};

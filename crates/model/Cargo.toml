@@ -9,6 +9,7 @@ name = "ntpd_model"
 
 [dependencies]
 ntpd-syntax.workspace = true
+ntpd-board = { path = "../board" }
 serde.workspace = true
 fastrand = "2"
 thiserror = "2"

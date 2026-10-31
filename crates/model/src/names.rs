@@ -10,18 +10,27 @@ const MAX_SEGMENT: usize = 200;
 
 /// Path for a page name, relative to the page kind's folder.
 pub fn name_to_path(name: &str) -> PathBuf {
-    let mut parts: Vec<String> = name.split('/').map(segment).collect();
-    // Not `set_extension`: it would replace the `.0` of `v1.0`.
-    parts
-        .last_mut()
-        .expect("split yields a part")
-        .push_str(".md");
-    parts.iter().collect()
+    name_to_file(name, "md")
 }
 
 /// Page name for a path relative to the page kind's folder; `None` for non-`.md` files.
 pub fn path_to_name(rel: &Path) -> Option<String> {
-    if rel.extension()? != "md" {
+    file_to_name(rel, "md")
+}
+
+/// Like [`name_to_path`] for other documents (boards: `.board`).
+pub fn name_to_file(name: &str, ext: &str) -> PathBuf {
+    let mut parts: Vec<String> = name.split('/').map(segment).collect();
+    // Not `set_extension`: it would replace the `.0` of `v1.0`.
+    let last = parts.last_mut().expect("split yields a part");
+    last.push('.');
+    last.push_str(ext);
+    parts.iter().collect()
+}
+
+/// Like [`path_to_name`] for other documents.
+pub fn file_to_name(rel: &Path, ext: &str) -> Option<String> {
+    if rel.extension()? != ext {
         return None;
     }
     let stem = rel.with_extension("");
