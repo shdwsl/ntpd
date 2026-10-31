@@ -1,12 +1,20 @@
 // Graphs: each is its own folder (and git repository), with its own index and settings. The menu
-// under the graph name switches between graphs opened before, opens a folder, or clones one.
+// under the graph name switches between graphs opened before or opens a folder; a new graph and
+// cloning are a dialog in the middle (with the token for HTTPS right there).
 
-import { createSignal, For, onMount, Show } from "solid-js";
+import { createResource, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api } from "./api";
-import { TokenForm } from "./Git";
 
 export const graphName = (root: string) => root.split(/[\\/]/).filter(Boolean).pop() ?? root;
+
+/** Host of a git URL, as the keyring stores tokens (crates/vcs `host_of`). */
+const hostOf = (url: string) => {
+  const rest = url.includes("://") ? url.split("://")[1] : url;
+  const authority = rest.split("/")[0];
+  return (authority.split("@").pop() ?? authority).split(":")[0].toLowerCase();
+};
+const isHttps = (url: string) => /^https?:\/\//i.test(url.trim());
 
 /** `git@host:me/notes.git` → `notes`. */
 const repoName = (url: string) =>
@@ -17,9 +25,15 @@ const repoName = (url: string) =>
     .pop()
     ?.replace(/\.git$/, "") || "graph";
 
-export function GraphMenu(props: { current: string | null; onOpen: (path: string) => void; onPick: () => void; onClose: () => void }) {
+export function GraphMenu(props: {
+  current: string | null;
+  onOpen: (path: string) => void;
+  onPick: () => void;
+  onDialog: (mode: GraphDialogMode) => void;
+  onClose: () => void;
+}) {
   const [graphs, setGraphs] = createSignal<{ path: string; exists: boolean }[]>([]);
-  const [cloning, setCloning] = createSignal(false);
+  const [where] = createResource(() => api.graphLocation());
   const load = async () => setGraphs((await api.recentGraphs()).filter((g) => g.path !== props.current));
   onMount(() => void load());
   return (
@@ -51,54 +65,137 @@ export function GraphMenu(props: { current: string | null; onOpen: (path: string
           </For>
           <hr class="ui-divider" />
         </Show>
-        <a class="item" onClick={() => props.onPick()}>
-          Открыть папку…
+        <a class="item" onClick={() => props.onDialog("new")}>
+          Новый граф…
         </a>
-        <a class="item" onClick={() => setCloning(!cloning())}>
+        <a class="item" onClick={() => props.onDialog("clone")}>
           Клонировать репозиторий…
         </a>
-        <Show when={cloning()}>
-          <CloneForm onCloned={(p) => props.onOpen(p)} />
+        <Show when={!where()?.mobile}>
+          <a class="item" onClick={() => props.onPick()}>
+            Открыть папку…
+          </a>
         </Show>
       </div>
     </>
   );
 }
 
-/** Clones a repository into a new folder inside the chosen one, then opens it. */
-export function CloneForm(props: { onCloned: (path: string) => void }) {
+export type GraphDialogMode = "new" | "clone";
+
+/** A new graph or a clone, in a folder of its own inside `dir` (Documents on iPad). */
+export function GraphDialog(props: { mode: GraphDialogMode; onOpen: (path: string) => void; onClose: () => void }) {
+  const [mode, setMode] = createSignal(props.mode);
+  const [where] = createResource(() => api.graphLocation());
+  const [dir, setDir] = createSignal<string | null>(null);
+  const parent = () => dir() ?? where()?.dir ?? "";
   const [url, setUrl] = createSignal("");
+  const [name, setName] = createSignal("");
+  /** The name follows the URL until it's edited. */
+  const [named, setNamed] = createSignal(false);
+  const shownName = () => (mode() === "clone" && !named() ? (url().trim() ? repoName(url()) : "") : name());
+  const [user, setUser] = createSignal("git");
+  const [token, setToken] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const [error, setErr] = createSignal<string | null>(null);
-  const clone = async (e: Event) => {
+  const dest = () => `${parent().replace(/[\\/]+$/, "")}/${shownName().trim()}`;
+  const ready = () => !!shownName().trim() && !!parent() && (mode() === "new" || !!url().trim());
+
+  const pickDir = async () => {
+    const d = await open({ directory: true, title: "Где создать папку графа" });
+    if (typeof d === "string") setDir(d);
+  };
+  const submit = async (e: Event) => {
     e.preventDefault();
-    const parent = await open({ directory: true, title: "Куда клонировать (будет создана папка)" });
-    if (typeof parent !== "string") return;
-    const dest = `${parent.replace(/[\\/]+$/, "")}/${repoName(url())}`;
+    if (!ready() || busy()) return;
     setBusy(true);
     setErr(null);
     try {
-      await api.cloneGraph(url(), dest);
-      props.onCloned(dest);
+      if (mode() === "new") await api.createGraph(dest());
+      else {
+        // Saved first, so the clone can use it (and later syncs too).
+        if (isHttps(url()) && token().trim()) await api.gitSetToken(hostOf(url()), user(), token());
+        await api.cloneGraph(url(), dest());
+      }
+      props.onOpen(dest());
+      props.onClose();
     } catch (err) {
-      setErr(String(err));
+      const msg = String(err);
+      setErr(msg.startsWith("auth:") ? `Нет доступа к ${msg.slice(5)}: ${isHttps(url()) ? "проверьте пользователя и токен" : "нужен SSH-ключ (ssh-agent или ~/.ssh) или HTTPS-адрес с токеном"}.` : msg);
     } finally {
       setBusy(false);
     }
   };
+  const esc = (e: KeyboardEvent) => e.key === "Escape" && !busy() && props.onClose();
+  onMount(() => window.addEventListener("keydown", esc));
+  onCleanup(() => window.removeEventListener("keydown", esc));
+
   return (
-    <form class="clone-form" onSubmit={clone}>
-      <input class="git-input wide" placeholder="git@github.com:me/notes.git или https://…" value={url()} onInput={(e) => setUrl(e.currentTarget.value)} />
-      <button class="view-button primary" type="submit" disabled={busy() || !url().trim()}>
-        {busy() ? "Клонирование…" : "Выбрать папку и клонировать"}
-      </button>
-      <Show when={error()}>
-        {(e) => (
-          <Show when={e().startsWith("auth:")} fallback={<pre class="query-error">{e()}</pre>}>
-            <TokenForm host={e().slice(5)} onSaved={() => setErr(null)} />
+    <div class="overlay centered" onMouseDown={(e) => e.target === e.currentTarget && !busy() && props.onClose()}>
+      <form class="dialog graph-dialog" onSubmit={submit}>
+        <div class="dialog-tabs">
+          <button type="button" class="view-button" classList={{ active: mode() === "new" }} onClick={() => (setMode("new"), setErr(null))}>
+            Новый граф
+          </button>
+          <button type="button" class="view-button" classList={{ active: mode() === "clone" }} onClick={() => (setMode("clone"), setErr(null))}>
+            Клонировать
+          </button>
+        </div>
+        <Show when={mode() === "clone"}>
+          <label class="dialog-field">
+            <span>Репозиторий</span>
+            <input class="git-input" autofocus placeholder="https://github.com/me/notes.git или git@github.com:me/notes.git" value={url()} onInput={(e) => setUrl(e.currentTarget.value)} />
+          </label>
+        </Show>
+        <label class="dialog-field">
+          <span>Имя</span>
+          <input
+            class="git-input"
+            autofocus={mode() === "new"}
+            placeholder={mode() === "new" ? "notes" : "по имени репозитория"}
+            value={shownName()}
+            onInput={(e) => (setName(e.currentTarget.value), setNamed(true))}
+          />
+        </label>
+        <div class="dialog-field">
+          <span>Папка</span>
+          <div class="dialog-path">
+            <code title={dest()}>{shownName().trim() ? dest() : parent()}</code>
+            <Show when={!where()?.mobile}>
+              <button type="button" class="view-button" onClick={() => void pickDir()}>
+                Изменить…
+              </button>
+            </Show>
+          </div>
+        </div>
+        <Show when={mode() === "clone" && url().trim()}>
+          <Show
+            when={isHttps(url())}
+            fallback={<p class="muted dialog-note">SSH: ключ из ssh-agent или ~/.ssh. На iPad проще HTTPS-адрес с токеном.</p>}
+          >
+            <div class="dialog-field">
+              <span>Доступ</span>
+              <div class="git-line">
+                <input class="git-input narrow" placeholder="Пользователь" value={user()} onInput={(e) => setUser(e.currentTarget.value)} />
+                <input class="git-input wide" type="password" placeholder="Токен (для приватного репозитория)" value={token()} onInput={(e) => setToken(e.currentTarget.value)} />
+              </div>
+              <p class="muted dialog-note">
+                Сохраняется в связке ключей для {hostOf(url()) || "хоста"} и используется при синхронизации. GitHub: Settings → Developer settings → Personal access
+                tokens, доступ к содержимому репозитория.
+              </p>
+            </div>
           </Show>
-        )}
-      </Show>
-    </form>
+        </Show>
+        <Show when={error()}>{(e) => <pre class="query-error">{e()}</pre>}</Show>
+        <div class="dialog-actions">
+          <button type="button" class="view-button" disabled={busy()} onClick={() => props.onClose()}>
+            Отмена
+          </button>
+          <button class="view-button primary" type="submit" disabled={busy() || !ready()}>
+            {busy() ? (mode() === "new" ? "Создание…" : "Клонирование…") : mode() === "new" ? "Создать" : "Клонировать"}
+          </button>
+        </div>
+      </form>
+    </div>
   );
 }

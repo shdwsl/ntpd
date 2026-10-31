@@ -328,3 +328,52 @@ fn is_ancestor(g: &Graph, ancestor: BlockKey, mut b: BlockKey) -> bool {
     }
     false
 }
+
+/// Pasting several blocks into `block` with `[at, end)` selected (bytes): the text before the
+/// selection gets the first block's content (its children become the block's first children),
+/// the rest follow as siblings, and the text after the selection ends the last one. One block
+/// without children is plain text in place.
+pub fn paste(g: &Graph, block: BlockKey, at: usize, end: usize, trees: Vec<Tree>) -> Result<Edit> {
+    let b = g.block(block).ok_or(Error::NoBlock(block))?;
+    let content = &b.content;
+    if end < at || !content.is_char_boundary(at) || !content.is_char_boundary(end) {
+        return Err(Error::BadIndex(end));
+    }
+    let (before, after) = (&content[..at], &content[end..]);
+    let mut trees = trees.into_iter();
+    let Some(first) = trees.next() else {
+        return Ok(Edit::new(vec![], Some((block, at))));
+    };
+    let rest: Vec<Tree> = trees.collect();
+    let mut ops = vec![];
+    let mut first_content = format!("{before}{}", first.content);
+    let mut focus = (block, first_content.len());
+    if rest.is_empty() {
+        first_content.push_str(after);
+    }
+    ops.push(Op::SetContent {
+        block,
+        content: first_content,
+    });
+    for (i, child) in first.children.into_iter().enumerate() {
+        ops.push(Op::InsertBlock {
+            at: Position {
+                page: g.position(block)?.page,
+                parent: Some(block),
+                index: i,
+            },
+            tree: child,
+        });
+    }
+    let mut pos = g.position(block)?;
+    let n = rest.len();
+    for (i, mut t) in rest.into_iter().enumerate() {
+        pos.index += 1;
+        if i + 1 == n {
+            focus = (t.key, t.content.len());
+            t.content.push_str(after);
+        }
+        ops.push(Op::InsertBlock { at: pos, tree: t });
+    }
+    Ok(Edit::new(ops, Some(focus)))
+}

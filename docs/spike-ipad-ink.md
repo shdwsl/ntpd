@@ -13,7 +13,7 @@
 | Плавность | 120 Гц на ProMotion, без пропусков кадров | Instruments → Core Animation / Metal System Trace |
 | Давление и наклон | толщина реагирует на `force`, `altitudeAngle` | визуально |
 | Palm rejection | ладонь на экране не рисует и не скроллит | вручную |
-| Пальцы | панорамирование и зум борды двумя пальцами работают **во время** рисования | вручную |
+| Пальцы | панорамирование и зум доски двумя пальцами работают **во время** рисования | вручную |
 | Переход мокрые → сухие чернила | без мигания и сдвига штриха | slo-mo видео |
 | Жесты Pencil | double tap / squeeze переключают инструмент, hover показывает превью | вручную (зависит от модели Pencil) |
 | Холодный старт приложения | < 1 с до интерактивного UI | секундомер / `os_signpost` |
@@ -99,17 +99,17 @@ UIWindow
   Плагин при загрузке находит `WKWebView` и добавляет к нему recognizer и overlay.
 - **Перехват только карандаша:** свой `UIGestureRecognizer` с `allowedTouchTypes = [UITouch.TouchType.pencil.rawValue]`,
   `cancelsTouchesInView = true`, `delaysTouchesBegan = false`. Пальцы recognizer не видит —
-  они уходят в webview (скролл / зум борды в JS).
+  они уходят в webview (скролл / зум доски в JS).
 - **Точки:** `event.coalescedTouches(for:)` для всех промежуточных точек и `event.predictedTouches(for:)`
   для предсказанного хвоста (рисуется, но не сохраняется). Брать `force`, `altitudeAngle`, `azimuthAngle`,
   `timestamp`; у Pencil Pro — `rollAngle`.
 - **120 Гц:** `CADisplayLink` с `preferredFrameRateRange = .init(minimum: 80, maximum: 120, preferred: 120)`;
   в Info.plist — `CADisableMinimumFrameDurationOnPhone = YES`.
 - **Камера:** JS при каждом изменении pan/zoom вызывает команду плагина `setCamera(x, y, scale)`;
-  overlay применяет тот же transform. Точки переводятся в координаты борды в нативе.
+  overlay применяет тот же transform. Точки переводятся в координаты доски в нативе.
   Проверить: зум двумя пальцами посреди штриха — мокрый штрих не должен «уезжать» от сухого.
 - **Передача штриха:** на `touchesEnded` плагин шлёт событие в JS со штрихом
-  (точки в координатах борды) → JS рисует сухой штрих → вызывает `inkCommitted(id)` →
+  (точки в координатах доски) → JS рисует сухой штрих → вызывает `inkCommitted(id)` →
   только после этого overlay стирает мокрый штрих. Так нет мигания.
 - **Жесты Pencil:** `UIPencilInteraction` (double tap; squeeze на Pencil Pro, iPadOS 17.5+) →
   событие в JS «сменить инструмент»; `UIHoverGestureRecognizer` (iPadOS 16.1+, M2+ iPad) → превью кончика.
@@ -137,7 +137,7 @@ UIWindow
 |---|---|
 | B близок к Notes / Freeform | Оставляем Tauri, гибрид как в ARCHITECTURE §7 |
 | B хорош, но синхронизация камеры с webview нестабильна | Во время рисования камера нативная: жесты пальцев тоже перехватываются нативом, JS получает только итоговый transform |
-| B не дотягивает в принципе | Рассматриваем нативную борду на iOS (Metal), либо смену UI-стека (Flutter / нативный) — отдельное обсуждение |
+| B не дотягивает в принципе | Рассматриваем нативную доску на iOS (Metal), либо смену UI-стека (Flutter / нативный) — отдельное обсуждение |
 
 ---
 

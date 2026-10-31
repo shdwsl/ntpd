@@ -13,8 +13,8 @@ const last = async () => (await page.evaluate(() => window.__cmds)).at(-1);
 const strokes = () => page.evaluate(() => Object.values(window.__boards)[0].strokes);
 const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok) process.exitCode = 1; };
 
-await page.getByText("Борды", { exact: true }).first().click();
-await page.getByPlaceholder("Фильтр или имя новой борды").fill("Sketch");
+await page.getByText("Доски", { exact: true }).first().click();
+await page.getByPlaceholder("Фильтр или имя новой доски").fill("Sketch");
 await page.keyboard.press("Enter");
 await page.waitForSelector(".board");
 const box = await page.locator(".board").boundingBox();

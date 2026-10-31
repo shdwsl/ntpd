@@ -39,9 +39,9 @@
 
 - **Перехват карандаша:** свой `UIGestureRecognizer` на `WKWebView` с `allowedTouchTypes = [.pencil]`,
   распознаётся сразу на touch-down, `cancelsTouchesInView = true`. Пальцы уходят в webview.
-- **Мокрый штрих:** `CAShapeLayer` в слое-«борде» с transform камеры; точки из `coalescedTouches`,
+- **Мокрый штрих:** `CAShapeLayer` в слое-«доске» с transform камеры; точки из `coalescedTouches`,
   хвост из `predictedTouches` (не сохраняется). До Metal дело не дошло — CAShapeLayer хватило.
-- **Передача:** `strokeEnded` (точки в координатах борды) → JS считает контур Rust-командой, рисует сухой →
+- **Передача:** `strokeEnded` (точки в координатах доски) → JS считает контур Rust-командой, рисует сухой →
   ждёт 2 кадра → `inkCommitted(id)` → натив убирает мокрый слой.
 - **Камера:** JS шлёт `setCamera` при каждом изменении; пока вызов в полёте — хранится только последний.
 - **Геометрия (шаг B2):** `crates/ink` — порт perfect-freehand 1.2.3, сверен с JS-оригиналом на 108 случаях

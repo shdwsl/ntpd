@@ -10,7 +10,7 @@ use ntpd_api::{
     TransformPreview, ViewTarget, Watcher,
 };
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -177,6 +177,44 @@ fn remember_graph(app: &AppHandle, root: &str) {
 struct KnownGraph {
     path: String,
     exists: bool,
+}
+
+#[derive(serde::Serialize)]
+struct GraphLocation {
+    /// Where new and cloned graphs go by default.
+    dir: String,
+    /// No folder picker: graphs live in the app's Documents (iOS, Android).
+    mobile: bool,
+}
+
+/// Default place for a new graph: next to the open one on desktop, else Documents.
+#[tauri::command]
+async fn graph_location(app: AppHandle, state: State<'_, App>) -> Res<GraphLocation> {
+    let docs = app.path().document_dir().map_err(err)?;
+    let next_to_open = state
+        .core
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|c| c.root().parent().map(Path::to_path_buf));
+    let dir = match next_to_open {
+        Some(p) if !cfg!(mobile) => p,
+        _ => docs,
+    };
+    Ok(GraphLocation {
+        dir: dir.display().to_string(),
+        mobile: cfg!(mobile),
+    })
+}
+
+/// Makes the folder of a new graph (it must not exist or be empty); the UI opens it.
+#[tauri::command]
+async fn create_graph(path: String) -> Res<()> {
+    let dir = Path::new(&path);
+    if dir.exists() && dir.read_dir().map_err(err)?.next().is_some() {
+        return Err("такая папка уже есть и не пуста".to_owned());
+    }
+    std::fs::create_dir_all(dir).map_err(err)
 }
 
 #[tauri::command]
@@ -368,6 +406,8 @@ pub fn run() {
             system_appearance,
             open_graph,
             recent_graphs,
+            graph_location,
+            create_graph,
             forget_graph,
             git::git_status,
             git::git_init,

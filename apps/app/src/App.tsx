@@ -3,7 +3,8 @@ import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, type GraphInfo, type SyncEvent } from "./api";
 import { GitScreen } from "./Git";
-import { CloneForm, GraphMenu, graphName } from "./Graphs";
+import { EditorBar } from "./EditorBar";
+import { GraphDialog, type GraphDialogMode, GraphMenu, graphName } from "./Graphs";
 import { normalKey, resetNormalMode, visual } from "./keys";
 import { isBack, isMac, mod, shortcut } from "./platform";
 import { IconBack, IconBoard, IconCalendar, IconFolder, IconGit, IconPages, IconSearch, IconSidebar, IconSidebarRight, IconSync } from "./icons";
@@ -43,6 +44,7 @@ export default function App() {
   const [loading, setLoading] = createSignal(true);
   const [searching, setSearching] = createSignal(false);
   const [graphMenu, setGraphMenu] = createSignal(false);
+  const [graphDialog, setGraphDialog] = createSignal<GraphDialogMode | null>(null);
 
   const openGraph = async (path: string | null) => {
     try {
@@ -135,6 +137,9 @@ export default function App() {
   onCleanup(() => window.removeEventListener("keydown", onKey));
 
   return (
+    <>
+    <EditorBar />
+    <Show when={graphDialog()}>{(m) => <GraphDialog mode={m()} onOpen={(p) => void openGraph(p)} onClose={() => setGraphDialog(null)} />}</Show>
     <Show
       when={graph()}
       fallback={
@@ -142,9 +147,11 @@ export default function App() {
           <Show when={!loading()}>
             <h1>ntpd</h1>
             <p>Граф — это папка с markdown-файлами (обычно git-репозиторий).</p>
-            <button onClick={() => void pickGraph()}>Открыть папку графа</button>
-            <p class="muted">или клонировать репозиторий:</p>
-            <CloneForm onCloned={(p) => void openGraph(p)} />
+            <div class="welcome-actions">
+              <button onClick={() => setGraphDialog("new")}>Новый граф</button>
+              <button onClick={() => setGraphDialog("clone")}>Клонировать репозиторий</button>
+              <button onClick={() => void pickGraph()}>Открыть папку</button>
+            </div>
           </Show>
           <Show when={error()}>
             <pre class="error">{error()}</pre>
@@ -161,7 +168,13 @@ export default function App() {
               <IconFolder />
             </div>
             <Show when={graphMenu()}>
-              <GraphMenu current={g().root} onOpen={(p) => void openGraph(p)} onPick={() => void pickGraph()} onClose={() => setGraphMenu(false)} />
+              <GraphMenu
+                current={g().root}
+                onOpen={(p) => void openGraph(p)}
+                onPick={() => void pickGraph()}
+                onDialog={(m) => (setGraphMenu(false), setGraphDialog(m))}
+                onClose={() => setGraphMenu(false)}
+              />
             </Show>
             <a class="nav-item" classList={{ active: route().kind === "journals" }} onClick={() => navigate({ kind: "journals" })}>
               <IconCalendar />
@@ -173,7 +186,7 @@ export default function App() {
             </a>
             <a class="nav-item" classList={{ active: route().kind === "boards" || route().kind === "board" }} onClick={() => navigate({ kind: "boards" })}>
               <IconBoard />
-              Борды
+              Доски
             </a>
             <a class="nav-item" classList={{ active: route().kind === "git" }} onClick={() => navigate({ kind: "git" })}>
               <IconGit />
@@ -262,6 +275,7 @@ export default function App() {
         </div>
       )}
     </Show>
+    </>
   );
 }
 

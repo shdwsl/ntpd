@@ -15,8 +15,8 @@ async function open(nativeInk) {
   if (nativeInk) await page.addInitScript(() => (window.__mockNativeInk = true));
   await page.addInitScript({ path: new URL("./mock.js", import.meta.url).pathname });
   await page.goto("http://localhost:1420/");
-  await page.getByText("Борды", { exact: true }).first().click();
-  await page.getByPlaceholder("Фильтр или имя новой борды").fill("Touch");
+  await page.getByText("Доски", { exact: true }).first().click();
+  await page.getByPlaceholder("Фильтр или имя новой доски").fill("Touch");
   await page.keyboard.press("Enter");
   await page.waitForSelector(".board");
   return { page, errors };

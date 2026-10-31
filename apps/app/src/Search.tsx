@@ -63,7 +63,7 @@ export function Search(props: { onClose: () => void }) {
                 >
                   {(b) => (
                     <>
-                      <span class="result-in">{b().kind === "element" ? `Борда · ${(b() as { board: string }).board}` : (b() as { page: string }).page}</span>
+                      <span class="result-in">{b().kind === "element" ? `Доска · ${(b() as { board: string }).board}` : (b() as { page: string }).page}</span>
                       <span class="snippet">
                         <For each={b().snippet}>{([t, m]) => (m ? <mark>{t}</mark> : t)}</For>
                       </span>

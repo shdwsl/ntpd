@@ -360,7 +360,7 @@ impl Core {
                 ..
             }) = e.ops.first_mut()
             {
-                *blocks = body_blocks(g, &body);
+                *blocks = crate::text_blocks(g, &body);
                 *frontmatter = (!fm.is_empty()).then_some(ntpd_model::Frontmatter::Map(fm));
             }
             ops.extend(e.ops);
@@ -393,37 +393,6 @@ fn body_without_title(text: &str, name: &str) -> String {
         Some(l) if first_line(l) == name => lines.collect::<Vec<_>>().join("\n"),
         _ => text.to_owned(),
     }
-}
-
-/// An outline (`- …`) becomes blocks as written; other text one block per paragraph.
-fn body_blocks(g: &Graph, body: &str) -> Vec<ntpd_model::Tree> {
-    fn tree(g: &Graph, b: ntpd_syntax::Block) -> ntpd_model::Tree {
-        ntpd_model::Tree {
-            key: g.new_block_key(),
-            // Ids could clash with blocks elsewhere; references come later anyway.
-            id: None,
-            content: b.content,
-            properties: b.properties,
-            children: b.children.into_iter().map(|c| tree(g, c)).collect(),
-        }
-    }
-    let body = body.trim();
-    if body.is_empty() {
-        return vec![];
-    }
-    if body.starts_with("- ") {
-        return ntpd_syntax::parse(body)
-            .page
-            .blocks
-            .into_iter()
-            .map(|b| tree(g, b))
-            .collect();
-    }
-    body.split("\n\n")
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .map(|p| ntpd_model::Tree::leaf(g.new_block_key(), p))
-        .collect()
 }
 
 /// About 40 characters on each side of the first match of `word` (lowercase).

@@ -85,6 +85,15 @@ pub enum EditCmd {
         block: BlockKey,
         content: String,
     },
+    /// Pasted text with `[at, end)` selected (UTF-16 offsets): an outline or several paragraphs
+    /// become blocks (see `edit::paste`); anything else is inserted as text.
+    Paste {
+        block: BlockKey,
+        at: usize,
+        #[serde(default)]
+        end: Option<usize>,
+        text: String,
+    },
     /// Drag and drop.
     Move {
         block: BlockKey,
@@ -908,6 +917,27 @@ impl Core {
             },
             EditCmd::InsertAfter { block, content } => edit::insert_after(g, block, &content)?,
             EditCmd::InsertBefore { block, content } => edit::insert_before(g, block, &content)?,
+            EditCmd::Paste {
+                block,
+                at,
+                end,
+                text,
+            } => {
+                let content = &g
+                    .block(block)
+                    .ok_or(ntpd_model::Error::NoBlock(block))?
+                    .content;
+                let (a, b) = (
+                    utf16_to_byte(content, at),
+                    utf16_to_byte(content, end.unwrap_or(at)),
+                );
+                let mut trees = text_blocks(g, &text);
+                // Not blocks: the text as it is, in place.
+                if trees.len() == 1 && trees[0].children.is_empty() {
+                    trees[0].content = text.clone();
+                }
+                edit::paste(g, block, a, b, trees)?
+            }
             EditCmd::Move {
                 block,
                 target,
@@ -1263,6 +1293,58 @@ pub(crate) fn kind_for(name: &str) -> PageKind {
     } else {
         PageKind::Page
     }
+}
+
+/// Text as blocks: an outline (`- `, `* ` or `+ ` lists, indented by spaces or tabs) as written,
+/// other text one block per paragraph. For pasting and for board cards saved as pages.
+pub(crate) fn text_blocks(g: &Graph, text: &str) -> Vec<ntpd_model::Tree> {
+    fn tree(g: &Graph, b: ntpd_syntax::Block) -> ntpd_model::Tree {
+        ntpd_model::Tree {
+            key: g.new_block_key(),
+            // Ids could clash with blocks elsewhere; references come later anyway.
+            id: None,
+            content: b.content,
+            properties: b.properties,
+            children: b.children.into_iter().map(|c| tree(g, c)).collect(),
+        }
+    }
+    let text = text.replace("\r\n", "\n").replace('\t', "  ");
+    let lines: Vec<&str> = text.lines().collect();
+    let indent = lines
+        .iter()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.len() - l.trim_start().len())
+        .min()
+        .unwrap_or(0);
+    let lines: Vec<String> = lines
+        .iter()
+        .map(|l| {
+            let l = l.get(indent..).unwrap_or("").trim_end();
+            let body = l.trim_start();
+            match body.strip_prefix("* ").or_else(|| body.strip_prefix("+ ")) {
+                Some(rest) => format!("{}- {rest}", &l[..l.len() - body.len()]),
+                None => l.to_owned(),
+            }
+        })
+        .collect();
+    let body = lines.join("\n");
+    let body = body.trim_matches('\n');
+    if body.trim().is_empty() {
+        return vec![];
+    }
+    if body.starts_with("- ") {
+        return ntpd_syntax::parse(body)
+            .page
+            .blocks
+            .into_iter()
+            .map(|b| tree(g, b))
+            .collect();
+    }
+    body.split("\n\n")
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(|p| ntpd_model::Tree::leaf(g.new_block_key(), p))
+        .collect()
 }
 
 pub(crate) fn utf16_to_byte(s: &str, units: usize) -> usize {

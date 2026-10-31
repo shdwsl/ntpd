@@ -417,6 +417,14 @@ function Editor(props: { block: BlockView }) {
     }
   };
 
+  // Several lines: an outline or paragraphs become blocks (the core decides); one line is text.
+  const onPaste = (e: ClipboardEvent) => {
+    const t = e.clipboardData?.getData("text/plain") ?? "";
+    if (!t.trim().includes("\n")) return;
+    e.preventDefault();
+    void exec({ cmd: "paste", block: key, at: ta.selectionStart, end: ta.selectionEnd, text: t });
+  };
+
   const onBlur = () => {
     setAc(null);
     // Leaving the block (not the window): stop editing unless another block took over.
@@ -434,6 +442,7 @@ function Editor(props: { block: BlockView }) {
         spellcheck={false}
         onInput={onInput}
         onKeyDown={onKeyDown}
+        onPaste={onPaste}
         onBlur={onBlur}
         onClick={() => void suggest()}
       />

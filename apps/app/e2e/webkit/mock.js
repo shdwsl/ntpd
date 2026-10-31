@@ -2,7 +2,7 @@
 (() => {
   const boards = {};
   const log = (window.__cmds = []);
-  const task = { key: "status", type: "enum", values: [], min: null, max: null, display: null, to: null, many: false, workflow: true, cycle: [], task: true, description: null, source: "Task" };
+  const task = { key: "status", type: "enum", values: [], min: null, max: null, display: null, to: null, many: false, workflow: true, cycle: ["TODO", "DOING", "DONE"], task: true, description: null, source: "Task" };
   const pages = { Dune: { name: "Dune", kind: "page", exists: true, types: ["Book"], properties: [], blocks: [{ key: 1, id: null, content: "Herbert, **1965**", properties: [], children: [{ key: 2, id: null, content: "[[Arrakis]]", properties: [], children: [], types: [] }], types: [] }] } };
   let n = 0;
   const id = () => "m" + String(++n).padStart(5, "0");
@@ -82,6 +82,16 @@
         }
         return o;
       }
+      // Pages, as far as the editor needs.
+      case "append": {
+        const pg = (pages[c.page] ??= { name: c.page, kind: "journal", exists: true, types: [], properties: [], blocks: [] });
+        const key = 100 + ++n;
+        pg.blocks.push({ key, id: null, content: c.content, properties: [], children: [], types: [] });
+        return out({ focus: { block: key, offset: c.content.length }, changed: [c.page] });
+      }
+      case "set_content":
+        for (const pg of Object.values(pages)) for (const bl of pg.blocks) if (bl.key === c.block) bl.content = c.content;
+        return out({ changed: Object.keys(pages) });
       case "remove_elements": {
         const gone = new Set(c.ids);
         b.elements = b.elements.filter((e) => !gone.has(e.id) && !gone.has(e.from) && !gone.has(e.to));
@@ -99,6 +109,14 @@
     page: ({ name }) => pages[name] ?? { name, kind: "page", exists: false, blocks: [], types: [], properties: [] },
     backlinks: () => [],
     recent_graphs: () => [],
+    graph_location: () => ({ dir: "/Users/me/Documents", mobile: !!window.__mockMobile }),
+    create_graph: (a) => (log.push({ cmd: "create_graph", ...a }), null),
+    git_set_token: (a) => (log.push({ cmd: "git_set_token", ...a }), null),
+    clone_graph: (a) => {
+      log.push({ cmd: "clone_graph", ...a });
+      if (a.url.includes("private") && !log.some((c) => c.cmd === "git_set_token")) return Promise.reject("auth:github.com");
+      return null;
+    },
     git_status: () => ({ repo: false, branch: "main", remote: null, files: [], ahead: 0, behind: 0, config: { mode: "manual", interval: 300, idle: 30, commit: "" }, conflicts: [], device: "mac" }),
     find_pages: ({ query }) => ["Dune", "Dark"].filter((p) => p.toLowerCase().startsWith(query.toLowerCase())),
     boards: () => Object.values(boards).map((b) => ({ name: b.name, elements: b.elements.length })),

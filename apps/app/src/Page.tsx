@@ -154,7 +154,7 @@ export function OnBoards(props: { name: string }) {
   return (
     <Show when={boards()?.length}>
       <section class="on-boards">
-        <span class="muted">Есть на бордах:</span>
+        <span class="muted">Есть на досках:</span>
         <For each={boards()}>
           {(b) => <a onClick={() => navigate({ kind: "board", name: b.board, focus: b.elements[0] })}>{b.board}</a>}
         </For>

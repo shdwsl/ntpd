@@ -548,3 +548,65 @@ fn git_sync_merges_and_conflicts_are_resolved_in_one_step() {
     c.undo().unwrap();
     assert_eq!(c.page("Plan").unwrap().blocks.len(), 3);
 }
+
+#[test]
+fn pasted_outline_becomes_blocks() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "pages/P.md", "- start  end\n");
+    let (mut core, _) = Core::open(root).unwrap();
+    let block = core.page("P").unwrap().blocks[0].key;
+    // Caret after "start ": an outline with a nested item, `*` bullets and tabs.
+    let out = core
+        .run(EditCmd::Paste {
+            block,
+            at: 6,
+            end: None,
+            text: "* one\n\t* one.a\n* two\n".into(),
+        })
+        .unwrap();
+    core.save().unwrap();
+    assert_eq!(
+        read(root, "pages/P.md"),
+        "- start one\n  - one.a\n- two end\n"
+    );
+    let last = core.page("P").unwrap().blocks[1].key;
+    assert_eq!(
+        out.focus,
+        Some(Focus {
+            block: last,
+            offset: 3
+        })
+    );
+    core.undo().unwrap();
+    core.save().unwrap();
+    assert_eq!(read(root, "pages/P.md"), "- start  end\n");
+
+    // Paragraphs become blocks; the selection is replaced.
+    core.run(EditCmd::Paste {
+        block,
+        at: 0,
+        end: Some(5),
+        text: "First paragraph\nstill first.\n\nSecond.".into(),
+    })
+    .unwrap();
+    core.save().unwrap();
+    assert_eq!(
+        read(root, "pages/P.md"),
+        "- First paragraph\n  still first.\n- Second.  end\n"
+    );
+
+    // One line: just the text, as it is, in place.
+    core.run(EditCmd::Paste {
+        block,
+        at: 0,
+        end: None,
+        text: "- x".into(),
+    })
+    .unwrap();
+    assert!(
+        core.page("P").unwrap().blocks[0]
+            .content
+            .starts_with("- xFirst")
+    );
+}

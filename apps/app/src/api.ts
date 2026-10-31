@@ -221,6 +221,7 @@ export type EditCmd =
   | { cmd: "append"; page: string; content: string }
   | { cmd: "insert_after"; block: BlockKey; content: string }
   | { cmd: "insert_before"; block: BlockKey; content: string }
+  | { cmd: "paste"; block: BlockKey; at: number; end?: number; text: string }
   | { cmd: "move"; block: BlockKey; target: BlockKey; placement: Placement }
   | { cmd: "split"; block: BlockKey; at: number }
   | { cmd: "indent"; block: BlockKey }
@@ -361,6 +362,8 @@ export const api = {
   undo: () => invoke<Outcome>("undo"),
   redo: () => invoke<Outcome>("redo"),
   recentGraphs: () => invoke<{ path: string; exists: boolean }[]>("recent_graphs"),
+  graphLocation: () => invoke<{ dir: string; mobile: boolean }>("graph_location"),
+  createGraph: (path: string) => invoke<void>("create_graph", { path }),
   forgetGraph: (path: string) => invoke<void>("forget_graph", { path }),
   cloneGraph: (url: string, path: string) => invoke<void>("clone_graph", { url, path }),
   gitStatus: () => invoke<GitStatus>("git_status"),

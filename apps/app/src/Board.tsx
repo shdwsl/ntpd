@@ -1204,7 +1204,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       <canvas ref={wet} class="board-wet" />
 
       <div class="board-ui board-title">
-        <a onClick={() => navigate({ kind: "boards" })}>Борды</a> / {props.name}
+        <a onClick={() => navigate({ kind: "boards" })}>Доски</a> / {props.name}
       </div>
       <div class="board-ui board-toolbar">
         <For each={TOOLS}>
@@ -1266,7 +1266,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
             </For>
             <Show when={native() || matchMedia("(pointer: coarse)").matches}>
               <span class="sep" />
-              <button class="text-button" classList={{ active: fingerDraws() }} title="Рисовать пальцем (иначе палец двигает борду)" onClick={() => setInk({ ...ink(), finger: !fingerDraws() })}>
+              <button class="text-button" classList={{ active: fingerDraws() }} title="Рисовать пальцем (иначе палец двигает доску)" onClick={() => setInk({ ...ink(), finger: !fingerDraws() })}>
                 Пальцем
               </button>
             </Show>
@@ -1312,10 +1312,10 @@ export function BoardScreen(props: { name: string; focus?: string }) {
                   when={savingName() !== null}
                   fallback={
                     <>
-                      <button class="text-button" title="Карточка станет страницей, а на борде — ссылкой на неё" onClick={() => setSavingName(firstLine(e().text ?? ""))}>
+                      <button class="text-button" title="Карточка станет страницей, а на доске — ссылкой на неё" onClick={() => setSavingName(firstLine(e().text ?? ""))}>
                         В граф: страницей
                       </button>
-                      <button class="text-button" title="Карточка станет блоком в сегодняшнем журнале, а на борде — ссылкой на него" onClick={() => void saveCard(true)}>
+                      <button class="text-button" title="Карточка станет блоком в сегодняшнем журнале, а на доске — ссылкой на него" onClick={() => void saveCard(true)}>
                         блоком в журнал
                       </button>
                     </>
@@ -1450,10 +1450,10 @@ export function BoardList() {
   };
   return (
     <article class="page">
-      <h1 class="title">Борды</h1>
+      <h1 class="title">Доски</h1>
       <input
         class="filter"
-        placeholder="Фильтр или имя новой борды"
+        placeholder="Фильтр или имя новой доски"
         value={filter()}
         onInput={(e) => setFilter(e.currentTarget.value)}
         onKeyDown={(e) => e.key === "Enter" && shown().length === 0 && void create()}
@@ -1464,7 +1464,7 @@ export function BoardList() {
             <li class="board-row">
               <a onClick={() => navigate({ kind: "board", name: b.name })}>{b.name}</a>
               <span class="muted">{b.elements}</span>
-              <button class="text-button danger" title={`Удалить борду (отменить — ${shortcut("Z")})`} onClick={() => void del(b.name)}>
+              <button class="text-button danger" title={`Удалить доску (отменить — ${shortcut("Z")})`} onClick={() => void del(b.name)}>
                 {deleting() === b.name ? "Удалить?" : "×"}
               </button>
             </li>
@@ -1472,10 +1472,10 @@ export function BoardList() {
         </For>
       </ul>
       <Show when={filter().trim() && shown().length === 0}>
-        <button onClick={() => void create()}>Создать борду «{filter().trim()}»</button>
+        <button onClick={() => void create()}>Создать доску «{filter().trim()}»</button>
       </Show>
       <Show when={!filter().trim() && boards()?.length === 0}>
-        <p class="muted">Борда — полотно для размышлений: карточки, стикеры, фигуры, стрелки и страницы графа. Хранится в boards/*.board, в граф ничего не пишет.</p>
+        <p class="muted">Доска — полотно для размышлений: карточки, стикеры, фигуры, стрелки и страницы графа. Хранится в boards/*.board, в граф ничего не пишет.</p>
       </Show>
     </article>
   );
