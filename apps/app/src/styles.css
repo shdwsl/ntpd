@@ -2079,3 +2079,34 @@ main.board-pane {
   margin: 24px 0 0;
   font-size: 14px;
 }
+
+/* Touch screens (iPad): fingers need bigger targets; keep clear of the home indicator. */
+@media (pointer: coarse) {
+  .board-ui .icon-button {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .board-ui .text-button {
+    padding: 8px 12px;
+  }
+  .board-inkbar .swatch,
+  .board-selbar .swatch {
+    width: 28px;
+    height: 28px;
+  }
+  .board-handle {
+    width: calc(20px / var(--z));
+    height: calc(20px / var(--z));
+  }
+  .board-toolbar {
+    bottom: calc(16px + env(safe-area-inset-bottom));
+  }
+  /* The toolbar is wide with finger-sized buttons; zoom is mostly a pinch here anyway. */
+  .board-zoom {
+    top: 12px;
+    bottom: auto;
+  }
+  .board-inkbar {
+    bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+}

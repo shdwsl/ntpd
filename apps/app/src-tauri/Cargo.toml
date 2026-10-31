@@ -17,6 +17,8 @@ ntpd-api = { path = "../../../crates/api" }
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
+# Native wet ink on iOS; nothing elsewhere.
+tauri-plugin-ink = { path = "../plugins/ink" }
 serde.workspace = true
 serde_json.workspace = true
 

@@ -17,6 +17,11 @@ serde = { workspace = true, features = ["derive"] }
 thiserror = "2"
 toml = "0.9"
 
+# libgit2 uses the system TLS on macOS and Windows; elsewhere OpenSSL, which iOS and Android don't
+# ship, so it's built from source there.
+[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
+git2 = { version = "0.20", features = ["vendored-openssl"] }
+
 [dev-dependencies]
 git2 = "0.20"
 tempfile = "3.27.0"

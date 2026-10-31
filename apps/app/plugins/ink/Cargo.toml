@@ -1,0 +1,12 @@
+[package]
+name = "tauri-plugin-ink"
+version.workspace = true
+edition.workspace = true
+description = "Native wet-ink layer over the webview for the board (iOS; a no-op elsewhere)"
+links = "tauri-plugin-ink"
+
+[dependencies]
+tauri = "2"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }

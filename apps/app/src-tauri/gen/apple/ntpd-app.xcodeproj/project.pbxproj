@@ -1,0 +1,464 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0EE1070E7F224AD9C1E5FFEB /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 69B29E890DD8F950219A9AE1 /* UIKit.framework */; };
+		14E9D855D56FDB0BC7035C4E /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 995348916FCD734681FDEAE0 /* Security.framework */; };
+		1949B63F89E12DEA56EFCE74 /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3FE3AE0722EF51ECCB28BE66 /* QuartzCore.framework */; };
+		33874B55E654169FC88E1BA1 /* assets in Resources */ = {isa = PBXBuildFile; fileRef = 6F2703117DEC341B930BA532 /* assets */; };
+		7C1DACAD30B6A15BEC9D398E /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 15104D0444010639E17AAF7F /* LaunchScreen.storyboard */; };
+		9A88C9E6E505DE4749BF61ED /* libapp.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 9255201193012C42313D01C5 /* libapp.a */; };
+		BCD4F1DFED743C272D8CD603 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C85C3CEC93ABE8C0B2BADEF8 /* Metal.framework */; };
+		BE833CB02060E783B89EC36D /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7C6E208818B6FAF6796F15AF /* MetalKit.framework */; };
+		C67BB7E1FE840EA2231B5F32 /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8F405A8CDA348B2C54DCBAA2 /* WebKit.framework */; };
+		CB0221D344FC21F3CE82CDA5 /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8DFF1F4C2652FB8E5810498C /* CoreGraphics.framework */; };
+		E34C95D4E718D4501A28FFCA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 51CB3E0C4DEF3375F39C4A9D /* Assets.xcassets */; };
+		FAF63FC16C293DD3D5AC5CF6 /* main.mm in Sources */ = {isa = PBXBuildFile; fileRef = 9713A54E48466BEED8600EC9 /* main.mm */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		1289FE0E2CEDC1C4FA882499 /* lib.rs */ = {isa = PBXFileReference; path = lib.rs; sourceTree = "<group>"; };
+		15104D0444010639E17AAF7F /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
+		16F889B4E48BB96E80C26729 /* main.rs */ = {isa = PBXFileReference; path = main.rs; sourceTree = "<group>"; };
+		314D23D73604DF0B53FA986B /* bindings.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bindings.h; sourceTree = "<group>"; };
+		3FE3AE0722EF51ECCB28BE66 /* QuartzCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QuartzCore.framework; path = System/Library/Frameworks/QuartzCore.framework; sourceTree = SDKROOT; };
+		4C1D7D7901B265273A6B703C /* appearance.rs */ = {isa = PBXFileReference; path = appearance.rs; sourceTree = "<group>"; };
+		4C85FC2FE78B229645A86A81 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		51CB3E0C4DEF3375F39C4A9D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		620827411514919F2B357D92 /* ntpd-app_iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "ntpd-app_iOS.entitlements"; sourceTree = "<group>"; };
+		69B29E890DD8F950219A9AE1 /* UIKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UIKit.framework; path = System/Library/Frameworks/UIKit.framework; sourceTree = SDKROOT; };
+		6F2703117DEC341B930BA532 /* assets */ = {isa = PBXFileReference; lastKnownFileType = folder; path = assets; sourceTree = SOURCE_ROOT; };
+		7C6E208818B6FAF6796F15AF /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
+		8DFF1F4C2652FB8E5810498C /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
+		8F405A8CDA348B2C54DCBAA2 /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
+		9255201193012C42313D01C5 /* libapp.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libapp.a; sourceTree = "<group>"; };
+		9713A54E48466BEED8600EC9 /* main.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = main.mm; sourceTree = "<group>"; };
+		995348916FCD734681FDEAE0 /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
+		A2D913C5DB80290341A1FCB9 /* ntpd-app_iOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "ntpd-app_iOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		A93C4B3A9966F2926B006778 /* git.rs */ = {isa = PBXFileReference; path = git.rs; sourceTree = "<group>"; };
+		C85C3CEC93ABE8C0B2BADEF8 /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		DCCDEF56FC4E0D6A7EDEAF6E /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9A88C9E6E505DE4749BF61ED /* libapp.a in Frameworks */,
+				CB0221D344FC21F3CE82CDA5 /* CoreGraphics.framework in Frameworks */,
+				BCD4F1DFED743C272D8CD603 /* Metal.framework in Frameworks */,
+				BE833CB02060E783B89EC36D /* MetalKit.framework in Frameworks */,
+				1949B63F89E12DEA56EFCE74 /* QuartzCore.framework in Frameworks */,
+				14E9D855D56FDB0BC7035C4E /* Security.framework in Frameworks */,
+				0EE1070E7F224AD9C1E5FFEB /* UIKit.framework in Frameworks */,
+				C67BB7E1FE840EA2231B5F32 /* WebKit.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		2333C532D2159F9F63F481ED /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				8DFF1F4C2652FB8E5810498C /* CoreGraphics.framework */,
+				9255201193012C42313D01C5 /* libapp.a */,
+				C85C3CEC93ABE8C0B2BADEF8 /* Metal.framework */,
+				7C6E208818B6FAF6796F15AF /* MetalKit.framework */,
+				3FE3AE0722EF51ECCB28BE66 /* QuartzCore.framework */,
+				995348916FCD734681FDEAE0 /* Security.framework */,
+				69B29E890DD8F950219A9AE1 /* UIKit.framework */,
+				8F405A8CDA348B2C54DCBAA2 /* WebKit.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		37A036EF46B2D574ED92AD2B /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				BF1FCFF77E19B1C47FA76415 /* ntpd-app */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		5B4AEFDA190E5F8F9CC8300B /* bindings */ = {
+			isa = PBXGroup;
+			children = (
+				314D23D73604DF0B53FA986B /* bindings.h */,
+			);
+			path = bindings;
+			sourceTree = "<group>";
+		};
+		7F99ADB61FACBE4ACB810C6F /* Externals */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = Externals;
+			sourceTree = "<group>";
+		};
+		7FACD136687861AA284A0C0D /* ntpd-app_iOS */ = {
+			isa = PBXGroup;
+			children = (
+				4C85FC2FE78B229645A86A81 /* Info.plist */,
+				620827411514919F2B357D92 /* ntpd-app_iOS.entitlements */,
+			);
+			path = "ntpd-app_iOS";
+			sourceTree = "<group>";
+		};
+		AA7694FC09E321D16A06BD95 /* src */ = {
+			isa = PBXGroup;
+			children = (
+				4C1D7D7901B265273A6B703C /* appearance.rs */,
+				A93C4B3A9966F2926B006778 /* git.rs */,
+				1289FE0E2CEDC1C4FA882499 /* lib.rs */,
+				16F889B4E48BB96E80C26729 /* main.rs */,
+			);
+			name = src;
+			path = ../../src;
+			sourceTree = "<group>";
+		};
+		B6A0E62E2250CDF4A4B6B606 = {
+			isa = PBXGroup;
+			children = (
+				6F2703117DEC341B930BA532 /* assets */,
+				51CB3E0C4DEF3375F39C4A9D /* Assets.xcassets */,
+				15104D0444010639E17AAF7F /* LaunchScreen.storyboard */,
+				7F99ADB61FACBE4ACB810C6F /* Externals */,
+				7FACD136687861AA284A0C0D /* ntpd-app_iOS */,
+				37A036EF46B2D574ED92AD2B /* Sources */,
+				AA7694FC09E321D16A06BD95 /* src */,
+				2333C532D2159F9F63F481ED /* Frameworks */,
+				BD94BB4B82E82F4DBB15D2F4 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		BD94BB4B82E82F4DBB15D2F4 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A2D913C5DB80290341A1FCB9 /* ntpd-app_iOS.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		BF1FCFF77E19B1C47FA76415 /* ntpd-app */ = {
+			isa = PBXGroup;
+			children = (
+				9713A54E48466BEED8600EC9 /* main.mm */,
+				5B4AEFDA190E5F8F9CC8300B /* bindings */,
+			);
+			path = "ntpd-app";
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		F2FE18F53A24DA9015667CC3 /* ntpd-app_iOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E13774F14CDAE6B85A71ED45 /* Build configuration list for PBXNativeTarget "ntpd-app_iOS" */;
+			buildPhases = (
+				CA352F04154281331D8BB81F /* Build Rust Code */,
+				504CD5EB847FEA3F59A08923 /* Sources */,
+				C0BDD2C5398B6AAEF8F4B3F7 /* Resources */,
+				DCCDEF56FC4E0D6A7EDEAF6E /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "ntpd-app_iOS";
+			packageProductDependencies = (
+			);
+			productName = "ntpd-app_iOS";
+			productReference = A2D913C5DB80290341A1FCB9 /* ntpd-app_iOS.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		74E051BCFCC24B9E41D8497D /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+				};
+			};
+			buildConfigurationList = 9017B15B173F2D177F2B7551 /* Build configuration list for PBXProject "ntpd-app" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = B6A0E62E2250CDF4A4B6B606;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = BD94BB4B82E82F4DBB15D2F4 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				F2FE18F53A24DA9015667CC3 /* ntpd-app_iOS */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		C0BDD2C5398B6AAEF8F4B3F7 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E34C95D4E718D4501A28FFCA /* Assets.xcassets in Resources */,
+				7C1DACAD30B6A15BEC9D398E /* LaunchScreen.storyboard in Resources */,
+				33874B55E654169FC88E1BA1 /* assets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		CA352F04154281331D8BB81F /* Build Rust Code */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build Rust Code";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(SRCROOT)/Externals/x86_64/${CONFIGURATION}/libapp.a",
+				"$(SRCROOT)/Externals/arm64/${CONFIGURATION}/libapp.a",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "npm run -- tauri ios xcode-script -v --platform \"${PLATFORM_DISPLAY_NAME:?}\" --sdk-root \"${SDKROOT:?}\" --framework-search-paths \"${FRAMEWORK_SEARCH_PATHS:?}\" --header-search-paths \"${HEADER_SEARCH_PATHS:?}\" --gcc-preprocessor-definitions \"${GCC_PREPROCESSOR_DEFINITIONS:-}\" --configuration \"${CONFIGURATION:?}\" ${FORCE_COLOR} ${ARCHS:?}\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		504CD5EB847FEA3F59A08923 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FAF63FC16C293DD3D5AC5CF6 /* main.mm in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		55F7A4C54463996F5E0ADFED /* debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = debug;
+		};
+		C8042AE51E8442F8DF09B8E6 /* debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
+				ARCHS = (
+					arm64,
+				);
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = "ntpd-app_iOS/ntpd-app_iOS.entitlements";
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				ENABLE_BITCODE = NO;
+				"EXCLUDED_ARCHS[sdk=iphoneos*]" = x86_64;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\".\"",
+				);
+				INFOPLIST_FILE = "ntpd-app_iOS/Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"LIBRARY_SEARCH_PATHS[arch=arm64]" = "$(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
+				"LIBRARY_SEARCH_PATHS[arch=x86_64]" = "$(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = dev.ntpd.app;
+				PRODUCT_NAME = ntpd;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALID_ARCHS = arm64;
+			};
+			name = debug;
+		};
+		ECE82FA2EC6E9B5FD1297EC7 /* release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
+				ARCHS = (
+					arm64,
+				);
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = "ntpd-app_iOS/ntpd-app_iOS.entitlements";
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				ENABLE_BITCODE = NO;
+				"EXCLUDED_ARCHS[sdk=iphoneos*]" = x86_64;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\".\"",
+				);
+				INFOPLIST_FILE = "ntpd-app_iOS/Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"LIBRARY_SEARCH_PATHS[arch=arm64]" = "$(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
+				"LIBRARY_SEARCH_PATHS[arch=x86_64]" = "$(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = dev.ntpd.app;
+				PRODUCT_NAME = ntpd;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALID_ARCHS = arm64;
+			};
+			name = release;
+		};
+		FD6D63D75A12C3013ED13240 /* release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		9017B15B173F2D177F2B7551 /* Build configuration list for PBXProject "ntpd-app" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				55F7A4C54463996F5E0ADFED /* debug */,
+				FD6D63D75A12C3013ED13240 /* release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = debug;
+		};
+		E13774F14CDAE6B85A71ED45 /* Build configuration list for PBXNativeTarget "ntpd-app_iOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C8042AE51E8442F8DF09B8E6 /* debug */,
+				ECE82FA2EC6E9B5FD1297EC7 /* release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 74E051BCFCC24B9E41D8497D /* Project object */;
+}

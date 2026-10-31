@@ -6,17 +6,36 @@
 // Ink (pen, marker, eraser, lasso) is a third layer over both: dry strokes are SVG paths of the
 // outlines the core computed; the stroke being drawn is painted on a low-latency canvas
 // (coalesced and predicted pointer events) and stays there until the core's version arrives.
-// Holding the pen still at the end of a stroke snaps it to a line or shape.
+// Holding the pen still at the end of a stroke snaps it to a line or shape. On iPad the Pencil
+// draws in a native layer over the webview (plugins/ink) and hands finished strokes here.
 //
-// Pan: drag empty space with the hand tool, Space or the middle button; two-finger scroll.
-// Zoom: pinch (Safari/WKWebView sends gesture events, Chromium ctrl+wheel), mod+wheel, mod+=/-/0.
+// Pan: drag empty space with the hand tool, Space or the middle button; two-finger scroll; a finger
+// while drawing with a Pencil. Zoom: trackpad pinch (WebKit sends gesture events, Chromium
+// ctrl+wheel), two fingers on a touch screen, mod+wheel, mod+=/-/0.
 
 import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { api, type BoardElement, type BoardView, type EditCmd, type InkPoint, type InkTool, type StrokeView } from "./api";
 import { BoardItem, isTextual } from "./BoardItem";
 import { clickLink } from "./html";
 import { TOOL_ICONS } from "./icons";
-import { INK, loadSettings, MARKER_COLORS, outlinePath, PEN_COLORS, pointInPolygon, sample, saveSettings, SIZES, strokeHit, strokeInLasso, wetOutline } from "./ink";
+import {
+  INK,
+  loadSettings,
+  MARKER_COLORS,
+  nativeInk,
+  type NativeInk,
+  opacity,
+  outlinePath,
+  PEN_COLORS,
+  type PencilGesture,
+  pointInPolygon,
+  sample,
+  saveSettings,
+  SIZES,
+  strokeHit,
+  strokeInLasso,
+  wetOutline,
+} from "./ink";
 import { mod, shortcut } from "./platform";
 import { exec, graphRoot, navigate, refresh, setError, version } from "./state";
 
@@ -128,7 +147,8 @@ type Drag =
   | { kind: "ink"; tool: InkTool; color: string; size: number; points: InkPoint[]; predicted: InkPoint[]; snapped: boolean; hold?: number; still: Pt }
   | { kind: "erase"; path: [number, number][]; hits: Set<string>; partial: boolean }
   | { kind: "lasso"; points: number[] }
-  | { kind: "inkmove"; start: Pt; box: Box; scale: boolean; moved: boolean };
+  | { kind: "inkmove"; start: Pt; box: Box; scale: boolean; moved: boolean }
+  | { kind: "pinch"; ids: [number, number]; dist: number; mid: Pt; cam: Camera };
 
 /** Lasso move/scale in progress: `p' = origin + (p - origin) * scale + (dx, dy)`. */
 type InkXf = { ids: Set<string>; dx: number; dy: number; scale: number; origin: Pt };
@@ -187,9 +207,17 @@ export function BoardScreen(props: { name: string; focus?: string }) {
   /** Strokes the eraser is about to take (whole-stroke mode), shown faded. */
   const [erasing, setErasing] = createSignal<Set<string>>(new Set());
   /** Finished strokes still on the wet canvas until the core's version is in the view. */
-  const pending: { tool: InkTool; color: string; outline: number[]; id?: string; failed?: boolean }[] = [];
+  const pending: { tool: InkTool; color: string; outline: number[]; id?: string; failed?: boolean; native?: number }[] = [];
   /** A pen was seen: fingers pan instead of drawing (palm rejection proper is native, on iPad). */
   let sawPen = false;
+  /** Fingers on the screen, for two-finger pinch. */
+  const touches = new Map<number, Pt>();
+  const [native, setNative] = createSignal<NativeInk | null>(null);
+  /** Do fingers draw? Not when a Pencil is around, unless asked to. */
+  const fingerDraws = () => ink().finger ?? (native() ? !native()!.pencilOnly : !sawPen);
+  /** The tool before the current one, for the Pencil's "switch to previous". */
+  let prevTool: Tool = "pen";
+  createEffect(on(tool, (_t, prev) => prev && (prevTool = prev)));
   createEffect(
     on(
       () => view.latest,
@@ -318,7 +346,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     ctx.setTransform(dpr * c.z, 0, 0, dpr * c.z, dpr * c.x, dpr * c.y);
     const inkColor = getComputedStyle(container).getPropertyValue("--ink").trim() || "#1d1d1f";
     const fill = (tool: InkTool, color: string, outline: number[]) => {
-      ctx.globalAlpha = tool === "marker" ? 0.45 : 1;
+      ctx.globalAlpha = opacity(tool);
       ctx.fillStyle = color === INK ? inkColor : color;
       ctx.fill(new Path2D(outlinePath(outline)));
     };
@@ -338,9 +366,73 @@ export function BoardScreen(props: { name: string; focus?: string }) {
 
   function prunePending() {
     const have = strokeById();
-    for (let i = pending.length - 1; i >= 0; i--) if (pending[i].failed || (pending[i].id && have.has(pending[i].id!))) pending.splice(i, 1);
+    for (let i = pending.length - 1; i >= 0; i--) {
+      const p = pending[i];
+      if (!p.failed && !(p.id && have.has(p.id))) continue;
+      pending.splice(i, 1);
+      if (p.native !== undefined) void native()?.committed(p.native);
+    }
     repaint();
   }
+
+  /** A Pencil stroke from the native layer, which keeps showing it until it's drawn here. */
+  async function commitNative(id: number, t: InkTool, points: InkPoint[]) {
+    const { color, size } = ink()[t];
+    const p: (typeof pending)[number] = { tool: t, color, outline: [], native: id };
+    pending.push(p);
+    const out = points.length ? await exec({ cmd: "add_stroke", board: board(), stroke: { tool: t, color, size, points } }) : null;
+    if (out) p.id = out.elements[0];
+    else p.failed = true;
+    prunePending();
+  }
+
+  function onPencil(g: PencilGesture) {
+    const t = tool();
+    if (g.action === "switchEraser") setTool(t === "eraser" ? (isInkTool(prevTool) ? prevTool : "pen") : "eraser");
+    else if (g.action === "switchPrevious") setTool(prevTool);
+    // Palettes: the drawing tools have theirs on screen; from another tool, back to drawing.
+    else if (g.action.startsWith("show") && !isInkTool(t)) setTool(isInkTool(prevTool) ? prevTool : "pen");
+  }
+
+  onMount(async () => {
+    const n = await nativeInk();
+    if (!n) return;
+    await n.listen((id, t, pts) => void commitNative(id, t, pts), onPencil);
+    setNative(n);
+    onCleanup(() => void n.dispose());
+  });
+  // The Pencil draws natively while a drawing tool is on (and fingers don't draw: then it's all web).
+  const nativeOn = () => !!native() && isInkTool(tool()) && !fingerDraws() && !picking();
+  /** Toolbars over the board, where the Pencil taps instead of drawing. */
+  const syncNativeArea = () => {
+    const n = native();
+    if (!n) return;
+    if (!nativeOn()) return void n.enable(false);
+    const ui = [...container.querySelectorAll<HTMLElement>(".board-ui")].map((el) => el.getBoundingClientRect());
+    void n.enable(true, container.getBoundingClientRect(), ui);
+  };
+  createEffect(on([nativeOn, tool], () => requestAnimationFrame(syncNativeArea)));
+  onMount(() => {
+    const ro = new ResizeObserver(() => syncNativeArea());
+    ro.observe(container);
+    onCleanup(() => ro.disconnect());
+  });
+  createEffect(() => {
+    const n = native();
+    const t = tool();
+    if (!n || !isInkTool(t)) return;
+    const { color, size } = ink()[t];
+    // Theme changes are rare; the colour is resolved when the tool changes.
+    const ink0 = getComputedStyle(container).getPropertyValue("--ink").trim() || "#1d1d1f";
+    void n.setTool(t, color === INK ? ink0 : color, size);
+  });
+  createEffect(() => {
+    const n = native();
+    const c = cam();
+    if (!n) return;
+    const r = container.getBoundingClientRect();
+    n.setCamera(c.x + r.left, c.y + r.top, c.z);
+  });
 
   async function commitStroke(d: Extract<Drag, { kind: "ink" }>) {
     clearTimeout(d.hold);
@@ -494,7 +586,12 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     const p = toWorld(e.clientX, e.clientY);
     const t = tool();
     if (e.pointerType === "pen") sawPen = true;
-    const fingerPan = e.pointerType === "touch" && sawPen && (isInkTool(t) || t === "eraser" || t === "lasso");
+    if (e.pointerType === "touch") {
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touches.size === 2) return startPinch(e);
+      if (touches.size > 2) return;
+    }
+    const fingerPan = e.pointerType === "touch" && (native() || sawPen) && !fingerDraws() && (isInkTool(t) || t === "eraser" || t === "lasso");
     if (e.button === 1 || t === "hand" || space || fingerPan) {
       e.preventDefault();
       start(e, { kind: "pan", start: { x: e.clientX, y: e.clientY }, cam: cam() });
@@ -570,9 +667,30 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     start(e, { kind: "create", tool: t, start: p, now: p });
   }
 
+  function capture(e: PointerEvent) {
+    try {
+      container.setPointerCapture(e.pointerId);
+    } catch {
+      // A pointer already gone (or a synthetic one): moves still come while it's over the board.
+    }
+  }
+
   function start(e: PointerEvent, d: Drag) {
-    container.setPointerCapture(e.pointerId);
+    capture(e);
     setDrag(d);
+  }
+
+  /** A second finger: whatever the first one started is dropped, the two pinch and pan. */
+  function startPinch(e: PointerEvent) {
+    const d = drag();
+    if (d?.kind === "ink") clearTimeout(d.hold);
+    setDraft(new Map());
+    setInkXf(null);
+    setErasing(new Set<string>());
+    const [a, b] = [...touches.entries()];
+    capture(e);
+    setDrag({ kind: "pinch", ids: [a[0], b[0]], dist: Math.hypot(a[1].x - b[1].x, a[1].y - b[1].y) || 1, mid: { x: (a[1].x + b[1].x) / 2, y: (a[1].y + b[1].y) / 2 }, cam: cam() });
+    repaint();
   }
 
   /** The eraser moved to `p`: what it passes over (sampled finer than its radius). */
@@ -594,8 +712,22 @@ export function BoardScreen(props: { name: string; focus?: string }) {
   }
 
   function onPointerMove(e: PointerEvent) {
+    if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const d = drag();
     if (!d) return;
+    if (d.kind === "pinch") {
+      const a = touches.get(d.ids[0]);
+      const b = touches.get(d.ids[1]);
+      if (!a || !b) return;
+      const r = container.getBoundingClientRect();
+      const z = Math.min(4, Math.max(0.1, (d.cam.z * Math.hypot(a.x - b.x, a.y - b.y)) / d.dist));
+      const mid = { x: (a.x + b.x) / 2 - r.left, y: (a.y + b.y) / 2 - r.top };
+      // The board point under the starting midpoint follows the fingers' midpoint.
+      const wx = (d.mid.x - r.left - d.cam.x) / d.cam.z;
+      const wy = (d.mid.y - r.top - d.cam.y) / d.cam.z;
+      setCam({ x: mid.x - wx * z, y: mid.y - wy * z, z });
+      return;
+    }
     if (d.kind === "ink") {
       if (d.snapped) return;
       const r = container.getBoundingClientRect();
@@ -690,8 +822,11 @@ export function BoardScreen(props: { name: string; focus?: string }) {
   }
 
   async function onPointerUp(e: PointerEvent) {
+    touches.delete(e.pointerId);
     const d = drag();
     if (!d) return;
+    // Pinching ends with the first finger up; the other one does nothing until lifted.
+    if (d.kind === "pinch" && touches.size) return void setDrag(null);
     setDrag(null);
     if (container.hasPointerCapture(e.pointerId)) container.releasePointerCapture(e.pointerId);
     switch (d.kind) {
@@ -796,6 +931,8 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     };
     const gchange = (e: Event) => {
       e.preventDefault();
+      // On a touch screen two fingers are handled as pointers (startPinch).
+      if (touches.size) return;
       const g = e as Event & { scale: number; clientX: number; clientY: number };
       zoomAt(g.scale / lastScale, g.clientX, g.clientY);
       lastScale = g.scale;
@@ -1127,6 +1264,12 @@ export function BoardScreen(props: { name: string; focus?: string }) {
                 </button>
               )}
             </For>
+            <Show when={native() || matchMedia("(pointer: coarse)").matches}>
+              <span class="sep" />
+              <button class="text-button" classList={{ active: fingerDraws() }} title="Рисовать пальцем (иначе палец двигает борду)" onClick={() => setInk({ ...ink(), finger: !fingerDraws() })}>
+                Пальцем
+              </button>
+            </Show>
           </Show>
         </div>
       </Show>

@@ -135,9 +135,23 @@
     undo: () => (log.push("undo"), out()),
     redo: () => (log.push("redo"), out()),
     "plugin:event|listen": () => 1,
+    // The iPad Pencil layer (plugins/ink), when a test asks for it.
+    ...(window.__mockNativeInk
+      ? {
+          "plugin:ink|available": () => ({ pencilOnly: true }),
+          "plugin:ink|register_listener": ({ event, handler }) => (((window.__inkListeners ??= {})[event] = handler), null),
+          "plugin:ink|remove_listener": () => null,
+          "plugin:ink|set_enabled": (a) => (window.__ink.push(["set_enabled", a]), null),
+          "plugin:ink|set_tool": (a) => (window.__ink.push(["set_tool", a]), null),
+          "plugin:ink|set_camera": (a) => (window.__ink.push(["set_camera", a]), null),
+          "plugin:ink|ink_committed": (a) => (window.__ink.push(["ink_committed", a]), null),
+        }
+      : {}),
     "plugin:event|unlisten": () => null,
   };
   window.__boards = boards;
+  window.__ink = [];
+  window.__inkEvent = (event, payload) => window.__inkListeners[event].onmessage(payload);
   window.__TAURI_INTERNALS__ = {
     invoke: async (cmd, args) => {
       const h = handlers[cmd];

@@ -2,6 +2,7 @@
 // drawn ("wet") is computed here with perfect-freehand using the same presets as
 // crates/api/src/ink.rs, so it doesn't jump when the core's version replaces it.
 
+import { addPluginListener, invoke, type PluginListener } from "@tauri-apps/api/core";
 import { getStroke, type StrokeOptions } from "perfect-freehand";
 import type { InkPoint, InkTool, StrokeView } from "./api";
 
@@ -18,12 +19,14 @@ export interface InkSettings {
   marker: { color: string; size: number };
   /** The eraser takes only what it touched instead of whole strokes. */
   partial: boolean;
+  /** Fingers draw (with a Pencil around they pan); `null` — as the system says (iPad). */
+  finger: boolean | null;
 }
 
 const SETTINGS_KEY = "ink-settings";
 
 export function loadSettings(): InkSettings {
-  const d: InkSettings = { pen: { color: INK, size: 4 }, marker: { color: MARKER_COLORS[0], size: 20 }, partial: false };
+  const d: InkSettings = { pen: { color: INK, size: 4 }, marker: { color: MARKER_COLORS[0], size: 20 }, partial: false, finger: null };
   try {
     const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "null");
     if (s?.pen && s?.marker) return { ...d, ...s };
@@ -41,18 +44,24 @@ export function saveSettings(s: InkSettings) {
   }
 }
 
-/** Mirrors `ink::options` in crates/api (tilt widening is approximated by the size). */
-function options(tool: InkTool, size: number, pressure: boolean, last: boolean): StrokeOptions {
-  const base = { size, smoothing: 0.5, simulatePressure: !pressure, last };
-  return tool === "pen" ? { ...base, thinning: 0.6, streamline: 0.3 } : { ...base, thinning: 0, streamline: 0.4, simulatePressure: false };
+/** Mirrors `ink::options` in crates/api. */
+function preset(tool: InkTool, size: number, pressure: boolean) {
+  const base = { size, smoothing: 0.5, simulatePressure: !pressure, tiltWidth: 0 };
+  return tool === "pen" ? { ...base, thinning: 0.6, streamline: 0.3 } : { ...base, thinning: 0, streamline: 0.4, simulatePressure: false, tiltWidth: 1.5 };
 }
 
-/** Outline of a stroke being drawn, `[x0, y0, x1, y1, …]`. */
+/** Marker strokes are translucent (`.ink-marker` in styles.css). */
+export const opacity = (tool: InkTool) => (tool === "marker" ? 0.45 : 1);
+
+/** Outline of a stroke being drawn, `[x0, y0, x1, y1, …]` (perfect-freehand in JS has no tilt:
+ * the marker's widening is approximated by its size). */
 export function wetOutline(tool: InkTool, size: number, points: InkPoint[], last = false): number[] {
   const pressure = points.some((p) => p[2] >= 0);
-  const tilt = tool === "marker" ? points.reduce((s, p) => s + p[3], 0) / (points.length || 1) : 0;
+  const { tiltWidth, ...o } = preset(tool, size, pressure);
+  const tilt = points.reduce((s, p) => s + p[3], 0) / (points.length || 1);
   const input = points.map((p) => [p[0], p[1], p[2] >= 0 ? p[2] : 0.5]);
-  return getStroke(input, options(tool, size * (1 + 1.5 * tilt), pressure, last)).flat();
+  const options: StrokeOptions = { ...o, size: size * (1 + tiltWidth * tilt), last };
+  return getStroke(input, options).flat();
 }
 
 /** SVG path of a closed outline, smoothed through midpoints (perfect-freehand's way). */
@@ -111,4 +120,83 @@ export function strokeInLasso(s: StrokeView, lasso: number[]): boolean {
   let inside = 0;
   for (let i = 0; i < o.length; i += 2) if (pointInPolygon(o[i], o[i + 1], lasso)) inside++;
   return inside * 2 > o.length / 2;
+}
+
+// --- native wet ink (iOS: apps/app/plugins/ink) ---
+
+export type PencilGesture = { gesture: "tap" | "squeeze"; action: string };
+
+type StrokeEnded = { id: number; tool: InkTool; points: number[] };
+
+const nextFrame = () => new Promise((r) => requestAnimationFrame(r));
+
+/** The Pencil layer over the webview, or `null` where there is none (desktop, browser). */
+export async function nativeInk(): Promise<NativeInk | null> {
+  try {
+    const info = await invoke<{ pencilOnly: boolean }>("plugin:ink|available");
+    return new NativeInk(info.pencilOnly);
+  } catch {
+    return null;
+  }
+}
+
+/** While a drawing tool is active the Pencil draws natively; finished strokes come here. */
+export class NativeInk {
+  private listeners: PluginListener[] = [];
+  private cameraBusy = false;
+  private nextCamera: { x: number; y: number; scale: number } | null = null;
+
+  constructor(readonly pencilOnly: boolean) {}
+
+  async listen(onStroke: (id: number, tool: InkTool, points: InkPoint[]) => void, onPencil: (g: PencilGesture) => void) {
+    this.listeners = await Promise.all([
+      addPluginListener<StrokeEnded>("ink", "strokeEnded", (e) => {
+        const pts: InkPoint[] = [];
+        for (let i = 0; i + 3 < e.points.length; i += 4) pts.push([e.points[i], e.points[i + 1], e.points[i + 2], e.points[i + 3]]);
+        onStroke(e.id, e.tool, pts);
+      }),
+      addPluginListener<PencilGesture>("ink", "pencil", onPencil),
+    ]);
+  }
+
+  async dispose() {
+    await this.enable(false);
+    await Promise.all(this.listeners.map((l) => l.unregister()));
+    this.listeners = [];
+  }
+
+  /** `area` — the board on screen; `exclude` — its toolbars (the Pencil taps them). */
+  enable(enabled: boolean, area?: DOMRect, exclude: DOMRect[] = []) {
+    const r = (b: DOMRect) => [b.x, b.y, b.width, b.height];
+    return invoke("plugin:ink|set_enabled", { enabled, area: area && r(area), exclude: exclude.map(r) }).catch(() => {});
+  }
+
+  /** `color` already resolved (no `#000000` "ink": the native layer doesn't know the theme). */
+  setTool(tool: InkTool, color: string, size: number) {
+    return invoke("plugin:ink|set_tool", { tool, color, opacity: opacity(tool), ...preset(tool, size, true) }).catch(() => {});
+  }
+
+  /** In webview points. While a call is in flight only the latest camera is kept. */
+  setCamera(x: number, y: number, scale: number) {
+    if (this.cameraBusy) {
+      this.nextCamera = { x, y, scale };
+      return;
+    }
+    this.cameraBusy = true;
+    invoke("plugin:ink|set_camera", { x, y, scale })
+      .catch(() => {})
+      .finally(() => {
+        this.cameraBusy = false;
+        const c = this.nextCamera;
+        this.nextCamera = null;
+        if (c) this.setCamera(c.x, c.y, c.scale);
+      });
+  }
+
+  /** The dry stroke is drawn: the wet one can go (after it has reached the screen). */
+  async committed(id: number) {
+    await nextFrame();
+    await nextFrame();
+    await invoke("plugin:ink|ink_committed", { id }).catch(() => {});
+  }
 }
