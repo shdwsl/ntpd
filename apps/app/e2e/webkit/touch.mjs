@@ -96,7 +96,7 @@ const cmds = (page) => page.evaluate(() => window.__cmds.filter((c) => c.cmd));
   const c = (await cmds(page)).at(-1);
   check(c.cmd === "add_stroke" && c.stroke.points.length === 3 && c.stroke.points[1][2] === 0.6, "native stroke saved with its pressure");
   check((await lastOf("ink_committed"))?.id === 7, "wet stroke released after the dry one is drawn");
-  check((await page.locator(".board-ink path").count()) === 1, "dry stroke on the board");
+  check((await page.locator(".board-dry").getAttribute("data-strokes")) === "1", "dry stroke on the board");
 
   // Pencil double tap with "switch to eraser" in Settings.
   await page.evaluate(() => window.__inkEvent("pencil", { gesture: "tap", action: "switchEraser" }));

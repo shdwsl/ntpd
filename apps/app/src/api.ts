@@ -174,8 +174,9 @@ export interface StrokeView {
   /** `#rrggbb`; `#000000` is "ink", drawn in the theme's text colour. */
   color: string;
   size: number;
-  /** Filled polygon `[x0, y0, x1, y1, …]` in board units. */
-  outline: number[];
+  /** Filled polygon `[x0, y0, x1, y1, …]` in board units. The app's `board` leaves it out
+   * (`strokeOutlines` gives it once per stroke; a stroke never changes). */
+  outline?: number[];
   /** `[x1, y1, x2, y2]`. */
   bounds: [number, number, number, number];
 }
@@ -344,6 +345,7 @@ export const api = {
   page: (name: string) => invoke<PageView>("page", { name }),
   boards: () => invoke<BoardSummary[]>("boards"),
   board: (name: string) => invoke<BoardView>("board", { name }),
+  strokeOutlines: (board: string, ids: string[]) => invoke<Record<string, number[]>>("stroke_outlines", { board, ids }),
   boardsWith: (page: string) => invoke<OnBoard[]>("boards_with", { page }),
   searchBoards: (query: string, limit = 20) => invoke<BoardHit[]>("search_boards", { query, limit }),
   /** A stroke held still at its end: `[shape, its points]` if it looks like one. */

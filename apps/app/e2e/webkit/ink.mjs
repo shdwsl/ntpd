@@ -28,6 +28,18 @@ async function draw(pts, hold = 0) {
   await page.mouse.up();
   await page.waitForTimeout(150);
 }
+/** Strokes on the dry canvas (the selected and erased ones are SVG over it). */
+const dry = async () => Number(await page.locator(".board-dry").getAttribute("data-strokes"));
+/** The most opaque pixel of the dry canvas around a point of the board: [r, g, b, a]. */
+const inkAt = (x, y) =>
+  page.evaluate(([x, y]) => {
+    const c = document.querySelector(".board-dry");
+    const d = devicePixelRatio;
+    const p = c.getContext("2d").getImageData(Math.round(x * d) - 3, Math.round(y * d) - 3, 7, 7).data;
+    let best = [0, 0, 0, 0];
+    for (let i = 0; i < p.length; i += 4) if (p[i + 3] > best[3]) best = [p[i], p[i + 1], p[i + 2], p[i + 3]];
+    return best;
+  }, [x, y]);
 const wave = (x, y, w = 300) => Array.from({ length: 13 }, (_, i) => [x + (i * w) / 12, y + Math.sin(i / 2) * 25]);
 
 // A card to lasso later along with the ink.
@@ -43,7 +55,8 @@ await draw(wave(200, 200));
 let c = await last();
 check(c.cmd === "add_stroke" && c.stroke.tool === "pen" && c.stroke.points.length > 12, `pen stroke sent (${c.stroke?.points.length} points)`);
 check(c.stroke.points.every((p) => p[2] === -1), "mouse has no pressure (simulated)");
-check((await page.locator(".board-ink path").count()) === 1, "dry stroke drawn from the core's outline");
+check((await dry()) === 1 && (await inkAt(350, 203.5))[3] > 200, "dry stroke painted from the core's outline");
+check((await page.locator(".board-ink path").count()) === 0, "unselected strokes aren't SVG");
 
 // Colour, then the marker.
 await page.locator(".board-inkbar .swatch").nth(1).click();
@@ -54,7 +67,9 @@ await page.keyboard.press("m");
 await draw(wave(200, 440));
 c = await last();
 check(c.stroke.tool === "marker" && c.stroke.size === 20, "M draws with the marker");
-check((await page.locator(".board-ink path.ink-marker").count()) === 1, "marker drawn translucent");
+const mk = await inkAt(350, 443.5);
+check(mk[3] > 80 && mk[3] < 150, `marker drawn translucent (alpha ${mk[3]})`);
+check((await page.evaluate(() => window.__outlinesAsked))?.length === 1, "outlines are fetched only for new strokes");
 
 // Held at the end: snaps to a shape (the mock recognises a line).
 await page.keyboard.press("p");
@@ -82,6 +97,7 @@ check(c.cmd === "erase" && c.partial === true && c.path.length >= 2, "partial er
 await page.keyboard.press("k");
 await draw([[150, 380], [1150, 380], [1150, 720], [150, 720], [150, 390]]);
 check((await page.locator(".board-ink path.selected").count()) >= 1, "lasso selects strokes inside");
+check((await dry()) + (await page.locator(".board-ink path.selected").count()) === (await strokes()).length, "selected strokes leave the tiles for SVG");
 check((await page.locator(".board-el.selected").count()) === 1, "and the card inside");
 check(await page.locator(".board-inkbox").isVisible(), "selection box shown");
 const cardY = (await page.evaluate(() => Object.values(window.__boards)[0].elements))[0].y;
@@ -108,10 +124,41 @@ check(c.cmd === "batch" && c.cmds[0].cmd === "remove_strokes" && c.cmds[1]?.cmd 
 await page.keyboard.press("p");
 await page.locator(".board-inkbar .swatch").first().click();
 await draw(wave(200, 560));
+const light = await inkAt(350, 563.5);
 await page.emulateMedia({ colorScheme: "dark" });
 await page.waitForTimeout(100);
-const fill = await page.locator(".board-ink path").last().evaluate((p) => getComputedStyle(p).fill);
-check(fill !== "rgb(0, 0, 0)" && fill.startsWith("rgb"), `ink is light in the dark theme (${fill})`);
+const darkInk = await inkAt(350, 563.5);
+check(light[0] < 100 && darkInk[0] > 150 && darkInk[3] > 200, `ink is light in the dark theme (${light} → ${darkInk})`);
+
+// Panning moves the tiles with the board.
+await page.mouse.move(...at(600, 100));
+await page.keyboard.down("Space");
+await page.mouse.down();
+await page.mouse.move(...at(640, 160), { steps: 4 });
+await page.mouse.up();
+await page.keyboard.up("Space");
+await page.waitForTimeout(150);
+check((await inkAt(390, 623.5))[3] > 200 && (await inkAt(350, 563.5))[3] < 50, "the dry ink pans with the board");
+
+// Zoomed out and back: tiles of other zoom buckets, then the old ones again.
+const camera = async () => {
+  const st = await page.locator(".board-world").getAttribute("style");
+  const [x, y] = st.match(/translate\(([-\d.]+)px, ([-\d.]+)px\)/).slice(1).map(Number);
+  return { x, y, z: Number(st.match(/scale\(([\d.]+)\)/)[1]) };
+};
+const worldAt = async (wx, wy) => {
+  const c = await camera();
+  return inkAt(c.x + wx * c.z, c.y + wy * c.z);
+};
+const w0 = (await camera());
+const wp = [(390 - w0.x) / w0.z, (623.5 - w0.y) / w0.z];
+for (const k of ["Meta+Minus", "Meta+Minus", "Meta+Minus"]) await page.keyboard.press(k);
+await page.waitForTimeout(200);
+const zOut = (await camera()).z;
+check(zOut < 0.6 && (await worldAt(...wp))[3] > 100, `the ink is there zoomed out (×${zOut.toFixed(2)})`);
+await page.keyboard.press("Meta+0");
+await page.waitForTimeout(200);
+check((await worldAt(...wp))[3] > 200, "and back at 100%");
 await page.screenshot({ path: `${outDir}/ink-dark.png` });
 check(errors.length === 0, "no errors in the page" + (errors.length ? ": " + errors.join(" | ") : ""));
 await browser.close();

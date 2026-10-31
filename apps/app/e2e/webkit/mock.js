@@ -136,8 +136,14 @@
               item({ kind: "block", page: "Work", block: 42, name: "write report", content: "TODO write report", status: "TODO" }),
             ],
           };
-      const strokes = b.strokes.map(({ points, ...s }) => s);
+      // Like the app's core: outlines come once per stroke, from stroke_outlines.
+      const strokes = b.strokes.map(({ points, outline, ...s }) => s);
       return JSON.parse(JSON.stringify({ name: b.name, elements: b.elements, pages: ps, blocks: {}, queries, strokes }));
+    },
+    stroke_outlines: ({ board, ids }) => {
+      window.__outlinesAsked = ids;
+      const b = boards[board.toLowerCase()];
+      return Object.fromEntries((b?.strokes ?? []).filter((s) => ids.includes(s.id)).map((s) => [s.id, s.outline]));
     },
     edit: ({ cmd }) => edit(cmd),
     // A held stroke snaps to a line between its ends.

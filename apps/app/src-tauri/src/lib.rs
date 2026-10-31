@@ -343,7 +343,17 @@ async fn boards(state: State<'_, App>) -> Res<Vec<BoardSummary>> {
 
 #[tauri::command]
 async fn board(state: State<'_, App>, name: String) -> Res<BoardView> {
-    state.with(|c| c.board(&name))
+    // Outlines come separately, only for strokes the app hasn't seen.
+    state.with(|c| c.board_view(&name, false))
+}
+
+#[tauri::command]
+async fn stroke_outlines(
+    state: State<'_, App>,
+    board: String,
+    ids: Vec<String>,
+) -> Res<std::collections::HashMap<String, std::sync::Arc<Vec<f32>>>> {
+    state.with(|c| c.stroke_outlines(&board, &ids))
 }
 
 #[tauri::command]
@@ -422,6 +432,7 @@ pub fn run() {
             page,
             boards,
             board,
+            stroke_outlines,
             boards_with,
             search_boards,
             recognize_shape,

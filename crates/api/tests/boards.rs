@@ -320,7 +320,15 @@ fn ink_draw_erase_and_lasso() {
     assert_eq!(v.strokes.len(), 2);
     let s = v.strokes.iter().find(|s| s.id == a).unwrap();
     assert_eq!((s.tool, s.color.as_str()), ("pen", "#ff0000"));
-    assert!(s.outline.len() > 20 && s.bounds[2] > 195.0);
+    assert!(s.outline.as_ref().unwrap().len() > 20 && s.bounds[2] > 195.0);
+    // The app's way: no outlines in the board, the new ones asked for by id.
+    let lite = core.board_view("B", false).unwrap();
+    assert!(lite.strokes.iter().all(|s| s.outline.is_none()));
+    let o = core
+        .stroke_outlines("B", &[a.clone(), "ffff".into()])
+        .unwrap();
+    assert_eq!(o.len(), 1);
+    assert_eq!(o[&a], *s.outline.as_ref().unwrap());
 
     // Pixel eraser across the middle of the first line: two pieces; the second line untouched.
     core.run(EditCmd::Erase {

@@ -42,6 +42,13 @@ impl Core {
     }
 
     pub fn board(&self, name: &str) -> Result<BoardView> {
+        self.board_view(name, true)
+    }
+
+    /// Without `outlines` strokes come without their outlines (the app keeps those by id, a
+    /// stroke never changes, and asks [`Core::stroke_outlines`] for new ones): a board with
+    /// thousands of strokes is then kilobytes per refresh, not megabytes.
+    pub fn board_view(&self, name: &str, outlines: bool) -> Result<BoardView> {
         let key = self.board_key(name)?;
         let b = self.graph.board(key).expect("exists");
         let mut pages = BTreeMap::new();
@@ -69,7 +76,7 @@ impl Core {
             pages,
             blocks,
             queries,
-            strokes: self.stroke_views(key),
+            strokes: self.stroke_views(key, outlines),
         })
     }
 

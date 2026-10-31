@@ -1696,7 +1696,8 @@ main.board-pane {
 .board:is(.tool-card, .tool-sticky, .tool-text, .tool-rect, .tool-ellipse, .tool-diamond, .tool-frame, .tool-arrow, .tool-line, .tool-pen, .tool-marker, .tool-lasso) {
   cursor: crosshair;
 }
-.board-world {
+.board-world,
+.board-over {
   position: absolute;
   left: 0;
   top: 0;
@@ -2015,6 +2016,13 @@ main.board-pane {
   bottom: calc(-12px / var(--z));
 }
 /* The stroke being drawn: over the board, under the controls; screen-sized. */
+.board-dry {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
 .board-wet {
   position: absolute;
   inset: 0;

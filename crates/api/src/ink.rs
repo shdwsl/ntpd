@@ -15,8 +15,9 @@ pub struct StrokeView {
     pub tool: &'static str,
     pub color: String,
     pub size: f32,
-    /// Filled polygon `[x0, y0, x1, y1, …]` in board units.
-    pub outline: std::sync::Arc<Vec<f32>>,
+    /// Filled polygon `[x0, y0, x1, y1, …]` in board units (left out on request).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outline: Option<std::sync::Arc<Vec<f32>>>,
     /// `[x1, y1, x2, y2]` of the outline.
     pub bounds: [f32; 4],
 }
@@ -86,7 +87,28 @@ pub(crate) fn outline(s: &Stroke) -> Vec<f32> {
 }
 
 impl Core {
-    pub(crate) fn stroke_views(&self, board: BoardKey) -> Vec<StrokeView> {
+    /// Outlines of some strokes of a board, by id; unknown ids are left out.
+    pub fn stroke_outlines(
+        &self,
+        board: &str,
+        ids: &[String],
+    ) -> Result<std::collections::HashMap<String, std::sync::Arc<Vec<f32>>>> {
+        let key = self.board_key(board)?;
+        let b = self.graph.board(key).expect("exists");
+        let mut cache = self.outlines.borrow_mut();
+        Ok(ids
+            .iter()
+            .filter_map(|h| {
+                let s = b.strokes.get(&parse_id(h).ok()?)?;
+                let o = cache
+                    .entry(s.id)
+                    .or_insert_with(|| std::sync::Arc::new(outline(s)));
+                Some((h.clone(), o.clone()))
+            })
+            .collect())
+    }
+
+    pub(crate) fn stroke_views(&self, board: BoardKey, outlines: bool) -> Vec<StrokeView> {
         let b = self.graph.board(board).expect("exists");
         let mut cache = self.outlines.borrow_mut();
         b.strokes
@@ -110,7 +132,7 @@ impl Core {
                     tool: s.tool.name(),
                     color: format!("#{:06x}", s.color),
                     size: s.size,
-                    outline,
+                    outline: outlines.then_some(outline),
                     bounds,
                 }
             })

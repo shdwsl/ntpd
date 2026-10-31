@@ -3,8 +3,9 @@
 // Every change is a board command (one undo step); while dragging, a local draft moves things
 // and the command goes out on release.
 //
-// Ink (pen, marker, eraser, lasso) is a third layer over both: dry strokes are SVG paths of the
-// outlines the core computed; the stroke being drawn is painted on a low-latency canvas
+// Ink (pen, marker, eraser, lasso) is a third layer over both: dry strokes are the outlines the
+// core computed (fetched once per stroke), painted from cached tiles (inkTiles.ts); the selected
+// ones and those being erased are SVG paths over them. The stroke being drawn is painted on a low-latency canvas
 // (coalesced and predicted pointer events) and stays there until the core's version arrives.
 // Holding the pen still at the end of a stroke snaps it to a line or shape. On iPad the Pencil
 // draws in a native layer over the webview (plugins/ink) and hands finished strokes here.
@@ -17,6 +18,7 @@ import { createEffect, createMemo, createResource, createSignal, For, on, onClea
 import { api, type BoardElement, type BoardView, type EditCmd, type InkPoint, type InkTool, type StrokeView } from "./api";
 import { BoardItem, isTextual } from "./BoardItem";
 import { clickLink } from "./html";
+import { DryInk } from "./inkTiles";
 import { TOOL_ICONS } from "./icons";
 import {
   INK,
@@ -38,6 +40,7 @@ import {
 } from "./ink";
 import { mod, shortcut } from "./platform";
 import { exec, graphRoot, navigate, refresh, setError, version } from "./state";
+import { dark } from "./theme";
 
 export type Tool = "select" | "hand" | "pen" | "marker" | "eraser" | "lasso" | "card" | "sticky" | "text" | "rect" | "ellipse" | "diamond" | "arrow" | "line" | "frame" | "query" | "page";
 
@@ -165,9 +168,23 @@ const firstLine = (text: string) =>
     .trim();
 
 export function BoardScreen(props: { name: string; focus?: string }) {
+  // A stroke never changes under its id: its outline is fetched once.
+  let outlines = new Map<string, number[]>();
+  let outlinesOf = "";
+  async function load(name: string): Promise<BoardView> {
+    const v = await api.board(name);
+    if (outlinesOf !== name) (outlines = new Map()), (outlinesOf = name);
+    for (const s of v.strokes) if (s.outline) outlines.set(s.id, s.outline);
+    const missing = v.strokes.filter((s) => !outlines.has(s.id)).map((s) => s.id);
+    if (missing.length) for (const [id, o] of Object.entries(await api.strokeOutlines(name, missing))) outlines.set(id, o);
+    const have = new Map<string, number[]>();
+    for (const s of v.strokes) have.set(s.id, (s.outline = outlines.get(s.id) ?? []));
+    outlines = have;
+    return v;
+  }
   const [view, { mutate }] = createResource(
     () => [props.name, version()] as const,
-    ([name]) => api.board(name).catch((e) => (setError(String(e)), undefined)),
+    ([name]) => load(name).catch((e) => (setError(String(e)), undefined)),
   );
   /** Elements being dragged, ahead of the core. Cleared when the board comes back. */
   const [draft, setDraft] = createSignal<Map<string, BoardElement>>(new Map());
@@ -206,6 +223,8 @@ export function BoardScreen(props: { name: string; focus?: string }) {
   const [inkXf, setInkXf] = createSignal<InkXf | null>(null);
   /** Strokes the eraser is about to take (whole-stroke mode), shown faded. */
   const [erasing, setErasing] = createSignal<Set<string>>(new Set());
+  /** Strokes drawn as SVG over the tiles: they change look or place often. */
+  const lifted = createMemo(() => new Set([...inkSel(), ...erasing(), ...(inkXf()?.ids ?? [])]));
   /** Finished strokes still on the wet canvas until the core's version is in the view. */
   const pending: { tool: InkTool; color: string; outline: number[]; id?: string; failed?: boolean; native?: number }[] = [];
   /** A pen was seen: fingers pan instead of drawing (palm rejection proper is native, on iPad). */
@@ -324,13 +343,43 @@ export function BoardScreen(props: { name: string; focus?: string }) {
   onMount(() => {
     const ro = new ResizeObserver(() => {
       const r = container.getBoundingClientRect();
-      wet.width = Math.round(r.width * devicePixelRatio);
-      wet.height = Math.round(r.height * devicePixelRatio);
+      for (const c of [wet, dryCanvas]) {
+        c.width = Math.round(r.width * devicePixelRatio);
+        c.height = Math.round(r.height * devicePixelRatio);
+      }
       paintWet();
+      paintDry();
     });
     ro.observe(container);
     onCleanup(() => (ro.disconnect(), cancelAnimationFrame(frame)));
   });
+
+  // --- ink: dry strokes ---
+  let dryCanvas!: HTMLCanvasElement;
+  let dry: DryInk | undefined;
+  let dryFrame = 0;
+  const newDry = () => new DryInk(dryCanvas, () => getComputedStyle(container).getPropertyValue("--ink").trim() || "#1d1d1f");
+  function paintDry() {
+    dryFrame = 0;
+    dry ??= newDry();
+    const r = container.getBoundingClientRect();
+    if (dry.render(cam(), r.width, r.height)) repaintDry();
+  }
+  const repaintDry = () => (dryFrame ||= requestAnimationFrame(paintDry));
+  createEffect(on(cam, repaintDry));
+  // The theme's ink colour is read when painting.
+  createEffect(on(dark, repaintDry, { defer: true }));
+  // Changes are painted right away: the wet stroke goes in the same frame its dry one comes.
+  createEffect(() => {
+    const ss = strokes();
+    const l = lifted();
+    if (!dryCanvas) return;
+    dry ??= newDry();
+    dry.set(ss, l);
+    cancelAnimationFrame(dryFrame);
+    paintDry();
+  });
+  onCleanup(() => cancelAnimationFrame(dryFrame));
 
   function paintWet() {
     frame = 0;
@@ -491,9 +540,10 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     const ids = (tool: InkTool) => strokes().filter((s) => s.tool === tool).map((s) => s.id).sort();
     return [...ids("marker"), ...ids("pen")];
   });
+  const liftedOrder = createMemo(() => strokeOrder().filter((id) => lifted().has(id)));
   // A stroke never changes under its id.
   const paths = new Map<string, string>();
-  const pathOf = (s: StrokeView) => paths.get(s.id) ?? (paths.set(s.id, outlinePath(s.outline)), paths.get(s.id)!);
+  const pathOf = (s: StrokeView) => paths.get(s.id) ?? (paths.set(s.id, outlinePath(s.outline ?? [])), paths.get(s.id)!);
   const xfAttr = (id: string) => {
     const t = inkXf();
     if (!t?.ids.has(id)) return undefined;
@@ -1148,8 +1198,11 @@ export function BoardScreen(props: { name: string; focus?: string }) {
             }}
           </Show>
         </svg>
+      </div>
+      <canvas ref={dryCanvas} class="board-dry" />
+      <div class="board-over" style={{ transform: `translate(${cam().x}px, ${cam().y}px) scale(${cam().z})` }}>
         <svg class="board-ink" width="1" height="1">
-          <For each={strokeOrder()}>
+          <For each={liftedOrder()}>
             {(id) => {
               const st = () => strokeById().get(id);
               return (

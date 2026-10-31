@@ -107,7 +107,7 @@ function segDist(px: number, py: number, ax: number, ay: number, bx: number, by:
 export function strokeHit(s: StrokeView, x: number, y: number, r: number): boolean {
   const [x1, y1, x2, y2] = s.bounds;
   if (x < x1 - r || x > x2 + r || y < y1 - r || y > y2 + r) return false;
-  const o = s.outline;
+  const o = s.outline ?? [];
   if (pointInPolygon(x, y, o)) return true;
   const n = o.length / 2;
   for (let i = 0, j = n - 1; i < n; j = i++) if (segDist(x, y, o[2 * j], o[2 * j + 1], o[2 * i], o[2 * i + 1]) <= r) return true;
@@ -116,7 +116,7 @@ export function strokeHit(s: StrokeView, x: number, y: number, r: number): boole
 
 /** Lasso takes a stroke when most of it is inside. */
 export function strokeInLasso(s: StrokeView, lasso: number[]): boolean {
-  const o = s.outline;
+  const o = s.outline ?? [];
   let inside = 0;
   for (let i = 0; i < o.length; i += 2) if (pointInPolygon(o[i], o[i + 1], lasso)) inside++;
   return inside * 2 > o.length / 2;
