@@ -8,6 +8,9 @@
 //! Geometry is in integer board units. Arrows and lines go from `from` to `to` (element ids)
 //! or, for a free end, from `(x, y)` to `(x + w, y + h)`.
 
+mod merge;
+
+pub use merge::merge_board;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 

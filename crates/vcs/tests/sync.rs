@@ -111,3 +111,40 @@ fn config_round_trip() {
     assert_eq!(SyncConfig::load(tmp.path()), c);
     assert!(read(tmp.path(), ".ntpd/config.toml").contains("[keys]"));
 }
+
+#[test]
+fn boards_merge_by_elements() {
+    let tmp = tempfile::tempdir().unwrap();
+    let remote = tmp.path().join("remote.git");
+    git2::Repository::init_bare(&remote).unwrap();
+    let url = remote.to_str().unwrap();
+    let a_root = tmp.path().join("a");
+    fs::create_dir_all(&a_root).unwrap();
+    let a = Repo::init(&a_root).unwrap();
+    a.set_remote(Some(url)).unwrap();
+    let card = r#"{"id":"aaaaaa","type":"card","text":"plan"}"#;
+    write(&a_root, "boards/B.board", &format!("{card}\n"));
+    sync(&a);
+    let b_root = tmp.path().join("b");
+    let b = Repo::clone(url, &b_root).unwrap();
+
+    // Moved on one device, retitled on the other, and each added something on the same line.
+    write(
+        &a_root,
+        "boards/B.board",
+        "{\"id\":\"aaaaaa\",\"type\":\"card\",\"x\":300,\"text\":\"plan\"}\n{\"id\":\"bbbbbb\",\"type\":\"sticky\"}\n",
+    );
+    write(
+        &b_root,
+        "boards/B.board",
+        "{\"id\":\"aaaaaa\",\"type\":\"card\",\"text\":\"plan!\"}\n{\"id\":\"bbbbbc\",\"type\":\"text\"}\n",
+    );
+    sync(&a);
+    let out = sync(&b);
+    assert_eq!(out.kind, MergeKind::Merged);
+    assert!(out.conflicts.is_empty());
+    assert_eq!(
+        read(&b_root, "boards/B.board"),
+        "{\"id\":\"aaaaaa\",\"type\":\"card\",\"x\":300,\"text\":\"plan!\"}\n{\"id\":\"bbbbbb\",\"type\":\"sticky\"}\n{\"id\":\"bbbbbc\",\"type\":\"text\"}\n"
+    );
+}

@@ -1983,3 +1983,37 @@ main.board-pane {
 .board-row .text-button:hover {
   color: var(--danger);
 }
+.board-live {
+  height: 100%;
+  overflow: auto;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.board-live .query {
+  margin: 0;
+  border: none;
+  min-height: 100%;
+}
+.board.pulling,
+.board.pulling * {
+  cursor: copy !important;
+}
+.board-save-name {
+  font: inherit;
+  font-size: 13px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  outline: none;
+  width: 180px;
+}
+.on-boards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+  margin: 24px 0 0;
+  font-size: 14px;
+}

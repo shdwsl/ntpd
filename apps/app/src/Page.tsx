@@ -148,6 +148,21 @@ export function Backlinks(props: { name: string }) {
   );
 }
 
+/** "On boards": boards that show the page or link it from their cards. */
+export function OnBoards(props: { name: string }) {
+  const [boards] = createResource(() => [props.name, version()] as const, ([name]) => api.boardsWith(name));
+  return (
+    <Show when={boards()?.length}>
+      <section class="on-boards">
+        <span class="muted">Есть на бордах:</span>
+        <For each={boards()}>
+          {(b) => <a onClick={() => navigate({ kind: "board", name: b.board, focus: b.elements[0] })}>{b.board}</a>}
+        </For>
+      </section>
+    </Show>
+  );
+}
+
 export function PageScreen(props: { name: string }) {
   const [renaming, setRenaming] = createSignal(false);
   const rename = async (to: string) => {
@@ -180,6 +195,7 @@ export function PageScreen(props: { name: string }) {
         />
       </Show>
       <PageBody name={props.name} />
+      <OnBoards name={props.name} />
       <Backlinks name={props.name} />
     </article>
   );

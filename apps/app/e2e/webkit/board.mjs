@@ -124,6 +124,52 @@ await page.keyboard.press("Meta+d");
 await page.waitForTimeout(100);
 check((await els()).length === 3, "⌘D duplicates the card");
 
+// Query card: Q, edit the source, live results, switch the view.
+await page.keyboard.press("Escape");
+await page.keyboard.press("q");
+await page.mouse.click(...at(900, 250));
+await page.waitForSelector("textarea.board-editing");
+await page.keyboard.press("Meta+a");
+await page.keyboard.type('return tasks():where{ status = "TODO" }');
+await page.keyboard.press("Escape");
+await page.waitForTimeout(200);
+c = await last();
+check(c.cmd === "put_elements" && c.elements[0].query?.includes("TODO"), "Q adds a query card; its source is edited in place");
+check((await page.locator(".board-query .item-name").count()) === 2, "query card shows live results");
+await page.locator(".board-query .view-button", { hasText: "Список" }).click();
+await page.waitForTimeout(150);
+c = await last();
+check(c.cmd === "put_elements" && c.elements[0].view === "list", "view switch inside the card works (clicks reach it)");
+
+await page.screenshot({ path: `${outDir}/query.png` });
+
+// Pull an object out of the card onto the board.
+const item = await page.locator(".board-query [data-item-block]").first().boundingBox();
+await drag([item.x + 10, item.y + item.height / 2], at(950, 650));
+c = await last();
+check(c.cmd === "add_elements" && c.elements[0].type === "ref" && c.elements[0].block_key === 42, "a block dragged out of the query becomes a ref");
+
+// A card to the graph as a page.
+await page.locator(".board-card").last().click();
+await page.getByText("В граф: страницей").click();
+const name = await page.locator(".board-save-name").inputValue();
+check(name === "Жирный и Dune", `page name defaults to the card's first line (${name})`);
+await page.locator(".board-save-name").fill("Идея");
+await page.keyboard.press("Enter");
+await page.waitForTimeout(200);
+c = await last();
+check(c.cmd === "save_card" && c.page === "Идея" && !c.as_block, "saved as a page");
+check((await page.locator(".board-ref .ref", { hasText: "Идея" }).count()) === 1, "the card is now a ref to the page");
+
+// Search finds board text and opens the board at it.
+await page.getByText("Борды", { exact: true }).first().click();
+await page.keyboard.press("Meta+k");
+await page.keyboard.type("Жирн");
+await page.locator(".result", { hasText: "Борда · Plan" }).first().click();
+await page.waitForSelector(".board");
+await page.waitForTimeout(150);
+check((await page.locator(".board-el.selected").count()) === 1, "search result opens the board with the element selected");
+
 await page.screenshot({ path: `${outDir}/board.png` });
 await page.emulateMedia({ colorScheme: "dark" });
 await page.waitForTimeout(100);

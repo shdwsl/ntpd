@@ -4,11 +4,12 @@ import { For, Match, onCleanup, onMount, Show, Switch } from "solid-js";
 import type { BlockView, BoardElement, BoardView } from "./api";
 import { colorVar, n } from "./Board";
 import { Html } from "./html";
+import { Collection } from "./Query";
 import { render } from "./markdown";
 import { shortcut } from "./platform";
 
 /** Kinds whose `text` is edited on the board. */
-export const isTextual = (e: BoardElement) => ["card", "sticky", "text", "shape", "frame"].includes(e.type);
+export const isTextual = (e: BoardElement) => ["card", "sticky", "text", "shape", "frame", "query"].includes(e.type);
 
 export function BoardItem(props: {
   el: BoardElement;
@@ -17,6 +18,7 @@ export function BoardItem(props: {
   editing: boolean;
   onText: (text: string, typing: boolean) => void;
   onDone: () => void;
+  onView: (view: string) => void;
 }) {
   const e = () => props.el;
   const style = () => ({
@@ -36,7 +38,7 @@ export function BoardItem(props: {
     >
       <Switch fallback={<div class="board-placeholder">{e().type}</div>}>
         <Match when={props.editing}>
-          <Editor text={e().text ?? ""} onText={props.onText} onDone={props.onDone} kind={e().type} />
+          <Editor text={(e().type === "query" ? e().query : e().text) ?? ""} onText={props.onText} onDone={props.onDone} kind={e().type} />
         </Match>
         <Match when={e().type === "card" || e().type === "sticky" || e().type === "text"}>
           <Show when={e().text} fallback={<span class="board-empty">{e().type === "text" ? "Текст" : ""}</span>}>
@@ -56,9 +58,13 @@ export function BoardItem(props: {
           <Ref el={e()} view={props.view} />
         </Match>
         <Match when={e().type === "query"}>
-          <div class="board-inner">
-            <div class="board-ref-head">Запрос</div>
-            <pre>{e().query}</pre>
+          <div class="board-live">
+            <Collection
+              title="Запрос"
+              result={props.view?.queries[e().id]}
+              view={(e().view ?? null) as never}
+              onView={(v) => props.onView(v)}
+            />
           </div>
         </Match>
       </Switch>
@@ -99,7 +105,9 @@ function Editor(props: { text: string; kind: string; onText: (t: string, typing:
     <textarea
       ref={ta}
       class={`board-editing board-editor-${props.kind}`}
-      placeholder={props.kind === "card" ? `Markdown, [[ссылки]]… (${shortcut("Enter")} — готово)` : ""}
+      placeholder={
+        props.kind === "card" ? `Markdown, [[ссылки]]… (${shortcut("Enter")} — готово)` : props.kind === "query" ? "Lua: return tasks():where{ status = \"TODO\" }" : ""
+      }
       onInput={() => {
         clearTimeout(timer);
         timer = window.setTimeout(commit, 500);

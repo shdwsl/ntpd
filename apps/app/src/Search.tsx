@@ -1,28 +1,33 @@
 import { createResource, createSignal, For, onMount, Show } from "solid-js";
 import { api } from "./api";
-import { openPage } from "./state";
+import { navigate, openPage } from "./state";
 
-type Item = { kind: "page"; name: string } | { kind: "block"; page: string; snippet: [string, boolean][] };
+type Item =
+  | { kind: "page"; name: string }
+  | { kind: "block"; page: string; snippet: [string, boolean][] }
+  | { kind: "element"; board: string; element: string; snippet: [string, boolean][] };
 
-/** `mod+k`: pages by name, then blocks by text. */
+/** `mod+k`: pages by name, then blocks by text, then board elements. */
 export function Search(props: { onClose: () => void }) {
   let input!: HTMLInputElement;
   const [query, setQuery] = createSignal("");
   const [sel, setSel] = createSignal(0);
   const [items] = createResource(query, async (q): Promise<Item[]> => {
     if (!q.trim()) return [];
-    const [pages, blocks] = await Promise.all([api.findPages(q, 6), api.search(q, 30)]);
+    const [pages, blocks, elements] = await Promise.all([api.findPages(q, 6), api.search(q, 30), api.searchBoards(q, 10)]);
     setSel(0);
     return [
       ...pages.map((name) => ({ kind: "page" as const, name })),
       ...blocks.map((b) => ({ kind: "block" as const, page: b.page, snippet: b.snippet })),
+      ...elements.map((e) => ({ kind: "element" as const, board: e.board, element: e.element, snippet: e.snippet })),
     ];
   });
   onMount(() => input.focus());
 
   const open = (it: Item) => {
     props.onClose();
-    openPage(it.kind === "page" ? it.name : it.page);
+    if (it.kind === "element") navigate({ kind: "board", name: it.board, focus: it.element });
+    else openPage(it.kind === "page" ? it.name : it.page);
   };
   const onKeyDown = (e: KeyboardEvent) => {
     const list = items() ?? [];
@@ -53,12 +58,12 @@ export function Search(props: { onClose: () => void }) {
             {(it, i) => (
               <div class="result" classList={{ sel: i() === sel() }} onMouseEnter={() => setSel(i())} onClick={() => open(it)}>
                 <Show
-                  when={it.kind === "block" && it}
+                  when={it.kind !== "page" && it}
                   fallback={<span class="result-page">{(it as { name: string }).name}</span>}
                 >
                   {(b) => (
                     <>
-                      <span class="result-in">{b().page}</span>
+                      <span class="result-in">{b().kind === "element" ? `Борда · ${(b() as { board: string }).board}` : (b() as { page: string }).page}</span>
                       <span class="snippet">
                         <For each={b().snippet}>{([t, m]) => (m ? <mark>{t}</mark> : t)}</For>
                       </span>

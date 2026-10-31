@@ -12,7 +12,7 @@ mod rename;
 mod views;
 mod watch;
 
-pub use board::{BoardSummary, BoardView};
+pub use board::{BoardHit, BoardSummary, BoardView, OnBoard};
 pub use ntpd_model::Element;
 pub use ntpd_model::edit::Placement;
 pub use ntpd_model::{BlockId, BlockKey, LoadWarning, PageKind, SaveReport};
@@ -174,6 +174,16 @@ pub enum EditCmd {
     RemoveElements {
         board: String,
         ids: Vec<String>,
+    },
+    /// A local card becomes a page named `page` or (`as_block`) a block at the end of `page`,
+    /// today's journal by default; the element becomes a ref to it. One undo step.
+    SaveCard {
+        board: String,
+        id: String,
+        #[serde(default)]
+        page: Option<String>,
+        #[serde(default)]
+        as_block: bool,
     },
     /// Several commands as one undo step, each seeing the result of the previous ones
     /// (e.g. indenting a selection). Stops at the first error; earlier ones stay applied.
@@ -970,7 +980,7 @@ impl Core {
                 focus: None,
             },
             EditCmd::AddElements { board, elements } => {
-                let (e, ids) = board::add(g, self.board_key(&board)?, elements);
+                let (e, ids) = board::add(g, self.board_key(&board)?, elements)?;
                 element_ids = ids;
                 e
             }
@@ -999,6 +1009,12 @@ impl Core {
                 }
                 board::put(&self.graph, key, elements)?
             }
+            EditCmd::SaveCard {
+                board,
+                id,
+                page,
+                as_block,
+            } => self.save_card(&board, &id, page, as_block)?,
             EditCmd::RemoveElements { board, ids } => {
                 board::remove(g, self.board_key(&board)?, &ids)
             }
@@ -1156,7 +1172,7 @@ fn set_frontmatter(g: &Graph, name: &str, fm: Option<Frontmatter>) -> Result<edi
 }
 
 /// Dates are journals.
-fn kind_for(name: &str) -> PageKind {
+pub(crate) fn kind_for(name: &str) -> PageKind {
     let n = name.trim();
     if n.len() == 10 && n.parse::<jiff::civil::Date>().is_ok() {
         PageKind::Journal

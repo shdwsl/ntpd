@@ -5,9 +5,9 @@ mod appearance;
 mod git;
 
 use ntpd_api::{
-    BlockId, BlockKey, BlockView, BoardSummary, BoardView, Core, EditCmd, Outcome, PageSummary,
-    PageView, QueryResult, QueryView, RefGroup, SearchResult, TransformPreview, ViewTarget,
-    Watcher,
+    BlockId, BlockKey, BlockView, BoardHit, BoardSummary, BoardView, Core, EditCmd, OnBoard,
+    Outcome, PageSummary, PageView, QueryResult, QueryView, RefGroup, SearchResult,
+    TransformPreview, ViewTarget, Watcher,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -301,6 +301,16 @@ async fn board(state: State<'_, App>, name: String) -> Res<BoardView> {
 }
 
 #[tauri::command]
+async fn boards_with(state: State<'_, App>, page: String) -> Res<Vec<OnBoard>> {
+    state.with(|c| Ok(c.boards_with(&page)))
+}
+
+#[tauri::command]
+async fn search_boards(state: State<'_, App>, query: String, limit: usize) -> Res<Vec<BoardHit>> {
+    state.with(|c| Ok(c.search_boards(&query, limit)))
+}
+
+#[tauri::command]
 async fn system_appearance() -> appearance::Appearance {
     appearance::current()
 }
@@ -357,6 +367,8 @@ pub fn run() {
             page,
             boards,
             board,
+            boards_with,
+            search_boards,
             journal_name,
             backlinks,
             schema,

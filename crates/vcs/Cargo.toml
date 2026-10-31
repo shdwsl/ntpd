@@ -12,6 +12,7 @@ git2 = "0.20"
 jiff = "0.2"
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust", "apple-native", "windows-native"] }
 ntpd-syntax.workspace = true
+ntpd-board = { path = "../board" }
 serde = { workspace = true, features = ["derive"] }
 thiserror = "2"
 toml = "0.9"

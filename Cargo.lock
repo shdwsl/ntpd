@@ -2708,6 +2708,7 @@ dependencies = [
  "git2",
  "jiff",
  "keyring",
+ "ntpd-board",
  "ntpd-syntax",
  "serde",
  "tempfile",

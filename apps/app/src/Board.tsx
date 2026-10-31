@@ -14,7 +14,7 @@ import { TOOL_ICONS } from "./icons";
 import { mod, shortcut } from "./platform";
 import { exec, graphRoot, navigate, refresh, setError, version } from "./state";
 
-export type Tool = "select" | "hand" | "card" | "sticky" | "text" | "rect" | "ellipse" | "diamond" | "arrow" | "line" | "frame" | "page";
+export type Tool = "select" | "hand" | "card" | "sticky" | "text" | "rect" | "ellipse" | "diamond" | "arrow" | "line" | "frame" | "query" | "page";
 
 const TOOLS: { tool: Tool; key: string; label: string }[] = [
   { tool: "select", key: "V", label: "Выбор" },
@@ -28,6 +28,7 @@ const TOOLS: { tool: Tool; key: string; label: string }[] = [
   { tool: "arrow", key: "A", label: "Стрелка" },
   { tool: "line", key: "L", label: "Линия" },
   { tool: "frame", key: "F", label: "Фрейм" },
+  { tool: "query", key: "Q", label: "Запрос (живой результат)" },
   { tool: "page", key: "P", label: "Страница или блок графа" },
 ];
 const TOOL_BY_CODE = Object.fromEntries(TOOLS.map((t) => [`Key${t.key}`, t.tool]));
@@ -41,6 +42,7 @@ const DEFAULT_SIZE: Record<string, [number, number]> = {
   shape: [160, 100],
   frame: [480, 320],
   ref: [300, 220],
+  query: [460, 300],
 };
 
 type Box = { x: number; y: number; w: number; h: number };
@@ -110,7 +112,15 @@ type Drag =
 
 let clipboard: BoardElement[] = [];
 
-export function BoardScreen(props: { name: string }) {
+/** The first line of a card as a page name (as crates/api does it). */
+const firstLine = (text: string) =>
+  (text.split("\n").find((l) => l.trim()) ?? "")
+    .trim()
+    .replace(/^[#\-* ]+/, "")
+    .replace(/[*_`]|\[\[|\]\]/g, "")
+    .trim();
+
+export function BoardScreen(props: { name: string; focus?: string }) {
   const [view, { mutate }] = createResource(
     () => [props.name, version()] as const,
     ([name]) => api.board(name).catch((e) => (setError(String(e)), undefined)),
@@ -235,6 +245,7 @@ export function BoardScreen(props: { name: string }) {
     if (kind === "shape") e.shape = t;
     if (kind === "sticky") e.color = "yellow";
     if (kind === "frame") e.text = "Фрейм";
+    if (kind === "query") e.query = "return tasks()";
     return e;
   }
 
@@ -261,6 +272,34 @@ export function BoardScreen(props: { name: string }) {
   }
 
   // --- pointer ---
+  /** An object dragged out of a query card becomes a ref where it's dropped. */
+  function startPull(e: PointerEvent, from: string, item: HTMLElement) {
+    const start = { x: e.clientX, y: e.clientY };
+    let moved = false;
+    const move = (m: PointerEvent) => {
+      if (!moved && Math.hypot(m.clientX - start.x, m.clientY - start.y) > 6) {
+        moved = true;
+        container.classList.add("pulling");
+      }
+    };
+    const up = (u: PointerEvent) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      container.classList.remove("pulling");
+      if (!moved || elementAt(document.elementFromPoint(u.clientX, u.clientY)) === from) return;
+      // The release would also click the item and open it.
+      const swallow = (c: MouseEvent) => (c.stopPropagation(), c.preventDefault());
+      window.addEventListener("click", swallow, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 0);
+      const p = toWorld(u.clientX, u.clientY);
+      const [w, h] = DEFAULT_SIZE.ref;
+      const target = item.dataset.itemPage ? { page: item.dataset.itemPage } : { block_key: Number(item.dataset.itemBlock) };
+      void add([{ id: "", type: "ref", ...target, x: Math.round(p.x - w / 2), y: Math.round(p.y - 20), w, h, z: maxZ() + 1 }]);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  }
+
   const elementAt = (target: EventTarget | null) => (target as HTMLElement | null)?.closest<HTMLElement>("[data-el]")?.dataset.el ?? null;
 
   function onPointerDown(e: PointerEvent) {
@@ -277,6 +316,14 @@ export function BoardScreen(props: { name: string }) {
     }
     if (e.button !== 0) return;
     const id = elementAt(target);
+    // Inside a query card's results (not its header) things work as on a page.
+    const live = target.closest(".board-live") && (!target.closest(".query-head") || target.closest("button"));
+    if (live && id && t === "select") {
+      if (!selected().has(id)) setSelected(new Set([id]));
+      const item = target.closest<HTMLElement>("[data-item-page], [data-item-block]");
+      if (item) startPull(e, id, item);
+      return;
+    }
     if (t === "select") {
       const handle = target.closest<HTMLElement>("[data-handle]")?.dataset.handle;
       if (handle && id) {
@@ -426,7 +473,7 @@ export function BoardScreen(props: { name: string }) {
   // --- wheel and gestures (needs non-passive listeners) ---
   onMount(() => {
     const wheel = (e: WheelEvent) => {
-      if ((e.target as HTMLElement).closest(".board-ui, .board-scroll")) return;
+      if ((e.target as HTMLElement).closest(".board-ui, .board-live")) return;
       e.preventDefault();
       if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.01)), e.clientX, e.clientY);
       else {
@@ -537,14 +584,50 @@ export function BoardScreen(props: { name: string }) {
     window.removeEventListener("keyup", onKeyUp);
   });
 
-  // --- editing text ---
+  // --- editing text (a query card's source) ---
   function commitText(id: string, text: string, typing: boolean) {
     const el = view.latest?.elements.find((e) => e.id === id);
-    if (!el || (el.text ?? "") === text) return;
+    const field = el?.type === "query" ? "query" : "text";
+    if (!el || (el[field] ?? "") === text) return;
     // Show it right away; the core answers with the same.
-    mutate((v) => v && { ...v, elements: v.elements.map((e) => (e.id === id ? { ...e, text } : e)) });
-    void put([{ ...el, text }], typing);
+    mutate((v) => v && { ...v, elements: v.elements.map((e) => (e.id === id ? { ...e, [field]: text } : e)) });
+    void put([{ ...el, [field]: text }], typing);
   }
+
+  const selectionBox = createMemo(() => {
+    const sel = [...selected()].map((id) => byId().get(id)).filter((e): e is BoardElement => !!e && !isConnector(e));
+    if (sel.length !== 1) return null;
+    return sel[0];
+  });
+
+  // --- to the graph ---
+  const [savingName, setSavingName] = createSignal<string | null>(null);
+  const savable = createMemo(() => {
+    const e = selectionBox();
+    return e && ["card", "sticky", "text"].includes(e.type) && selected().size === 1 ? e : null;
+  });
+  createEffect(on(savable, () => setSavingName(null)));
+  async function saveCard(asBlock: boolean, page: string | null = null) {
+    const e = savable();
+    if (!e) return;
+    setSavingName(null);
+    await exec({ cmd: "save_card", board: board(), id: e.id, page, as_block: asBlock });
+  }
+
+  // Opened to show an element (search, "on boards"): select it and bring it to the middle.
+  let focused = "";
+  createEffect(() => {
+    const id = props.focus;
+    const el = id ? view.latest?.elements.find((e) => e.id === id) : undefined;
+    if (!el || focused === id) return;
+    focused = id!;
+    camLoaded = props.name;
+    setSelected(new Set([el.id]));
+    const r = container.getBoundingClientRect();
+    const c = isConnector(el) ? { x: n(el.x), y: n(el.y) } : centre(el);
+    const z = Math.max(cam().z, 0.75);
+    setCam({ x: r.width / 2 - c.x * z, y: r.height / 2 - c.y * z, z });
+  });
 
   async function placeRef(target: { page?: string; block?: string }) {
     const at = picking()!;
@@ -553,11 +636,6 @@ export function BoardScreen(props: { name: string }) {
     await add([{ id: "", type: "ref", ...target, x: Math.round(at.x - w / 2), y: Math.round(at.y - h / 2), w, h, z: maxZ() + 1 }]);
   }
 
-  const selectionBox = createMemo(() => {
-    const sel = [...selected()].map((id) => byId().get(id)).filter((e): e is BoardElement => !!e && !isConnector(e));
-    if (sel.length !== 1) return null;
-    return sel[0];
-  });
 
   const grid = () => {
     const c = cam();
@@ -685,6 +763,41 @@ export function BoardScreen(props: { name: string }) {
           <button class="text-button danger" title="Удалить (Delete)" onClick={() => void remove([...selected()])}>
             Удалить
           </button>
+          <Show when={savable()}>
+            {(e) => (
+              <>
+                <span class="sep" />
+                <Show
+                  when={savingName() !== null}
+                  fallback={
+                    <>
+                      <button class="text-button" title="Карточка станет страницей, а на борде — ссылкой на неё" onClick={() => setSavingName(firstLine(e().text ?? ""))}>
+                        В граф: страницей
+                      </button>
+                      <button class="text-button" title="Карточка станет блоком в сегодняшнем журнале, а на борде — ссылкой на него" onClick={() => void saveCard(true)}>
+                        блоком в журнал
+                      </button>
+                    </>
+                  }
+                >
+                  <input
+                    class="board-save-name"
+                    placeholder="Имя страницы"
+                    value={savingName()!}
+                    ref={(el) => queueMicrotask(() => el.select())}
+                    onInput={(ev) => setSavingName(ev.currentTarget.value)}
+                    onKeyDown={(ev) => {
+                      if (ev.key === "Enter" && savingName()!.trim()) void saveCard(false, savingName()!.trim());
+                      if (ev.key === "Escape") setSavingName(null);
+                    }}
+                  />
+                  <button class="text-button" disabled={!savingName()!.trim()} onClick={() => void saveCard(false, savingName()!.trim())}>
+                    Сохранить
+                  </button>
+                </Show>
+              </>
+            )}
+          </Show>
         </div>
       </Show>
       <div class="board-ui board-zoom">
@@ -715,6 +828,10 @@ export function BoardScreen(props: { name: string }) {
             selected={selected().has(p.id)}
             editing={editingId() === p.id}
             onText={(text, typing) => commitText(p.id, text, typing)}
+            onView={(v) => {
+              const cur = byId().get(p.id);
+              if (cur) void put([{ ...cur, view: v }]);
+            }}
             onDone={() => setEditingId(null)}
           />
         )}
@@ -782,11 +899,13 @@ export function BoardList() {
     const out = name ? await exec({ cmd: "create_board", name }) : null;
     if (out?.boards[0]) navigate({ kind: "board", name: out.boards[0] });
   };
+  // Two clicks instead of confirm(): WKWebView shows no JS dialogs unless the app draws them.
+  const [deleting, setDeleting] = createSignal<string | null>(null);
   const del = async (name: string) => {
-    if (confirm(`Удалить борду «${name}»? Отменить можно через ${shortcut("Z")}.`)) {
-      await exec({ cmd: "delete_board", name });
-      refresh();
-    }
+    if (deleting() !== name) return setDeleting(name);
+    setDeleting(null);
+    await exec({ cmd: "delete_board", name });
+    refresh();
   };
   return (
     <article class="page">
@@ -804,8 +923,8 @@ export function BoardList() {
             <li class="board-row">
               <a onClick={() => navigate({ kind: "board", name: b.name })}>{b.name}</a>
               <span class="muted">{b.elements}</span>
-              <button class="text-button danger" title="Удалить борду" onClick={() => void del(b.name)}>
-                ×
+              <button class="text-button danger" title={`Удалить борду (отменить — ${shortcut("Z")})`} onClick={() => void del(b.name)}>
+                {deleting() === b.name ? "Удалить?" : "×"}
               </button>
             </li>
           )}

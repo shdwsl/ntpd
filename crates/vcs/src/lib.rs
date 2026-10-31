@@ -2,7 +2,8 @@
 //!
 //! - [`Repo::commit`] commits all changes or chosen files; [`commit_message`] fills the template.
 //! - Sync is fetch → [`Repo::merge`] → [`Repo::push`]. Merging is done in memory: pages changed on
-//!   both sides are merged by blocks ([`merge::merge_page`]), other files by git's line merge;
+//!   both sides are merged by blocks ([`merge::merge_page`]), boards by elements
+//!   ([`ntpd_board::merge_board`]), other files by git's line merge;
 //!   whatever can't be merged is kept from both sides (marked blocks, or a `.conflict` copy of a
 //!   file), so a merge always ends in a commit and the repository is never left mid-merge.
 //! - The working tree is updated with a safe checkout: files with local changes that aren't
@@ -592,14 +593,22 @@ impl Repo {
             index.add(&entry(path, self.repo.blob(data)?, data.len()))?;
             Ok(())
         };
-        // Pages changed on both sides: block merge (also where git's line merge succeeded).
-        for path in both.iter().filter(|p| p.ends_with(".md")) {
+        // Pages changed on both sides: block merge (also where git's line merge succeeded);
+        // boards: element by element.
+        for path in both
+            .iter()
+            .filter(|p| p.ends_with(".md") || p.ends_with(".board"))
+        {
             let (b, o, t) = (
                 self.blob_text(&base_tree, path),
                 self.blob_text(&ours_tree, path),
                 self.blob_text(&theirs_tree, path),
             );
             match (o, t) {
+                (Some(o), Some(t)) if path.ends_with(".board") => {
+                    let text = ntpd_board::merge_board(b.as_deref().unwrap_or(""), &o, &t);
+                    put(&mut index, path, text.as_bytes())?;
+                }
                 (Some(o), Some(t)) => {
                     let m = merge_page(b.as_deref().unwrap_or(""), &o, &t);
                     if m.conflicts > 0 {

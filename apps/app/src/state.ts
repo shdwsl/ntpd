@@ -29,7 +29,8 @@ export type Route =
   /** Git: changes, commit, sync, conflicts. */
   | { kind: "git" }
   | { kind: "boards" }
-  | { kind: "board"; name: string };
+  /** `focus`: element to select and show. */
+  | { kind: "board"; name: string; focus?: string };
 
 const [route, setRouteSignal] = createSignal<Route>({ kind: "journals" });
 const backStack: Route[] = [];

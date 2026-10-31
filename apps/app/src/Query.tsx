@@ -235,9 +235,13 @@ function Cell(props: { item: ItemView; k: string; badge?: boolean }) {
   return <Html class="cell" html={wrapped()} onClick={(e) => clickLink(e)} />;
 }
 
+/** What a board needs to turn the object into a ref when it's dragged out of a query card. */
+const itemData = (item: ItemView) =>
+  item.kind === "page" ? { "data-item-page": item.page } : { "data-item-block": String(item.block) };
+
 function Name(props: { item: ItemView }) {
   return (
-    <a class="item-name" onClick={(e) => open(props.item, e)} title={props.item.kind === "block" ? props.item.page : undefined}>
+    <a class="item-name" {...itemData(props.item)} onClick={(e) => open(props.item, e)} title={props.item.kind === "block" ? props.item.page : undefined}>
       <Show when={props.item.status}>
         <span class={`item-status status-${markerInfo(props.item.status!, workflowFor(props.item.types)).category}`}>{props.item.status}</span>
       </Show>
@@ -398,7 +402,7 @@ function Card(props: { item: ItemView; image?: boolean; onPointerDown?: (e: Poin
   return (
     <Show when={props.item.card} fallback={<SchemaCard {...props} />}>
       {(c) => (
-        <div class="card lua-card" classList={{ dragging: dragged() === props.item }} onPointerDown={(e) => props.onPointerDown?.(e)}>
+        <div class="card lua-card" {...itemData(props.item)} classList={{ dragging: dragged() === props.item }} onPointerDown={(e) => props.onPointerDown?.(e)}>
           <UiRoot nodes={c().node ? [c().node] : []} css={c().css} error={c().error} target={{ kind: "card", item: c().item, view: c().view }} />
         </div>
       )}
@@ -426,6 +430,7 @@ function SchemaCard(props: { item: ItemView; image?: boolean; onPointerDown?: (e
   return (
     <div
       class="card"
+      {...itemData(props.item)}
       classList={{ dragging: dragged() === props.item, accented: !!accent() }}
       style={accent() ? { "--card-accent": accent() } : undefined}
       onPointerDown={(e) => props.onPointerDown?.(e)}

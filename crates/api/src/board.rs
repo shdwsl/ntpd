@@ -1,7 +1,7 @@
 //! Boards at the API boundary: the board view (elements plus what their refs point to) and
 //! the edit commands that build board ops.
 
-use crate::views::{BlockView, PageView};
+use crate::views::{BlockView, PageView, QueryResult};
 use crate::{Core, Error, Result};
 use ntpd_model::{BoardKey, Element, Graph, Op, edit};
 use serde::Serialize;
@@ -21,6 +21,8 @@ pub struct BoardView {
     pub pages: BTreeMap<String, PageView>,
     /// Blocks that `ref` elements show, by short id, with their page.
     pub blocks: BTreeMap<String, (String, BlockView)>,
+    /// Results of query cards, by element id.
+    pub queries: BTreeMap<String, QueryResult>,
 }
 
 impl Core {
@@ -42,7 +44,11 @@ impl Core {
         let b = self.graph.board(key).expect("exists");
         let mut pages = BTreeMap::new();
         let mut blocks = BTreeMap::new();
+        let mut queries = BTreeMap::new();
         for e in b.elements.values() {
+            if let Some(q) = &e.query {
+                queries.insert(e.id.clone(), self.run_query(q, None));
+            }
             if let Some(p) = &e.page
                 && !pages.contains_key(p)
             {
@@ -60,6 +66,7 @@ impl Core {
             elements: b.elements.values().cloned().collect(),
             pages,
             blocks,
+            queries,
         })
     }
 
@@ -90,12 +97,25 @@ pub(crate) fn create(g: &Graph, name: &str) -> Result<(edit::Edit, String)> {
 }
 
 /// New elements. Ids that are empty, invalid or taken get fresh ones, and arrows among the
-/// added elements follow (so a pasted group keeps its connections). Returns the final ids.
+/// added elements follow (so a pasted group keeps its connections). A ref may name its block
+/// by key (`block_key`, e.g. dragged out of a query card): the block gets a short id in the
+/// same step. Returns the final ids.
 pub(crate) fn add(
     g: &Graph,
     board: BoardKey,
     mut elements: Vec<Element>,
-) -> (edit::Edit, Vec<String>) {
+) -> Result<(edit::Edit, Vec<String>)> {
+    let mut ops = vec![];
+    for e in &mut elements {
+        if let Some(k) = e.extra.remove("block_key") {
+            let key = ntpd_model::BlockKey(k.as_u64().ok_or_else(|| {
+                ntpd_model::Error::BadElement("block_key is not a number".into())
+            })?);
+            let (id, op) = g.ensure_id(key)?;
+            ops.extend(op);
+            e.block = Some(id.to_string());
+        }
+    }
     let existing = &g.board(board).expect("checked").elements;
     let mut used: HashSet<String> = existing.keys().cloned().collect();
     let mut renamed = HashMap::new();
@@ -116,14 +136,11 @@ pub(crate) fn add(
         }
     }
     let ids = elements.iter().map(|e| e.id.clone()).collect();
-    let ops = elements
-        .into_iter()
-        .map(|element| Op::PutElement {
-            board,
-            element: Box::new(element),
-        })
-        .collect();
-    (edit::Edit { ops, focus: None }, ids)
+    ops.extend(elements.into_iter().map(|element| Op::PutElement {
+        board,
+        element: Box::new(element),
+    }));
+    Ok((edit::Edit { ops, focus: None }, ids))
 }
 
 /// Replaces existing elements (moved, resized, retyped…).
@@ -163,4 +180,272 @@ pub(crate) fn remove(g: &Graph, board: BoardKey, ids: &[String]) -> edit::Edit {
         })
         .collect();
     edit::Edit { ops, focus: None }
+}
+
+/// Where a page shows up on boards.
+#[derive(Clone, Debug, Serialize)]
+pub struct OnBoard {
+    pub board: String,
+    /// Elements that show the page or one of its blocks, or link it in their text.
+    pub elements: Vec<String>,
+}
+
+/// A board element found by text.
+#[derive(Clone, Debug, Serialize)]
+pub struct BoardHit {
+    pub board: String,
+    pub element: String,
+    /// Excerpt split into pieces; `true` marks matched text.
+    pub snippet: Vec<(String, bool)>,
+}
+
+impl Core {
+    /// Boards that show the page (refs to it or its blocks) or link it from card text.
+    pub fn boards_with(&self, page: &str) -> Vec<OnBoard> {
+        let g = &self.graph;
+        let Some(pk) = g.page_by_name(page) else {
+            return vec![];
+        };
+        let name = g.page(pk).expect("exists").name.to_lowercase();
+        let mut out: Vec<OnBoard> = g
+            .boards()
+            .filter_map(|(_, b)| {
+                let elements: Vec<String> = b
+                    .elements
+                    .values()
+                    .filter(|e| {
+                        e.page.as_deref().is_some_and(|p| p.to_lowercase() == name)
+                            || e.block
+                                .as_deref()
+                                .and_then(ntpd_model::BlockId::new)
+                                .and_then(|id| g.block_by_id(&id))
+                                .is_some_and(|k| g.block(k).is_some_and(|b| b.page == pk))
+                            || ntpd_syntax::refs(&e.searchable_text()).iter().any(|r| {
+                                r.kind != ntpd_syntax::RefKind::Block
+                                    && r.target.to_lowercase() == name
+                            })
+                    })
+                    .map(|e| e.id.clone())
+                    .collect();
+                (!elements.is_empty()).then(|| OnBoard {
+                    board: b.name.clone(),
+                    elements,
+                })
+            })
+            .collect();
+        out.sort_by_key(|o| o.board.to_lowercase());
+        out
+    }
+
+    /// Elements whose text has every word of `query` (case-insensitive).
+    pub fn search_boards(&self, query: &str, limit: usize) -> Vec<BoardHit> {
+        let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+        if words.is_empty() {
+            return vec![];
+        }
+        let mut boards: Vec<_> = self.graph.boards().map(|(_, b)| b).collect();
+        boards.sort_by_key(|b| b.name.to_lowercase());
+        let mut out = vec![];
+        for b in boards {
+            for e in b.elements.values() {
+                let text = e.searchable_text();
+                let lower = text.to_lowercase();
+                if words.iter().all(|w| lower.contains(w.as_str())) {
+                    out.push(BoardHit {
+                        board: b.name.clone(),
+                        element: e.id.clone(),
+                        snippet: snippet(&text, &words[0]),
+                    });
+                    if out.len() == limit {
+                        return out;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// A local card becomes a page (`as_block: false`, `page` is its name) or a block at the end
+    /// of `page` (today's journal when `None`); the element turns into a ref to it, keeping its
+    /// id, place and arrows. One transaction.
+    pub(crate) fn save_card(
+        &self,
+        board: &str,
+        id: &str,
+        page: Option<String>,
+        as_block: bool,
+    ) -> Result<edit::Edit> {
+        let g = &self.graph;
+        let key = self.board_key(board)?;
+        let el = g
+            .board(key)
+            .expect("exists")
+            .elements
+            .get(id)
+            .ok_or_else(|| ntpd_model::Error::NoElement(id.to_owned()))?
+            .clone();
+        let mut ops = vec![];
+        let mut r#ref = Element {
+            text: String::new(),
+            tag: None,
+            props: vec![],
+            ..el.clone()
+        };
+        r#ref.kind = ntpd_board::kind::REF.into();
+        if as_block {
+            let name = match page {
+                Some(p) => p,
+                None => self.journal_name(None)?,
+            };
+            let block_id = loop {
+                let s = ntpd_board::new_id(|_| false);
+                let bid = ntpd_model::BlockId::new(&s).expect("same alphabet");
+                if g.block_by_id(&bid).is_none() {
+                    break bid;
+                }
+            };
+            let mut properties = el.props.clone();
+            if let Some(t) = &el.tag {
+                properties.push(("tags".into(), t.clone()));
+            }
+            let tree = ntpd_model::Tree {
+                key: g.new_block_key(),
+                id: Some(block_id.clone()),
+                content: el.text.clone(),
+                properties,
+                children: vec![],
+            };
+            match g.page_by_name(&name) {
+                Some(p) => ops.push(Op::InsertBlock {
+                    at: ntpd_model::Position {
+                        page: p,
+                        parent: None,
+                        index: g.children(p, None)?.len(),
+                    },
+                    tree,
+                }),
+                None => {
+                    let (_, mut e) = edit::create_page(g, &name, crate::kind_for(&name))?;
+                    if let Some(Op::CreatePage { blocks, .. }) = e.ops.first_mut() {
+                        blocks.push(tree);
+                    }
+                    ops.extend(e.ops);
+                }
+            }
+            r#ref.block = Some(block_id.to_string());
+        } else {
+            let name = page
+                .map(|p| p.trim().to_owned())
+                .filter(|p| !p.is_empty())
+                .unwrap_or_else(|| first_line(&el.text));
+            let (_, mut e) = edit::create_page(g, &name, crate::kind_for(&name))?;
+            let body = body_without_title(&el.text, &name);
+            let mut fm = ntpd_syntax::Mapping::new();
+            if let Some(t) = &el.tag {
+                fm.insert(
+                    "tags".into(),
+                    ntpd_syntax::Value::Sequence(vec![t.as_str().into()]),
+                );
+            }
+            for (k, v) in &el.props {
+                fm.insert(k.as_str().into(), v.as_str().into());
+            }
+            if let Some(Op::CreatePage {
+                blocks,
+                frontmatter,
+                ..
+            }) = e.ops.first_mut()
+            {
+                *blocks = body_blocks(g, &body);
+                *frontmatter = (!fm.is_empty()).then_some(ntpd_model::Frontmatter::Map(fm));
+            }
+            ops.extend(e.ops);
+            r#ref.page = Some(name);
+        }
+        ops.push(Op::PutElement {
+            board: key,
+            element: Box::new(r#ref),
+        });
+        Ok(edit::Edit { ops, focus: None })
+    }
+}
+
+/// The card's first line as a page name: without heading/list marks and markdown emphasis.
+fn first_line(text: &str) -> String {
+    let line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+    line.trim()
+        .trim_start_matches(['#', '-', '*', ' '])
+        .replace(['*', '_', '`'], "")
+        .replace("[[", "")
+        .replace("]]", "")
+        .trim()
+        .to_owned()
+}
+
+/// Text after the first line, if that line is the page's name.
+fn body_without_title(text: &str, name: &str) -> String {
+    let mut lines = text.lines().skip_while(|l| l.trim().is_empty());
+    match lines.next() {
+        Some(l) if first_line(l) == name => lines.collect::<Vec<_>>().join("\n"),
+        _ => text.to_owned(),
+    }
+}
+
+/// An outline (`- …`) becomes blocks as written; other text one block per paragraph.
+fn body_blocks(g: &Graph, body: &str) -> Vec<ntpd_model::Tree> {
+    fn tree(g: &Graph, b: ntpd_syntax::Block) -> ntpd_model::Tree {
+        ntpd_model::Tree {
+            key: g.new_block_key(),
+            // Ids could clash with blocks elsewhere; references come later anyway.
+            id: None,
+            content: b.content,
+            properties: b.properties,
+            children: b.children.into_iter().map(|c| tree(g, c)).collect(),
+        }
+    }
+    let body = body.trim();
+    if body.is_empty() {
+        return vec![];
+    }
+    if body.starts_with("- ") {
+        return ntpd_syntax::parse(body)
+            .page
+            .blocks
+            .into_iter()
+            .map(|b| tree(g, b))
+            .collect();
+    }
+    body.split("\n\n")
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(|p| ntpd_model::Tree::leaf(g.new_block_key(), p))
+        .collect()
+}
+
+/// About 40 characters on each side of the first match of `word` (lowercase).
+fn snippet(text: &str, word: &str) -> Vec<(String, bool)> {
+    let lower = text.to_lowercase();
+    // Lowercasing can change byte lengths; fall back to the start when positions don't map.
+    let Some(at) = lower
+        .find(word)
+        .filter(|&i| text.is_char_boundary(i) && text.is_char_boundary(i + word.len()))
+    else {
+        return vec![(text.chars().take(80).collect(), false)];
+    };
+    let end = at + word.len();
+    let before: String = text[..at]
+        .chars()
+        .rev()
+        .take(40)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    let after: String = text[end..].chars().take(40).collect();
+    let flat = |s: String| s.replace('\n', " ");
+    vec![
+        (flat(before), false),
+        (flat(text[at..end].to_owned()), true),
+        (flat(after), false),
+    ]
 }

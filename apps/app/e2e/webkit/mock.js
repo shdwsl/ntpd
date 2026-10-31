@@ -24,6 +24,14 @@
       case "put_elements":
         for (const e of c.elements) { const i = b.elements.findIndex((x) => x.id === e.id); if (i < 0) throw "no element " + e.id; b.elements[i] = e; }
         return out({ boards: [b.name] });
+      case "save_card": {
+        const i = b.elements.findIndex((x) => x.id === c.id);
+        const e = b.elements[i];
+        const page = c.as_block ? null : c.page;
+        b.elements[i] = { id: e.id, type: "ref", x: e.x, y: e.y, w: e.w, h: e.h, z: e.z, ...(page ? { page } : { block: "jjjjjj" }) };
+        if (page) pages[page] = { name: page, kind: "page", exists: true, types: [], properties: [], blocks: [{ key: 9, id: null, content: e.text ?? "", properties: [], children: [], types: [] }] };
+        return out({ boards: [b.name], changed: page ? [page] : [] });
+      }
       case "remove_elements": {
         const gone = new Set(c.ids);
         b.elements = b.elements.filter((e) => !gone.has(e.id) && !gone.has(e.from) && !gone.has(e.to));
@@ -49,9 +57,28 @@
       if (!b) throw "no board " + name;
       const ps = {};
       for (const e of b.elements) if (e.page) ps[e.page] = handlers.page({ name: e.page });
-      return JSON.parse(JSON.stringify({ name: b.name, elements: b.elements, pages: ps, blocks: {} }));
+      const queries = {};
+      const item = (o) => ({ block: null, content: "", status: null, types: [], properties: [], card: null, ...o });
+      for (const e of b.elements)
+        if (e.type === "query")
+          queries[e.id] = {
+            kind: "items",
+            items: [
+              item({ kind: "page", page: "Dune", name: "Dune", types: ["Book"], properties: [["author", "Herbert"]] }),
+              item({ kind: "block", page: "Work", block: 42, name: "write report", content: "TODO write report", status: "TODO" }),
+            ],
+          };
+      return JSON.parse(JSON.stringify({ name: b.name, elements: b.elements, pages: ps, blocks: {}, queries }));
     },
     edit: ({ cmd }) => edit(cmd),
+    boards_with: () => [],
+    search: () => [],
+    search_boards: ({ query }) =>
+      Object.values(boards).flatMap((b) =>
+        b.elements
+          .filter((e) => (e.text ?? "").toLowerCase().includes(query.toLowerCase()))
+          .map((e) => ({ board: b.name, element: e.id, snippet: [[e.text, true]] })),
+      ),
     undo: () => (log.push("undo"), out()),
     redo: () => (log.push("redo"), out()),
     "plugin:event|listen": () => 1,

@@ -160,6 +160,19 @@ export interface BoardView {
   pages: Record<string, PageView>;
   /** Blocks shown by refs, by short id: [page, block]. */
   blocks: Record<string, [string, BlockView]>;
+  /** Results of query cards, by element id. */
+  queries: Record<string, QueryResult>;
+}
+
+export interface OnBoard {
+  board: string;
+  elements: string[];
+}
+
+export interface BoardHit {
+  board: string;
+  element: string;
+  snippet: [string, boolean][];
 }
 
 export interface BoardSummary {
@@ -201,6 +214,7 @@ export type EditCmd =
   | { cmd: "add_elements"; board: string; elements: BoardElement[] }
   | { cmd: "put_elements"; board: string; elements: BoardElement[]; typing?: boolean }
   | { cmd: "remove_elements"; board: string; ids: string[] }
+  | { cmd: "save_card"; board: string; id: string; page?: string | null; as_block?: boolean }
   | { cmd: "batch"; cmds: EditCmd[] };
 
 export interface ItemView {
@@ -297,6 +311,8 @@ export const api = {
   page: (name: string) => invoke<PageView>("page", { name }),
   boards: () => invoke<BoardSummary[]>("boards"),
   board: (name: string) => invoke<BoardView>("board", { name }),
+  boardsWith: (page: string) => invoke<OnBoard[]>("boards_with", { page }),
+  searchBoards: (query: string, limit = 20) => invoke<BoardHit[]>("search_boards", { query, limit }),
   journalName: (date: string | null = null) => invoke<string>("journal_name", { date }),
   schema: () => invoke<Schema>("schema"),
   previewTransform: (block: BlockKey) => invoke<TransformPreview>("preview_transform", { block }),

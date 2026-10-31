@@ -243,7 +243,7 @@ export default function App() {
                   <BoardList />
                 </Match>
                 <Match when={(() => { const r = route(); return r.kind === "board" ? r.name : null; })()}>
-                  {(name) => <BoardScreen name={name()} />}
+                  {(name) => <BoardScreen name={name()} focus={(() => { const r = route(); return r.kind === "board" ? r.focus : undefined; })()} />}
                 </Match>
               </Switch>
             </main>
