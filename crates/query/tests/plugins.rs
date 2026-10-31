@@ -76,7 +76,7 @@ fn describe_lists_commands() {
         )
     });
     assert!(
-        early.unwrap_err().contains("not for loading"),
+        early.unwrap_err().contains("only for commands"),
         "the main chunk can't touch files"
     );
 }
@@ -197,4 +197,96 @@ fn net_reaches_allowed_hosts() {
     })
     .unwrap();
     assert_eq!(said.1.as_deref(), Some("200 true"));
+}
+
+const DRAW: &str = r#"
+plugin.view{ name = "Shelf", render = function(q, ctx) return ui.text(tostring(#q:collect())) end, css = ".x { color: red; background: url(http://t) }" }
+plugin.view{ name = "Tile", kind = "card", render = function(obj, ctx) return ui.title(obj.name) end }
+plugin.code_block{ lang = "Chart", render = function(src, ctx)
+  return ui.row{ ui.text(src), ui.button("+", { on_click = function() set_content(this, "changed") end }) } end }
+plugin.property{ name = "stars", render = function(value, ctx) return ui.text(ctx.key .. "=" .. (value or "")) end }
+"#;
+
+#[test]
+fn plugins_draw() {
+    use ntpd_query::{ItemRef, PluginFn, ViewInput, plugin_event, render_plugin};
+    let (_d, g) = graph();
+    let b = first_block(&g);
+    let c = with_env(&g, |env| describe(env, DRAW, &Perms::default())).unwrap();
+    assert_eq!(
+        c.views
+            .iter()
+            .map(|v| (v.name.as_str(), v.kind.as_str()))
+            .collect::<Vec<_>>(),
+        [("Shelf", "collection"), ("Tile", "card")]
+    );
+    assert_eq!(c.code_blocks, ["chart"]);
+    assert_eq!(c.properties, ["stars"]);
+
+    let draw = |what: PluginFn, input: ViewInput| {
+        with_env(&g, |env| {
+            render_plugin(env, DRAW, &Perms::default(), &what, &input)
+        })
+    };
+    let (nodes, css) = draw(
+        PluginFn::View("Shelf".into()),
+        ViewInput::Collection(vec![ItemRef::Block(b)]),
+    )
+    .unwrap();
+    assert_eq!(nodes[0]["props"]["text"], "1");
+    assert!(
+        css.contains("color: red") && !css.contains("url("),
+        "CSS sanitized: {css}"
+    );
+    let (nodes, _) = draw(
+        PluginFn::CodeBlock("chart".into()),
+        ViewInput::Code("1 2 3".into()),
+    )
+    .unwrap();
+    assert_eq!(nodes[0]["children"][0]["props"]["text"], "1 2 3");
+    let (nodes, _) = draw(
+        PluginFn::Property("stars".into()),
+        ViewInput::Property {
+            key: "rating".into(),
+            value: Some("4".into()),
+        },
+    )
+    .unwrap();
+    assert_eq!(nodes[0]["props"]["text"], "rating=4");
+    assert!(
+        draw(
+            PluginFn::View("Nope".into()),
+            ViewInput::Code(String::new())
+        )
+        .is_err()
+    );
+
+    // A handler edits only with `write`.
+    let event = |perms: &Perms| {
+        let s = Schema::build(&g);
+        let search = |_: &str| -> Vec<BlockKey> { vec![] };
+        let env = Env {
+            graph: &g,
+            schema: &s,
+            this: Some(b),
+            search: &search,
+        };
+        plugin_event(
+            &env,
+            DRAW,
+            perms,
+            &PluginFn::CodeBlock("chart".into()),
+            &ViewInput::Code("x".into()),
+            0,
+            0,
+            serde_json::Value::Null,
+        )
+    };
+    assert!(event(&Perms::default()).unwrap_err().contains("`write`"));
+    let changes = event(&Perms {
+        write: true,
+        ..Perms::default()
+    })
+    .unwrap();
+    assert!(matches!(&changes[..], [Change::Block { content, .. }] if content == "changed"));
 }

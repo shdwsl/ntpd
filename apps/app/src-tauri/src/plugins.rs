@@ -87,6 +87,26 @@ pub(crate) async fn distrust_plugin(
     })
 }
 
+/// A code block drawn by a plugin, if one draws its language.
+#[tauri::command]
+pub(crate) async fn code_block(
+    state: State<'_, App>,
+    block: ntpd_api::BlockKey,
+) -> Res<Option<ntpd_api::UiView>> {
+    state.with(|c| c.code_block(block))
+}
+
+/// A property value drawn by a plugin's renderer (`display` = `<plugin>.<name>`).
+#[tauri::command]
+pub(crate) async fn render_property(
+    state: State<'_, App>,
+    display: String,
+    key: String,
+    value: Option<String>,
+) -> Res<Option<ntpd_api::UiView>> {
+    state.with(|c| c.render_property(&display, &key, value))
+}
+
 #[tauri::command]
 pub(crate) async fn run_plugin_command(
     state: State<'_, App>,

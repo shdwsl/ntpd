@@ -62,6 +62,26 @@ pub struct CommandSpec {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Contributions {
     pub commands: Vec<CommandSpec>,
+    pub views: Vec<ViewSpec>,
+    /// Languages of fenced code blocks it draws.
+    pub code_blocks: Vec<String>,
+    /// Property renderers: `display: <plugin>.<name>` in a property's definition.
+    pub properties: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ViewSpec {
+    pub name: String,
+    /// `collection` (`view=Name` on a query block) or `card` (`views: { card: Name }` in a type).
+    pub kind: String,
+}
+
+/// One of a plugin's drawing functions.
+#[derive(Clone, Debug)]
+pub enum PluginFn {
+    View(String),
+    CodeBlock(String),
+    Property(String),
 }
 
 /// Where a command was run: the block being edited, the selected blocks, the page in front.
@@ -80,6 +100,9 @@ fn err(msg: impl Into<String>) -> mlua::Error {
 #[derive(Default)]
 struct Declared {
     commands: Vec<(CommandSpec, Function)>,
+    views: Vec<(ViewSpec, Function, String)>,
+    code_blocks: Vec<(String, Function, String)>,
+    properties: Vec<(String, Function, String)>,
 }
 
 /// `plugin.*` and, as allowed, `fs` and `http`; refusals for the rest.
@@ -138,6 +161,59 @@ fn setup(
                 },
                 run,
             ));
+            Ok(())
+        })?,
+    )?;
+    // Drawing: `plugin.view{ name, kind, render, css }`, `plugin.code_block{ lang, render, css }`,
+    // `plugin.property{ name, render, css }`.
+    fn drawing(spec: &Table, what: &str, key: &str) -> mlua::Result<(String, Function, String)> {
+        let name: String = spec
+            .get(key)
+            .map_err(|_| err(format!("plugin.{what}: `{key}` is text")))?;
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        {
+            return Err(err(format!("plugin.{what}: bad {key} {name:?}")));
+        }
+        let render: Function = spec
+            .get("render")
+            .map_err(|_| err(format!("plugin.{what}: `render` is a function")))?;
+        let css: Option<String> = spec.get("css")?;
+        Ok((name, render, css.unwrap_or_default()))
+    }
+    let d = decl.clone();
+    plugin.set(
+        "view",
+        lua.create_function(move |_, spec: Table| {
+            let (name, f, css) = drawing(&spec, "view", "name")?;
+            let kind: Option<String> = spec.get("kind")?;
+            let kind = kind.unwrap_or_else(|| "collection".into());
+            if kind != "collection" && kind != "card" {
+                return Err(err("plugin.view: kind is \"collection\" or \"card\""));
+            }
+            d.borrow_mut().views.push((ViewSpec { name, kind }, f, css));
+            Ok(())
+        })?,
+    )?;
+    let d = decl.clone();
+    plugin.set(
+        "code_block",
+        lua.create_function(move |_, spec: Table| {
+            let (lang, f, css) = drawing(&spec, "code_block", "lang")?;
+            d.borrow_mut()
+                .code_blocks
+                .push((lang.to_lowercase(), f, css));
+            Ok(())
+        })?,
+    )?;
+    let d = decl.clone();
+    plugin.set(
+        "property",
+        lua.create_function(move |_, spec: Table| {
+            let (name, f, css) = drawing(&spec, "property", "name")?;
+            d.borrow_mut().properties.push((name, f, css));
             Ok(())
         })?,
     )?;
@@ -261,7 +337,7 @@ fn io(e: std::io::Error) -> mlua::Error {
 fn not_loading(l: &Cell<bool>) -> mlua::Result<()> {
     if l.get() {
         return Err(err(
-            "files and the network are for commands, not for loading the plugin",
+            "files and the network are only for commands (not loading or drawing)",
         ));
     }
     Ok(())
@@ -395,14 +471,16 @@ fn request(lua: &Lua, req: &Table, hosts: &[String], deadline: Instant) -> mlua:
     Ok(out)
 }
 
-/// Runs `main.lua` in a sandbox with the plugin's permissions, then `body` with what it declared.
+/// Runs `main.lua` in a sandbox with the plugin's permissions, then `body` with what it declared;
+/// files and the network open up for `body` only when it runs a `command`.
 fn with_plugin<T>(
     env: &Env,
     source: &str,
     perms: &Perms,
     limits: Limits,
     rec: Option<&RefCell<Recorder>>,
-    body: impl FnOnce(&Lua, &mut Declared) -> mlua::Result<T>,
+    command: bool,
+    body: impl FnOnce(&Lua, &Declared) -> mlua::Result<T>,
 ) -> Result<T, String> {
     let decl = Rc::new(RefCell::new(Declared::default()));
     let loading = Rc::new(Cell::new(true));
@@ -414,8 +492,9 @@ fn with_plugin<T>(
     };
     session(env, limits, rec, &access, |lua| {
         lua.load(source).set_name("main.lua").exec()?;
-        loading.set(false);
-        body(lua, &mut decl.borrow_mut())
+        loading.set(!command);
+        let d = std::mem::take(&mut *decl.borrow_mut());
+        body(lua, &d)
     })
 }
 
@@ -425,9 +504,12 @@ pub fn describe(env: &Env, source: &str, perms: &Perms) -> Result<Contributions,
         time: Duration::from_millis(500),
         ..Limits::default()
     };
-    with_plugin(env, source, perms, limits, None, |_, d| {
+    with_plugin(env, source, perms, limits, None, false, |_, d| {
         Ok(Contributions {
             commands: d.commands.iter().map(|(c, _)| c.clone()).collect(),
+            views: d.views.iter().map(|(v, ..)| v.clone()).collect(),
+            code_blocks: d.code_blocks.iter().map(|(l, ..)| l.clone()).collect(),
+            properties: d.properties.iter().map(|(n, ..)| n.clone()).collect(),
         })
     })
 }
@@ -455,6 +537,7 @@ pub fn run_command(
         perms,
         limits,
         perms.write.then_some(&rec),
+        true,
         |lua, d| {
             let (_, run) = d
                 .commands
@@ -484,6 +567,82 @@ pub fn run_command(
         },
     )?;
     Ok((rec.into_inner().changes, said))
+}
+
+/// The drawing function `what` and its CSS (sanitized).
+fn drawing_fn(d: &Declared, what: &PluginFn) -> mlua::Result<(Function, String)> {
+    let found = match what {
+        PluginFn::View(n) => d
+            .views
+            .iter()
+            .find(|(v, ..)| v.name == *n)
+            .map(|(_, f, c)| (f, c)),
+        PluginFn::CodeBlock(l) => d
+            .code_blocks
+            .iter()
+            .find(|(x, ..)| x == l)
+            .map(|(_, f, c)| (f, c)),
+        PluginFn::Property(n) => d
+            .properties
+            .iter()
+            .find(|(x, ..)| x == n)
+            .map(|(_, f, c)| (f, c)),
+    };
+    let (f, css) = found.ok_or_else(|| err(format!("the plugin no longer draws {what:?}")))?;
+    Ok((f.clone(), crate::sanitize_css(css)))
+}
+
+/// Draws with a plugin's function: the trees (as [`crate::render_view`]) and its CSS.
+pub fn render_plugin(
+    env: &Env,
+    source: &str,
+    perms: &Perms,
+    what: &PluginFn,
+    input: &crate::ViewInput,
+) -> Result<(Vec<serde_json::Value>, String), String> {
+    with_plugin(
+        env,
+        source,
+        perms,
+        Limits::default(),
+        None,
+        false,
+        |lua, d| {
+            let (f, css) = drawing_fn(d, what)?;
+            let (nodes, _) = crate::view::build_with(lua, env, f, input, None)?;
+            Ok((nodes, css))
+        },
+    )
+}
+
+/// Runs a handler in something a plugin drew (as [`crate::view_event`]); edits need `write`.
+#[allow(clippy::too_many_arguments)]
+pub fn plugin_event(
+    env: &Env,
+    source: &str,
+    perms: &Perms,
+    what: &PluginFn,
+    input: &crate::ViewInput,
+    index: usize,
+    handler: usize,
+    value: serde_json::Value,
+) -> Result<Vec<crate::Change>, String> {
+    let rec = RefCell::new(Recorder::default());
+    with_plugin(
+        env,
+        source,
+        perms,
+        Limits::default(),
+        perms.write.then_some(&rec),
+        false,
+        |lua, d| {
+            let (f, _) = drawing_fn(d, what)?;
+            let only = matches!(input, crate::ViewInput::Each(_)).then_some(index);
+            let (_, tree) = crate::view::build_with(lua, env, f, input, only)?;
+            crate::view::call_handler(lua, &tree, &rec, handler, value)
+        },
+    )?;
+    Ok(rec.into_inner().changes)
 }
 
 #[cfg(test)]

@@ -29,15 +29,19 @@ pub enum ViewInput {
     Collection(Vec<ItemRef>),
     /// One call per object.
     Each(Vec<ItemRef>),
+    /// A code block's text (plugins' code block renderers): `f(src, ctx)`.
+    Code(String),
+    /// A property's value (plugins' property renderers, for showing): `f(value, ctx)`, `ctx.key`.
+    Property { key: String, value: Option<String> },
 }
 
 fn err(msg: impl Into<String>) -> mlua::Error {
     mlua::Error::runtime(msg.into())
 }
 
-struct Tree<'a, 'e> {
+pub(crate) struct Tree<'a, 'e> {
     env: &'a Env<'e>,
-    handlers: Vec<Function>,
+    pub(crate) handlers: Vec<Function>,
     nodes: usize,
 }
 
@@ -185,6 +189,17 @@ fn build<'a, 'e>(
             "a view returns a function: return function(obj, ctx) … end",
         ));
     };
+    build_with(lua, env, f, input, only)
+}
+
+/// [`build`] with the view's function at hand (a plugin's).
+pub(crate) fn build_with<'a, 'e>(
+    lua: &Lua,
+    env: &'a Env<'e>,
+    f: Function,
+    input: &ViewInput,
+    only: Option<usize>,
+) -> mlua::Result<(Vec<serde_json::Value>, Tree<'a, 'e>)> {
     let mut tree = Tree {
         env,
         handlers: vec![],
@@ -210,6 +225,15 @@ fn build<'a, 'e>(
                 let obj = item(lua, env, *r)?;
                 out.push(tree.node(f.call((obj, ctx.clone()))?, 0)?);
             }
+        }
+        ViewInput::Code(src) => {
+            ctx.set("mode", "code")?;
+            out.push(tree.node(f.call((src.as_str(), ctx))?, 0)?);
+        }
+        ViewInput::Property { key, value } => {
+            ctx.set("mode", "property")?;
+            ctx.set("key", key.as_str())?;
+            out.push(tree.node(f.call((value.as_deref(), ctx))?, 0)?);
         }
     }
     Ok((out, tree))
@@ -242,23 +266,34 @@ pub fn view_event(
     session(env, limits, Some(&rec), &Access::FULL, |lua| {
         let only = matches!(input, ViewInput::Each(_)).then_some(index);
         let (_, tree) = build(lua, env, source, input, only)?;
-        // Only the handler may edit: drawing edits nothing, just like when rendering.
-        if !rec.borrow().changes.is_empty() {
-            return Err(err("a view can't edit while drawing, only in handlers"));
-        }
-        let f = tree
-            .handlers
-            .get(handler)
-            .ok_or_else(|| err("the view changed; try again"))?;
-        let v: Value = match value {
-            serde_json::Value::Bool(b) => Value::Boolean(b),
-            serde_json::Value::Number(n) => Value::Number(n.as_f64().unwrap_or(0.0)),
-            serde_json::Value::String(s) => Value::String(lua.create_string(&s)?),
-            _ => Value::Nil,
-        };
-        f.call::<()>(v)
+        call_handler(lua, &tree, &rec, handler, value)
     })?;
     Ok(rec.into_inner().changes)
+}
+
+/// Calls handler `handler` of a drawn view with `value`; only it may edit.
+pub(crate) fn call_handler(
+    lua: &Lua,
+    tree: &Tree,
+    rec: &RefCell<Recorder>,
+    handler: usize,
+    value: serde_json::Value,
+) -> mlua::Result<()> {
+    // Only the handler may edit: drawing edits nothing, just like when rendering.
+    if !rec.borrow().changes.is_empty() {
+        return Err(err("a view can't edit while drawing, only in handlers"));
+    }
+    let f = tree
+        .handlers
+        .get(handler)
+        .ok_or_else(|| err("the view changed; try again"))?;
+    let v: Value = match value {
+        serde_json::Value::Bool(b) => Value::Boolean(b),
+        serde_json::Value::Number(n) => Value::Number(n.as_f64().unwrap_or(0.0)),
+        serde_json::Value::String(s) => Value::String(lua.create_string(&s)?),
+        _ => Value::Nil,
+    };
+    f.call::<()>(v)
 }
 
 /// CSS of a view, without what could reach outside its card: declarations and rules with

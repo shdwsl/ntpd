@@ -147,6 +147,11 @@ export interface PluginInfo {
   changed: boolean;
   error: string | null;
   commands: { id: string; title: string; context: "global" | "editing" | "selection"; label: string | null }[];
+  views: { name: string; kind: "collection" | "card" }[];
+  /** Languages of the fenced code blocks it draws. */
+  code_blocks: string[];
+  /** Property renderers: `display: <id>.<name>`. */
+  properties: string[];
   /** `[keymap.<context>]` of its manifest. */
   keymap: Record<string, Record<string, string | false>> | null;
 }
@@ -322,7 +327,11 @@ export interface UiView {
   error: string | null;
 }
 
-export type ViewTarget = { kind: "query"; block: BlockKey } | { kind: "card"; item: { kind: "page" | "block"; key: number }; view: string };
+export type ViewTarget =
+  | { kind: "query"; block: BlockKey }
+  | { kind: "card"; item: { kind: "page" | "block"; key: number }; view: string }
+  /** A fenced code block drawn by a plugin. */
+  | { kind: "code"; block: BlockKey };
 
 export interface QueryView {
   view: string | null;
@@ -378,6 +387,8 @@ export const api = {
   /** Trusts plugins with the files they have now: `[id, hash]` as listed. */
   trustPlugins: (plugins: [string, string][]) => invoke<PluginInfo[]>("trust_plugins", { plugins }),
   distrustPlugin: (id: string) => invoke<PluginInfo[]>("distrust_plugin", { id }),
+  codeBlock: (block: BlockKey) => invoke<UiView | null>("code_block", { block }),
+  renderProperty: (display: string, key: string, value: string | null) => invoke<UiView | null>("render_property", { display, key, value }),
   runPluginCommand: (id: string, ctx: PluginCtx) => invoke<{ outcome: Outcome; message: string | null }>("run_plugin_command", { id, ctx }),
   strokeOutlines: (board: string, ids: string[]) => invoke<Record<string, number[]>>("stroke_outlines", { board, ids }),
   boardsWith: (page: string) => invoke<OnBoard[]>("boards_with", { page }),

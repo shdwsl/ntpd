@@ -3,6 +3,7 @@
 
 import { createMemo, createResource, createSignal, For, Match, Show, Switch } from "solid-js";
 import { api, type BlockKey, type BlockView, type ItemView, type QueryResult, type UiView } from "./api";
+import { pluginViews } from "./plugins";
 import { UiRoot } from "./Ui";
 import { clickLink, Html } from "./html";
 import { markerInfo, render, splitMarker } from "./markdown";
@@ -118,9 +119,16 @@ export function Collection(props: {
           </Show>
         </span>
         <span class="spacer" />
-        <Show when={props.custom}>
+        <Show when={props.custom && !pluginViews().includes(props.custom.view)}>
           <button class="view-button active">{props.custom!.view}</button>
         </Show>
+        <For each={collection() && props.block !== undefined ? pluginViews() : []}>
+          {(name) => (
+            <button class="view-button" classList={{ active: props.custom?.view === name }} onClick={() => props.onView(name as View)}>
+              {name}
+            </button>
+          )}
+        </For>
         <For each={collection() ? VIEWS : []}>
           {([k, label]) => (
             <button class="view-button" classList={{ active: !props.custom && view() === k }} onClick={() => props.onView(k)}>

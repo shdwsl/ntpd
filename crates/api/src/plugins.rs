@@ -14,8 +14,9 @@
 //! "mod+shift+r" = "reading.start"
 //! ```
 
+use crate::views::UiView;
 use crate::{Core, Error, Outcome, Result};
-use ntpd_query::{CommandCtx, CommandSpec, Perms};
+use ntpd_query::{CommandCtx, CommandSpec, Contributions, Perms, PluginFn, ViewInput, ViewSpec};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -55,6 +56,11 @@ pub struct PluginInfo {
     /// A broken manifest or `main.lua` (an enabled plugin with an error adds nothing).
     pub error: Option<String>,
     pub commands: Vec<CommandSpec>,
+    pub views: Vec<ViewSpec>,
+    /// Languages of the fenced code blocks it draws.
+    pub code_blocks: Vec<String>,
+    /// Property renderers, `display: <id>.<name>` in a property's definition.
+    pub properties: Vec<String>,
     /// `[keymap.<context>]` from the manifest.
     pub keymap: serde_json::Value,
 }
@@ -83,7 +89,17 @@ pub(crate) struct Plugins {
     /// Id → hash of the files it was trusted with.
     trusted: HashMap<String, String>,
     /// What a plugin's `main.lua` declared, by its hash (the same files declare the same).
-    described: HashMap<String, std::result::Result<Vec<CommandSpec>, String>>,
+    described: HashMap<String, std::result::Result<Contributions, String>>,
+    /// The enabled ones, as of the last look (`plugins`): who draws what.
+    enabled: Vec<Enabled>,
+}
+
+pub(crate) struct Enabled {
+    id: String,
+    dir: PathBuf,
+    hash: String,
+    perms: Perms,
+    adds: Contributions,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -151,6 +167,8 @@ impl Core {
     /// Which plugins the user trusts here, with which files (id → hash); the app keeps this.
     pub fn set_trusted_plugins(&mut self, trusted: HashMap<String, String>) {
         self.plugins.trusted = trusted;
+        // Who draws what, before anything is drawn.
+        self.plugins();
     }
 
     /// The graph's plugins, enabled or not; what the enabled ones add.
@@ -164,6 +182,7 @@ impl Core {
             .map(|e| e.path())
             .collect();
         dirs.sort();
+        self.plugins.enabled.clear();
         dirs.iter().filter_map(|d| self.plugin_info(d)).collect()
     }
 
@@ -185,6 +204,9 @@ impl Core {
             changed,
             error: None,
             commands: vec![],
+            views: vec![],
+            code_blocks: vec![],
+            properties: vec![],
             keymap: serde_json::Value::Null,
         };
         if !valid_id(&id) {
@@ -215,14 +237,26 @@ impl Core {
                         .and_then(|src| {
                             let perms = self.perms(&id, &m);
                             self.with_env(None, |env| ntpd_query::describe(env, &src, &perms))
-                                .map(|c| c.commands)
                         });
                     self.plugins.described.insert(hash.clone(), d.clone());
                     d
                 }
             };
             match described {
-                Ok(c) => info.commands = c,
+                Ok(c) => {
+                    info.commands = c.commands.clone();
+                    info.views = c.views.clone();
+                    info.code_blocks = c.code_blocks.clone();
+                    info.properties = c.properties.clone();
+                    let perms = self.perms(&id, &m);
+                    self.plugins.enabled.push(Enabled {
+                        id: id.clone(),
+                        dir: dir.to_path_buf(),
+                        hash: hash.clone(),
+                        perms,
+                        adds: c,
+                    });
+                }
                 Err(e) => info.error = Some(e),
             }
         }
@@ -283,6 +317,152 @@ impl Core {
             outcome: self.apply_changes(changes)?,
             message,
         })
+    }
+}
+
+impl Core {
+    /// The enabled plugin that draws `what` (a property's `display` is `<id>.<name>`), and the
+    /// function as the plugin names it.
+    fn drawer(&self, what: &PluginFn) -> Option<(&Enabled, PluginFn)> {
+        self.plugins.enabled.iter().find_map(|e| match what {
+            PluginFn::View(n) => e
+                .adds
+                .views
+                .iter()
+                .any(|v| v.name == *n)
+                .then(|| (e, what.clone())),
+            PluginFn::CodeBlock(l) => e.adds.code_blocks.contains(l).then(|| (e, what.clone())),
+            PluginFn::Property(d) => {
+                let (id, name) = d.split_once('.')?;
+                (id == e.id && e.adds.properties.iter().any(|p| p == name))
+                    .then(|| (e, PluginFn::Property(name.to_owned())))
+            }
+        })
+    }
+
+    /// Does an enabled plugin draw the view `name` (as a collection or a card)?
+    pub(crate) fn plugin_view(&self, name: &str, kind: &str) -> bool {
+        self.plugins.enabled.iter().any(|e| {
+            e.adds
+                .views
+                .iter()
+                .any(|v| v.name == name && v.kind == kind)
+        })
+    }
+
+    /// Draws with a plugin; `None` if no enabled plugin draws `what`. The plugin's files must
+    /// still be the trusted ones.
+    pub(crate) fn plugin_draw(
+        &self,
+        what: &PluginFn,
+        input: &ViewInput,
+        this: Option<crate::BlockKey>,
+    ) -> Option<(String, Drawn)> {
+        let (e, f) = self.drawer(what)?;
+        let label = format!(
+            "{}:{}",
+            e.id,
+            match &f {
+                PluginFn::View(n) | PluginFn::CodeBlock(n) | PluginFn::Property(n) => n,
+            }
+        );
+        let out = self.plugin_main(e).and_then(|src| {
+            self.with_env(this, |env| {
+                ntpd_query::render_plugin(env, &src, &e.perms, &f, input)
+            })
+        });
+        Some((label, out))
+    }
+
+    /// A handler in something a plugin drew; its edits are one undo step.
+    pub(crate) fn plugin_event(
+        &self,
+        what: &PluginFn,
+        input: &ViewInput,
+        this: Option<crate::BlockKey>,
+        index: usize,
+        handler: usize,
+        value: serde_json::Value,
+    ) -> Result<Vec<ntpd_query::Change>> {
+        let (e, f) = self
+            .drawer(what)
+            .ok_or_else(|| Error::Plugin(format!("nothing draws {what:?}")))?;
+        let src = self.plugin_main(e).map_err(Error::Plugin)?;
+        self.with_env(this, |env| {
+            ntpd_query::plugin_event(env, &src, &e.perms, &f, input, index, handler, value)
+        })
+        .map_err(Error::Plugin)
+    }
+
+    fn plugin_main(&self, e: &Enabled) -> std::result::Result<String, String> {
+        if hash_dir(&e.dir).ok().as_ref() != Some(&e.hash) {
+            return Err(format!(
+                "plugin {:?} changed; it is off until trusted again",
+                e.id
+            ));
+        }
+        std::fs::read_to_string(e.dir.join("main.lua")).map_err(|e| format!("main.lua: {e}"))
+    }
+
+    /// A fenced code block drawn by a plugin (```` ```<lang> ````), if one draws its language.
+    pub fn code_block(&self, block: crate::BlockKey) -> Result<Option<UiView>> {
+        let b = self
+            .graph
+            .block(block)
+            .ok_or(ntpd_model::Error::NoBlock(block))?;
+        let Some(lang) = fence_lang(&b.content) else {
+            return Ok(None);
+        };
+        let Some((src, _)) = ntpd_query::parse_fence(&b.content, &lang) else {
+            return Ok(None);
+        };
+        let what = PluginFn::CodeBlock(lang.to_lowercase());
+        Ok(self
+            .plugin_draw(&what, &ViewInput::Code(src), Some(block))
+            .map(|(view, out)| ui_view(view, out)))
+    }
+
+    /// A property's value drawn by a plugin's renderer (`display` is `<id>.<name>`).
+    pub fn render_property(
+        &self,
+        display: &str,
+        key: &str,
+        value: Option<String>,
+    ) -> Result<Option<UiView>> {
+        let input = ViewInput::Property {
+            key: key.to_owned(),
+            value,
+        };
+        Ok(self
+            .plugin_draw(&PluginFn::Property(display.to_owned()), &input, None)
+            .map(|(view, out)| ui_view(view, out)))
+    }
+}
+
+/// The language of a block that is one fenced code block.
+fn fence_lang(content: &str) -> Option<String> {
+    let first = content.lines().next()?.trim().strip_prefix("```")?;
+    let lang = first.split_whitespace().next()?;
+    (!lang.is_empty()).then(|| lang.to_owned())
+}
+
+/// What a plugin drew: the trees and its CSS, or why not.
+pub(crate) type Drawn = std::result::Result<(Vec<serde_json::Value>, String), String>;
+
+pub(crate) fn ui_view(view: String, out: Drawn) -> UiView {
+    match out {
+        Ok((nodes, css)) => UiView {
+            view,
+            nodes,
+            css,
+            error: None,
+        },
+        Err(e) => UiView {
+            view,
+            nodes: vec![],
+            css: String::new(),
+            error: Some(e),
+        },
     }
 }
 

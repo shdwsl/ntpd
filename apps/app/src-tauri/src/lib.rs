@@ -441,6 +441,8 @@ pub fn run() {
             plugins::trust_plugins,
             plugins::distrust_plugin,
             plugins::run_plugin_command,
+            plugins::code_block,
+            plugins::render_property,
             boards_with,
             search_boards,
             recognize_shape,

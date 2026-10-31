@@ -4,14 +4,14 @@
 // property renderers look the same. There's no HTML from the graph here: every element is built
 // from a known primitive, text is text, Markdown goes through the same safe renderer as blocks.
 
-import { createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
+import { createResource, createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
 import { render as mount } from "solid-js/web";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import type { UiItem, ViewTarget } from "./api";
+import { api, type BlockView, type UiItem, type ViewTarget } from "./api";
 import { clickLink } from "./html";
 import { render } from "./markdown";
 import { colorOf, PropsBox } from "./Props";
-import { exec, navigate, openPage, setError, typeIcon, viewEvent } from "./state";
+import { exec, navigate, openPage, setError, typeIcon, version, viewEvent } from "./state";
 
 interface Node {
   t: string;
@@ -241,5 +241,41 @@ function Checkbox(props: { node: Node; cls: string; fire: (key: string, value: u
       />
       {str(p.label)}
     </label>
+  );
+}
+
+/** The language of a block that is one fenced code block. */
+export const fenceLang = (content: string) => /^```([^\s`]+)/.exec(content.trimStart())?.[1]?.toLowerCase() ?? null;
+
+/** A fenced code block a plugin draws (ARCHITECTURE §8); ✎ edits its text. */
+export function PluginCode(props: { block: BlockView; onEdit: () => void }) {
+  const [view] = createResource(
+    () => [props.block.key, props.block.content, version()] as const,
+    ([key]) => api.codeBlock(key).catch((e) => ({ view: "", nodes: [], css: "", error: String(e) })),
+  );
+  return (
+    <div class="plugin-code" onClick={(e) => e.stopPropagation()}>
+      <button class="icon-button small plugin-code-edit" title="Изменить текст блока" onClick={() => props.onEdit()}>
+        ✎
+      </button>
+      <Show when={view()} keyed>
+        {(v) => <UiRoot nodes={v.nodes} css={v.css} error={v.error} target={{ kind: "code", block: props.block.key }} />}
+      </Show>
+    </div>
+  );
+}
+
+/** A property's value drawn by a plugin's renderer (`display: <plugin>.<name>`); a click edits. */
+export function PluginProp(props: { display: string; propKey: string; value: string; onEdit: () => void }) {
+  const [view] = createResource(
+    () => [props.display, props.propKey, props.value] as const,
+    ([d, k, v]) => api.renderProperty(d, k, v || null).catch((e) => ({ view: "", nodes: [], css: "", error: String(e) })),
+  );
+  return (
+    <span class="plugin-prop" onClick={() => props.onEdit()}>
+      <Show when={view()} keyed>
+        {(v) => <UiRoot nodes={v.nodes} css={v.css} error={v.error} target={{ kind: "code", block: -1 }} />}
+      </Show>
+    </span>
   );
 }

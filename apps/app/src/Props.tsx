@@ -6,7 +6,9 @@ import { createSignal, For, Match, Show, Switch } from "solid-js";
 import type { PropSpec } from "./api";
 import { clickLink, Html } from "./html";
 import { render } from "./markdown";
+import { propertyRenderers } from "./plugins";
 import { setError, specsFor } from "./state";
+import { PluginProp } from "./Ui";
 
 export const PROPERTY_KEY = /^[\p{L}\p{N}_-]+$/u;
 /** A whole line `key:: value`, as typed in the editor. */
@@ -197,6 +199,9 @@ function Value(props: {
           disabled={props.readonly}
           onChange={(e) => props.onSet(e.currentTarget.checked ? "true" : "false")}
         />
+      </Match>
+      <Match when={!props.editing && propertyRenderers().has(spec()?.display ?? "")}>
+        <PluginProp display={spec()!.display!} propKey={props.row.key} value={v()} onEdit={props.onEdit} />
       </Match>
       <Match when={type() === "number" && spec()?.display === "stars"}>
         <Stars value={Number(v()) || 0} max={spec()?.max ?? 5} readonly={props.readonly} onSet={(n) => props.onSet(n ? String(n) : "")} />

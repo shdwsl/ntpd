@@ -9,6 +9,8 @@ import { colorOf, PROPERTY_LINE, PropsBox, withProperty } from "./Props";
 import { mod as modKey, shortcut } from "./platform";
 import { isQuery, QueryBlock } from "./Query";
 import { isTransform, TransformBlock } from "./Transform";
+import { codeLangs } from "./plugins";
+import { fenceLang, PluginCode } from "./Ui";
 import {
   contentOf,
   editing,
@@ -184,6 +186,9 @@ function Rendered(props: { block: BlockView; readonly?: boolean }) {
           </Match>
           <Match when={isTransform(props.block.content)}>
             <TransformBlock block={props.block} onEdit={edit} />
+          </Match>
+          <Match when={codeLangs().has(fenceLang(props.block.content) ?? "")}>
+            <PluginCode block={props.block} onEdit={edit} />
           </Match>
         </Switch>
       </Show>

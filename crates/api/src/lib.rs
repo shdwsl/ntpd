@@ -255,6 +255,8 @@ pub enum ViewTarget {
         item: ntpd_query::ItemRef,
         view: String,
     },
+    /// A fenced code block drawn by a plugin.
+    Code { block: BlockKey },
 }
 
 /// The items of a query's output (groups flattened).
@@ -442,7 +444,7 @@ impl Core {
             ntpd_query::run(env, &source, ntpd_query::Limits::default())
         });
         let custom = match &view {
-            Some(v) if self.schema.view_page(v).is_some() => {
+            Some(v) if self.schema.view_page(v).is_some() || self.plugin_view(v, "collection") => {
                 Some(self.render_collection(v, refs_of(&out), Some(block)))
             }
             _ => None,
@@ -473,11 +475,19 @@ impl Core {
                 Ok(nodes) => (nodes, css, None),
                 Err(e) => (vec![], css, Some(e)),
             },
-            None => (
-                vec![],
-                String::new(),
-                Some(format!("view page {name:?} has no ```lua block")),
-            ),
+            None => {
+                let input = ntpd_query::ViewInput::Collection(refs);
+                if let Some((_, out)) =
+                    self.plugin_draw(&ntpd_query::PluginFn::View(name.to_owned()), &input, this)
+                {
+                    return plugins::ui_view(name.to_owned(), out);
+                }
+                (
+                    vec![],
+                    String::new(),
+                    Some(format!("view page {name:?} has no ```lua block")),
+                )
+            }
         };
         UiView {
             view: name.to_owned(),
@@ -524,9 +534,20 @@ impl Core {
                 let (source, view) = ntpd_query::parse_block(&b.content)
                     .ok_or_else(|| Error::Transform("not a query block".into()))?;
                 let view = view.ok_or_else(|| Error::Transform("no view".into()))?;
-                let (code, _) = self
-                    .view_source(&view)
-                    .ok_or_else(|| Error::Transform(format!("no view {view:?}")))?;
+                let Some((code, _)) = self.view_source(&view) else {
+                    let refs = self.with_env(Some(block), |env| {
+                        refs_of(&ntpd_query::run(env, &source, limits))
+                    });
+                    let changes = self.plugin_event(
+                        &ntpd_query::PluginFn::View(view),
+                        &ntpd_query::ViewInput::Collection(refs),
+                        Some(block),
+                        0,
+                        handler,
+                        value,
+                    )?;
+                    return self.apply_changes(changes);
+                };
                 self.with_env(Some(block), |env| {
                     let refs = refs_of(&ntpd_query::run(env, &source, limits));
                     ntpd_query::view_event(
@@ -541,9 +562,17 @@ impl Core {
                 })
             }
             ViewTarget::Card { item, view } => {
-                let (code, _) = self
-                    .view_source(&view)
-                    .ok_or_else(|| Error::Transform(format!("no view {view:?}")))?;
+                let Some((code, _)) = self.view_source(&view) else {
+                    let changes = self.plugin_event(
+                        &ntpd_query::PluginFn::View(view),
+                        &ntpd_query::ViewInput::Each(vec![item]),
+                        None,
+                        0,
+                        handler,
+                        value,
+                    )?;
+                    return self.apply_changes(changes);
+                };
                 self.with_env(None, |env| {
                     ntpd_query::view_event(
                         env,
@@ -555,6 +584,31 @@ impl Core {
                         limits,
                     )
                 })
+            }
+            ViewTarget::Code { block } => {
+                let b = self
+                    .graph
+                    .block(block)
+                    .ok_or(ntpd_model::Error::NoBlock(block))?;
+                let lang = b
+                    .content
+                    .lines()
+                    .next()
+                    .and_then(|l| l.trim().strip_prefix("```"))
+                    .and_then(|l| l.split_whitespace().next())
+                    .unwrap_or_default()
+                    .to_owned();
+                let (src, _) = ntpd_query::parse_fence(&b.content, &lang)
+                    .ok_or_else(|| Error::Plugin("not a code block".into()))?;
+                let changes = self.plugin_event(
+                    &ntpd_query::PluginFn::CodeBlock(lang.to_lowercase()),
+                    &ntpd_query::ViewInput::Code(src),
+                    Some(block),
+                    0,
+                    handler,
+                    value,
+                )?;
+                return self.apply_changes(changes);
             }
         }
         .map_err(Error::Transform)?;
@@ -606,7 +660,14 @@ impl Core {
                         )
                     })
                     .map(|nodes| (nodes, css)),
-                None => Err(format!("view page {name:?} has no ```lua block")),
+                None => self
+                    .plugin_draw(
+                        &ntpd_query::PluginFn::View(name.clone()),
+                        &ntpd_query::ViewInput::Each(refs.clone()),
+                        None,
+                    )
+                    .map(|(_, out)| out)
+                    .unwrap_or_else(|| Err(format!("view page {name:?} has no ```lua block"))),
             };
             for (k, i) in idx.iter().enumerate() {
                 let (r, v) = &mut out[*i];

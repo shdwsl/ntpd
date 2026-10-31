@@ -24,7 +24,10 @@ const PRELUDE: &str = include_str!("prelude.lua");
 mod plugin;
 mod transform;
 mod view;
-pub use plugin::{CommandCtx, CommandSpec, Contributions, Perms, describe, run_command};
+pub use plugin::{
+    CommandCtx, CommandSpec, Contributions, Perms, PluginFn, ViewSpec, describe, plugin_event,
+    render_plugin, run_command,
+};
 pub use transform::{Change, Recorder};
 pub use view::{ViewInput, render_view, sanitize_css, view_event};
 

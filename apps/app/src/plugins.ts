@@ -6,7 +6,7 @@
 import { createSignal } from "solid-js";
 import { api, type PluginInfo } from "./api";
 import { type Command, type Context, registerCommands, setPluginLayers } from "./commands";
-import { editing, route, runPluginCommand, selectedRoots, selection, setError } from "./state";
+import { editing, refresh, route, runPluginCommand, selectedRoots, selection, setError } from "./state";
 
 const [plugins, setPluginsSignal] = createSignal<PluginInfo[]>([]);
 export { plugins };
@@ -26,6 +26,14 @@ function ctxFor(context: Context) {
   if (context === "selection") return { context, block: selection()?.head, selection: selectedRoots(), page };
   return { context, page };
 }
+
+const enabled = () => plugins().filter((p) => p.enabled && !p.error);
+/** Languages of fenced code blocks enabled plugins draw. */
+export const codeLangs = () => new Set(enabled().flatMap((p) => p.code_blocks));
+/** `display` values that name an enabled plugin's property renderer (`<id>.<name>`). */
+export const propertyRenderers = () => new Set(enabled().flatMap((p) => p.properties.map((n) => `${p.id}.${n}`)));
+/** Collection views enabled plugins add (for the view switcher). */
+export const pluginViews = () => [...new Set(enabled().flatMap((p) => p.views.filter((v) => v.kind === "collection").map((v) => v.name)))];
 
 let unregister = () => {};
 
@@ -58,6 +66,8 @@ function set(list: PluginInfo[]) {
     })),
   );
   if (waiting().length) setAsking(true);
+  // What they draw changed: views, cards and code blocks draw again.
+  refresh();
 }
 
 /** Reads the plugins again (graph opened, files changed by a pull). */
