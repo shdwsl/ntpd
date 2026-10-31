@@ -64,6 +64,7 @@ pub enum Op {
         elements: Vec<ntpd_board::Element>,
         invalid: Vec<String>,
         path: Option<PathBuf>,
+        strokes: Vec<ntpd_board::ink::Stroke>,
     },
     DeleteBoard {
         board: BoardKey,
@@ -76,6 +77,14 @@ pub enum Op {
     RemoveElement {
         board: BoardKey,
         id: String,
+    },
+    AddStrokes {
+        board: BoardKey,
+        strokes: Vec<ntpd_board::ink::Stroke>,
+    },
+    RemoveStrokes {
+        board: BoardKey,
+        ids: Vec<u64>,
     },
 }
 
@@ -116,6 +125,7 @@ impl Graph {
             | Op::DeleteBoard { .. }
             | Op::PutElement { .. }
             | Op::RemoveElement { .. } => self.apply_board(op),
+            Op::AddStrokes { .. } | Op::RemoveStrokes { .. } => self.apply_ink(op),
 
             Op::InsertBlock { at, tree } => {
                 self.check_slot(at, None)?;

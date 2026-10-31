@@ -6,13 +6,32 @@
   const pages = { Dune: { name: "Dune", kind: "page", exists: true, types: ["Book"], properties: [], blocks: [{ key: 1, id: null, content: "Herbert, **1965**", properties: [], children: [{ key: 2, id: null, content: "[[Arrakis]]", properties: [], children: [], types: [] }], types: [] }] } };
   let n = 0;
   const id = () => "m" + String(++n).padStart(5, "0");
+  let sn = 0;
+  const sid = () => (++sn).toString(16).padStart(16, "0");
+  // Not perfect-freehand: a polyline thickened by `size`, enough to hit, select and see.
+  function stroke(s) {
+    const pts = s.points.length > 1 ? s.points : [s.points[0], [s.points[0][0] + 0.1, s.points[0][1]]];
+    const l = [], r = [];
+    pts.forEach((p, i) => {
+      const q = pts[Math.min(i + 1, pts.length - 1)], o = pts[Math.max(i - 1, 0)];
+      const dx = q[0] - o[0], dy = q[1] - o[1], len = Math.hypot(dx, dy) || 1;
+      const nx = (-dy / len) * s.size / 2, ny = (dx / len) * s.size / 2;
+      l.push(p[0] + nx, p[1] + ny);
+      r.unshift(p[0] - nx, p[1] - ny);
+    });
+    const outline = [];
+    for (let i = 0; i < l.length; i += 2) outline.push(l[i], l[i + 1]);
+    for (let i = 0; i < r.length; i += 2) outline.push(r[i], r[i + 1]);
+    const xs = outline.filter((_, i) => i % 2 === 0), ys = outline.filter((_, i) => i % 2 === 1);
+    return { id: sid(), tool: s.tool, color: s.color, size: s.size, points: s.points, outline, bounds: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
+  }
   const out = (extra = {}) => ({ focus: null, changed: [], removed: [], block_id: null, elements: [], boards: [], removed_boards: [], ...extra });
-  function edit(c) {
-    log.push(JSON.parse(JSON.stringify(c)));
+  function edit(c, inner = false) {
+    if (!inner) log.push(JSON.parse(JSON.stringify(c)));
     const b = boards[(c.board ?? c.name ?? "").toLowerCase()];
     switch (c.cmd) {
       case "create_board":
-        boards[c.name.toLowerCase()] = { name: c.name, elements: [] };
+        boards[c.name.toLowerCase()] = { name: c.name, elements: [], strokes: [] };
         return out({ boards: [c.name] });
       case "add_elements": {
         const ren = {};
@@ -31,6 +50,37 @@
         b.elements[i] = { id: e.id, type: "ref", x: e.x, y: e.y, w: e.w, h: e.h, z: e.z, ...(page ? { page } : { block: "jjjjjj" }) };
         if (page) pages[page] = { name: page, kind: "page", exists: true, types: [], properties: [], blocks: [{ key: 9, id: null, content: e.text ?? "", properties: [], children: [], types: [] }] };
         return out({ boards: [b.name], changed: page ? [page] : [] });
+      }
+      case "add_stroke": {
+        const st = stroke(c.stroke);
+        b.strokes.push(st);
+        return out({ elements: [st.id], boards: [b.name] });
+      }
+      case "remove_strokes":
+        b.strokes = b.strokes.filter((s) => !c.ids.includes(s.id));
+        return out({ boards: [b.name] });
+      case "transform_ink": {
+        const { dx = 0, dy = 0, scale = 1, origin = [0, 0] } = c;
+        const made = c.ids.map((i) => {
+          const s = b.strokes.find((x) => x.id === i);
+          const points = s.points.map(([x, y, p, t]) => [origin[0] + (x - origin[0]) * scale + dx, origin[1] + (y - origin[1]) * scale + dy, p, t]);
+          return stroke({ ...s, color: c.color ?? s.color, size: s.size * scale, points });
+        });
+        b.strokes = b.strokes.filter((s) => !c.ids.includes(s.id)).concat(made);
+        return out({ elements: made.map((s) => s.id), boards: [b.name] });
+      }
+      case "erase":
+        // Partial erasing isn't simulated: touched strokes go.
+        b.strokes = b.strokes.filter((s) => !s.points.some((p) => c.path.some((q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < c.radius + s.size)));
+        return out({ boards: [b.name] });
+      case "batch": {
+        const o = out();
+        for (const x of c.cmds) {
+          const r = edit(x, true);
+          o.elements.push(...r.elements);
+          o.boards.push(...r.boards);
+        }
+        return o;
       }
       case "remove_elements": {
         const gone = new Set(c.ids);
@@ -68,9 +118,12 @@
               item({ kind: "block", page: "Work", block: 42, name: "write report", content: "TODO write report", status: "TODO" }),
             ],
           };
-      return JSON.parse(JSON.stringify({ name: b.name, elements: b.elements, pages: ps, blocks: {}, queries }));
+      const strokes = b.strokes.map(({ points, ...s }) => s);
+      return JSON.parse(JSON.stringify({ name: b.name, elements: b.elements, pages: ps, blocks: {}, queries, strokes }));
     },
     edit: ({ cmd }) => edit(cmd),
+    // A held stroke snaps to a line between its ends.
+    recognize_shape: ({ points }) => (points.length > 2 ? ["line", [points[0], points.at(-1)]] : null),
     boards_with: () => [],
     search: () => [],
     search_boards: ({ query }) =>

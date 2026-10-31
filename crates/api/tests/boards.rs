@@ -287,3 +287,116 @@ fn query_cards_and_blocks_pulled_out_of_them() {
     core.undo().unwrap();
     assert!(core.page("Work").unwrap().blocks[0].id.is_none());
 }
+
+#[test]
+fn ink_draw_erase_and_lasso() {
+    use ntpd_api::NewStroke;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut core, _) = Core::open(dir.path()).unwrap();
+    core.run(EditCmd::CreateBoard { name: "B".into() }).unwrap();
+    let line = |y: f64| NewStroke {
+        tool: "pen".into(),
+        color: "#ff0000".into(),
+        size: 4.0,
+        points: (0..=20).map(|i| [i as f64 * 10.0, y, 0.5, 0.0]).collect(),
+    };
+    let a = core
+        .run(EditCmd::AddStroke {
+            board: "B".into(),
+            stroke: line(0.0),
+        })
+        .unwrap()
+        .elements[0]
+        .clone();
+    let b = core
+        .run(EditCmd::AddStroke {
+            board: "B".into(),
+            stroke: line(100.0),
+        })
+        .unwrap()
+        .elements[0]
+        .clone();
+    let v = core.board("B").unwrap();
+    assert_eq!(v.strokes.len(), 2);
+    let s = v.strokes.iter().find(|s| s.id == a).unwrap();
+    assert_eq!((s.tool, s.color.as_str()), ("pen", "#ff0000"));
+    assert!(s.outline.len() > 20 && s.bounds[2] > 195.0);
+
+    // Pixel eraser across the middle of the first line: two pieces; the second line untouched.
+    core.run(EditCmd::Erase {
+        board: "B".into(),
+        path: vec![[100.0, -20.0], [100.0, 20.0]],
+        radius: 6.0,
+        partial: true,
+    })
+    .unwrap();
+    let ids: Vec<String> = core
+        .board("B")
+        .unwrap()
+        .strokes
+        .iter()
+        .map(|s| s.id.clone())
+        .collect();
+    assert_eq!(ids.len(), 3);
+    assert!(ids.contains(&b) && !ids.contains(&a));
+    core.undo().unwrap();
+    // Stroke eraser takes the whole line.
+    core.run(EditCmd::Erase {
+        board: "B".into(),
+        path: vec![[50.0, 98.0]],
+        radius: 4.0,
+        partial: false,
+    })
+    .unwrap();
+    assert_eq!(core.board("B").unwrap().strokes.len(), 1);
+    core.undo().unwrap();
+
+    // Lasso: move and recolour both as one step.
+    let out = core
+        .run(EditCmd::TransformInk {
+            board: "B".into(),
+            ids: vec![a.clone(), b.clone()],
+            dx: 10.0,
+            dy: 5.0,
+            scale: 2.0,
+            origin: [0.0, 0.0],
+            color: Some("#0000ff".into()),
+        })
+        .unwrap();
+    assert_eq!(out.elements.len(), 2);
+    let v = core.board("B").unwrap();
+    let moved = v.strokes.iter().find(|s| s.id == out.elements[1]).unwrap();
+    assert_eq!((moved.color.as_str(), moved.size), ("#0000ff", 8.0));
+    assert!(moved.bounds[1] > 200.0, "{:?}", moved.bounds);
+    core.undo().unwrap();
+    let ids: Vec<String> = core
+        .board("B")
+        .unwrap()
+        .strokes
+        .iter()
+        .map(|s| s.id.clone())
+        .collect();
+    assert!(ids.contains(&a) && ids.contains(&b));
+
+    // Recognition.
+    let (shape, pts) = ntpd_api::ink::recognize(
+        &(0..=30)
+            .map(|i| {
+                [
+                    i as f64 * 5.0,
+                    i as f64 * 2.0 + (i % 3) as f64 * 0.5,
+                    -1.0,
+                    0.0,
+                ]
+            })
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    assert_eq!(shape, "line");
+    assert!(pts.len() >= 2);
+
+    core.save().unwrap();
+    let (core2, w) = Core::open(dir.path()).unwrap();
+    assert!(w.is_empty());
+    assert_eq!(core2.board("B").unwrap().strokes.len(), 2);
+}

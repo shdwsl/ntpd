@@ -2576,6 +2576,7 @@ dependencies = [
  "notify-debouncer-mini",
  "ntpd-board",
  "ntpd-index",
+ "ntpd-ink",
  "ntpd-model",
  "ntpd-query",
  "ntpd-schema",

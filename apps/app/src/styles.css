@@ -1603,6 +1603,8 @@ mark {
   --board-green: #22c55e;
   --board-gray: #9ca3af;
   --board-dot: color-mix(in srgb, var(--fg) 14%, transparent);
+  /* Ink "#000000" (ink.ts): the text colour, so black ink stays readable in the dark theme. */
+  --ink: var(--fg);
 }
 main.board-pane {
   padding: 0;
@@ -1627,7 +1629,7 @@ main.board-pane {
 .board.panning {
   cursor: grabbing;
 }
-.board:is(.tool-card, .tool-sticky, .tool-text, .tool-rect, .tool-ellipse, .tool-diamond, .tool-frame, .tool-arrow, .tool-line) {
+.board:is(.tool-card, .tool-sticky, .tool-text, .tool-rect, .tool-ellipse, .tool-diamond, .tool-frame, .tool-arrow, .tool-line, .tool-pen, .tool-marker, .tool-lasso) {
   cursor: crosshair;
 }
 .board-world {
@@ -1918,6 +1920,65 @@ main.board-pane {
   justify-content: center;
   max-width: calc(100% - 32px);
 }
+.board-ink {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.board-ink path.ink-marker {
+  fill-opacity: 0.45;
+}
+.board-ink path.erasing {
+  opacity: 0.2;
+}
+.board-ink path.selected {
+  filter: drop-shadow(0 0 1.5px var(--accent));
+}
+.board-lasso {
+  fill: var(--accent-softer);
+  stroke: var(--accent);
+}
+.board-inkbox {
+  position: absolute;
+  outline: calc(1px / var(--z)) dashed var(--accent);
+  outline-offset: calc(6px / var(--z));
+  cursor: move;
+}
+.board-inkbox .board-handle.se {
+  right: calc(-12px / var(--z));
+  bottom: calc(-12px / var(--z));
+}
+/* The stroke being drawn: over the board, under the controls; screen-sized. */
+.board-wet {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 4;
+}
+.board-inkbar {
+  left: 50%;
+  bottom: 64px;
+  transform: translateX(-50%);
+}
+.board-inkbar .swatch.active,
+.board-inkbar .text-button.active {
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
+}
+.board-inkbar .text-button.active {
+  box-shadow: none;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.ink-size span {
+  display: block;
+  border-radius: 50%;
+  background: currentColor;
+}
+.board-inkbar .swatch,
 .board-selbar .swatch {
   width: 18px;
   height: 18px;
@@ -1929,6 +1990,7 @@ main.board-pane {
 .board-selbar .swatch.none {
   background: linear-gradient(135deg, transparent 45%, var(--danger) 45% 55%, transparent 55%);
 }
+.board-inkbar .sep,
 .board-selbar .sep {
   width: 1px;
   height: 18px;

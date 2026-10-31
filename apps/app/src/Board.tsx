@@ -3,22 +3,32 @@
 // Every change is a board command (one undo step); while dragging, a local draft moves things
 // and the command goes out on release.
 //
+// Ink (pen, marker, eraser, lasso) is a third layer over both: dry strokes are SVG paths of the
+// outlines the core computed; the stroke being drawn is painted on a low-latency canvas
+// (coalesced and predicted pointer events) and stays there until the core's version arrives.
+// Holding the pen still at the end of a stroke snaps it to a line or shape.
+//
 // Pan: drag empty space with the hand tool, Space or the middle button; two-finger scroll.
 // Zoom: pinch (Safari/WKWebView sends gesture events, Chromium ctrl+wheel), mod+wheel, mod+=/-/0.
 
 import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
-import { api, type BoardElement, type BoardView } from "./api";
+import { api, type BoardElement, type BoardView, type EditCmd, type InkPoint, type InkTool, type StrokeView } from "./api";
 import { BoardItem, isTextual } from "./BoardItem";
 import { clickLink } from "./html";
 import { TOOL_ICONS } from "./icons";
+import { INK, loadSettings, MARKER_COLORS, outlinePath, PEN_COLORS, pointInPolygon, sample, saveSettings, SIZES, strokeHit, strokeInLasso, wetOutline } from "./ink";
 import { mod, shortcut } from "./platform";
 import { exec, graphRoot, navigate, refresh, setError, version } from "./state";
 
-export type Tool = "select" | "hand" | "card" | "sticky" | "text" | "rect" | "ellipse" | "diamond" | "arrow" | "line" | "frame" | "query" | "page";
+export type Tool = "select" | "hand" | "pen" | "marker" | "eraser" | "lasso" | "card" | "sticky" | "text" | "rect" | "ellipse" | "diamond" | "arrow" | "line" | "frame" | "query" | "page";
 
 const TOOLS: { tool: Tool; key: string; label: string }[] = [
   { tool: "select", key: "V", label: "Выбор" },
   { tool: "hand", key: "H", label: "Рука" },
+  { tool: "pen", key: "P", label: "Перо (держите в конце — фигура)" },
+  { tool: "marker", key: "M", label: "Маркер" },
+  { tool: "eraser", key: "E", label: "Ластик (E ещё раз — целиком / часть штриха)" },
+  { tool: "lasso", key: "K", label: "Лассо" },
   { tool: "card", key: "C", label: "Карточка" },
   { tool: "sticky", key: "S", label: "Стикер" },
   { tool: "text", key: "T", label: "Текст" },
@@ -29,9 +39,14 @@ const TOOLS: { tool: Tool; key: string; label: string }[] = [
   { tool: "line", key: "L", label: "Линия" },
   { tool: "frame", key: "F", label: "Фрейм" },
   { tool: "query", key: "Q", label: "Запрос (живой результат)" },
-  { tool: "page", key: "P", label: "Страница или блок графа" },
+  { tool: "page", key: "G", label: "Страница или блок графа" },
 ];
 const TOOL_BY_CODE = Object.fromEntries(TOOLS.map((t) => [`Key${t.key}`, t.tool]));
+const isInkTool = (t: Tool): t is InkTool => t === "pen" || t === "marker";
+/** Eraser radius on screen. */
+const ERASER = 10;
+/** Still this long at the end of a stroke: try it as a shape. */
+const HOLD_MS = 600;
 
 export const PALETTE = ["yellow", "orange", "red", "pink", "purple", "blue", "teal", "green", "gray"];
 
@@ -108,7 +123,16 @@ type Drag =
   | { kind: "resize"; start: Pt; orig: BoardElement; corner: string }
   | { kind: "marquee"; start: Pt; now: Pt; base: Set<string> }
   | { kind: "create"; tool: Tool; start: Pt; now: Pt }
-  | { kind: "connect"; tool: "arrow" | "line"; from: string | null; start: Pt; now: Pt; over: string | null };
+  | { kind: "connect"; tool: "arrow" | "line"; from: string | null; start: Pt; now: Pt; over: string | null }
+  // Mutated in place while drawing (no reactivity per sample); the canvas repaints.
+  | { kind: "ink"; tool: InkTool; color: string; size: number; points: InkPoint[]; predicted: InkPoint[]; snapped: boolean; hold?: number; still: Pt }
+  | { kind: "erase"; path: [number, number][]; hits: Set<string>; partial: boolean }
+  | { kind: "lasso"; points: number[] }
+  | { kind: "inkmove"; start: Pt; box: Box; scale: boolean; moved: boolean };
+
+/** Lasso move/scale in progress: `p' = origin + (p - origin) * scale + (dx, dy)`. */
+type InkXf = { ids: Set<string>; dx: number; dy: number; scale: number; origin: Pt };
+const xfPt = (t: InkXf, x: number, y: number): Pt => ({ x: t.origin.x + (x - t.origin.x) * t.scale + t.dx, y: t.origin.y + (y - t.origin.y) * t.scale + t.dy });
 
 let clipboard: BoardElement[] = [];
 
@@ -152,6 +176,33 @@ export function BoardScreen(props: { name: string; focus?: string }) {
   const [picking, setPicking] = createSignal<Pt | null>(null);
   let space = false;
 
+  // --- ink state ---
+  const strokes = createMemo(() => view.latest?.strokes ?? []);
+  const strokeById = createMemo(() => new Map(strokes().map((s) => [s.id, s])));
+  const [ink, setInk] = createSignal(loadSettings());
+  createEffect(() => saveSettings(ink()));
+  /** Strokes taken by the lasso (elements it took are in `selected`). */
+  const [inkSel, setInkSel] = createSignal<Set<string>>(new Set());
+  const [inkXf, setInkXf] = createSignal<InkXf | null>(null);
+  /** Strokes the eraser is about to take (whole-stroke mode), shown faded. */
+  const [erasing, setErasing] = createSignal<Set<string>>(new Set());
+  /** Finished strokes still on the wet canvas until the core's version is in the view. */
+  const pending: { tool: InkTool; color: string; outline: number[]; id?: string; failed?: boolean }[] = [];
+  /** A pen was seen: fingers pan instead of drawing (palm rejection proper is native, on iPad). */
+  let sawPen = false;
+  createEffect(
+    on(
+      () => view.latest,
+      () => {
+        setInkXf(null);
+        setErasing(new Set<string>());
+        setInkSel((sel) => new Set([...sel].filter((id) => strokeById().has(id))));
+        prunePending();
+      },
+    ),
+  );
+  createEffect(on(tool, (t) => t !== "select" && t !== "lasso" && setInkSel(new Set<string>())));
+
   // --- camera ---
   const camKey = () => `board-cam:${graphRoot()}:${props.name.toLowerCase()}`;
   const [cam, setCam] = createSignal<Camera>({ x: 0, y: 0, z: 1 });
@@ -185,12 +236,15 @@ export function BoardScreen(props: { name: string; focus?: string }) {
   /** Shows everything (not closer than 100%). */
   function fit(v: BoardView | undefined = view.latest) {
     const r = container.getBoundingClientRect();
-    const els = (v?.elements ?? []).filter((e) => !isConnector(e));
-    if (!els.length) return setCam({ x: r.width / 2, y: r.height / 3, z: 1 });
-    const x1 = Math.min(...els.map((e) => n(e.x)));
-    const y1 = Math.min(...els.map((e) => n(e.y)));
-    const x2 = Math.max(...els.map((e) => n(e.x) + n(e.w)));
-    const y2 = Math.max(...els.map((e) => n(e.y) + n(e.h)));
+    const bs: [number, number, number, number][] = [
+      ...(v?.elements ?? []).filter((e) => !isConnector(e)).map((e) => [n(e.x), n(e.y), n(e.x) + n(e.w), n(e.y) + n(e.h)] as [number, number, number, number]),
+      ...(v?.strokes ?? []).map((s) => s.bounds),
+    ];
+    if (!bs.length) return setCam({ x: r.width / 2, y: r.height / 3, z: 1 });
+    const x1 = Math.min(...bs.map((b) => b[0]));
+    const y1 = Math.min(...bs.map((b) => b[1]));
+    const x2 = Math.max(...bs.map((b) => b[2]));
+    const y2 = Math.max(...bs.map((b) => b[3]));
     const z = Math.max(0.1, Math.min(1, (r.width - 80) / (x2 - x1 || 1), (r.height - 120) / (y2 - y1 || 1)));
     setCam({ x: r.width / 2 - ((x1 + x2) / 2) * z, y: r.height / 2 - ((y1 + y2) / 2) * z, z });
   }
@@ -232,6 +286,136 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     setEditingId(null);
     await exec({ cmd: "remove_elements", board: board(), ids });
   }
+
+  // --- ink: the wet canvas and commands ---
+  let wet!: HTMLCanvasElement;
+  let wetCtx: CanvasRenderingContext2D | null = null;
+  let frame = 0;
+  const repaint = () => (frame ||= requestAnimationFrame(paintWet));
+  createEffect(on(cam, repaint));
+  onMount(() => {
+    const ro = new ResizeObserver(() => {
+      const r = container.getBoundingClientRect();
+      wet.width = Math.round(r.width * devicePixelRatio);
+      wet.height = Math.round(r.height * devicePixelRatio);
+      paintWet();
+    });
+    ro.observe(container);
+    onCleanup(() => (ro.disconnect(), cancelAnimationFrame(frame)));
+  });
+
+  function paintWet() {
+    frame = 0;
+    // desynchronized: drawn straight to the screen, not with the page's next frame.
+    const ctx = (wetCtx ??= wet.getContext("2d", { desynchronized: true }));
+    if (!ctx) return;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, wet.width, wet.height);
+    const d = drag();
+    if (!pending.length && d?.kind !== "ink" && !(d?.kind === "erase" && d.partial)) return;
+    const c = cam();
+    const dpr = devicePixelRatio;
+    ctx.setTransform(dpr * c.z, 0, 0, dpr * c.z, dpr * c.x, dpr * c.y);
+    const inkColor = getComputedStyle(container).getPropertyValue("--ink").trim() || "#1d1d1f";
+    const fill = (tool: InkTool, color: string, outline: number[]) => {
+      ctx.globalAlpha = tool === "marker" ? 0.45 : 1;
+      ctx.fillStyle = color === INK ? inkColor : color;
+      ctx.fill(new Path2D(outlinePath(outline)));
+    };
+    for (const p of pending) fill(p.tool, p.color, p.outline);
+    if (d?.kind === "ink") fill(d.tool, d.color, wetOutline(d.tool, d.size, d.predicted.length ? [...d.points, ...d.predicted] : d.points, d.snapped));
+    if (d?.kind === "erase" && d.partial && d.path.length) {
+      ctx.globalAlpha = 0.25;
+      ctx.strokeStyle = inkColor;
+      ctx.lineWidth = (2 * ERASER) / c.z;
+      ctx.lineCap = ctx.lineJoin = "round";
+      ctx.beginPath();
+      d.path.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      if (d.path.length === 1) ctx.lineTo(d.path[0][0] + 0.01, d.path[0][1]);
+      ctx.stroke();
+    }
+  }
+
+  function prunePending() {
+    const have = strokeById();
+    for (let i = pending.length - 1; i >= 0; i--) if (pending[i].failed || (pending[i].id && have.has(pending[i].id!))) pending.splice(i, 1);
+    repaint();
+  }
+
+  async function commitStroke(d: Extract<Drag, { kind: "ink" }>) {
+    clearTimeout(d.hold);
+    const p: (typeof pending)[number] = { tool: d.tool, color: d.color, outline: wetOutline(d.tool, d.size, d.points, true) };
+    pending.push(p);
+    repaint();
+    const out = await exec({ cmd: "add_stroke", board: board(), stroke: { tool: d.tool, color: d.color, size: d.size, points: d.points } });
+    if (out) p.id = out.elements[0];
+    else p.failed = true;
+    prunePending();
+  }
+
+  /** Held still: if the stroke so far looks like a shape, it becomes one. */
+  async function trySnap(d: Extract<Drag, { kind: "ink" }>) {
+    if (d.points.length < 3) return;
+    const r = await api.recognizeShape(d.points).catch(() => null);
+    if (!r || drag() !== d) return;
+    d.points = r[1];
+    d.predicted = [];
+    d.snapped = true;
+    repaint();
+  }
+
+  /** Strokes and elements of the lasso selection, deleted together. */
+  async function removeSelection() {
+    const ids = [...selected()];
+    const strokeIds = [...inkSel()];
+    if (!strokeIds.length) return remove(ids);
+    const cmds: EditCmd[] = [{ cmd: "remove_strokes", board: board(), ids: strokeIds }];
+    if (ids.length) cmds.push({ cmd: "remove_elements", board: board(), ids });
+    setSelected(new Set<string>());
+    setInkSel(new Set<string>());
+    await exec({ cmd: "batch", cmds });
+  }
+
+  async function recolorInk(color: string) {
+    const out = await exec({ cmd: "transform_ink", board: board(), ids: [...inkSel()], color });
+    if (out) setInkSel(new Set(out.elements));
+  }
+
+  /** The lasso selection's box: its strokes and the elements it took. */
+  const inkBox = createMemo((): Box | null => {
+    if (!inkSel().size) return null;
+    const bs = [
+      ...[...inkSel()].map((id) => strokeById().get(id)?.bounds).filter((b) => !!b),
+      ...[...selected()].map((id) => byId().get(id)).filter((e) => !!e && !isConnector(e)).map((e) => [n(e!.x), n(e!.y), n(e!.x) + n(e!.w), n(e!.y) + n(e!.h)]),
+    ] as number[][];
+    if (!bs.length) return null;
+    const x1 = Math.min(...bs.map((b) => b[0]));
+    const y1 = Math.min(...bs.map((b) => b[1]));
+    return { x: x1, y: y1, w: Math.max(...bs.map((b) => b[2])) - x1, h: Math.max(...bs.map((b) => b[3])) - y1 };
+  });
+
+  /** Markers under pens; within each, drawing order (ids grow with time). */
+  const strokeOrder = createMemo(() => {
+    const ids = (tool: InkTool) => strokes().filter((s) => s.tool === tool).map((s) => s.id).sort();
+    return [...ids("marker"), ...ids("pen")];
+  });
+  // A stroke never changes under its id.
+  const paths = new Map<string, string>();
+  const pathOf = (s: StrokeView) => paths.get(s.id) ?? (paths.set(s.id, outlinePath(s.outline)), paths.get(s.id)!);
+  const xfAttr = (id: string) => {
+    const t = inkXf();
+    if (!t?.ids.has(id)) return undefined;
+    return `translate(${t.origin.x + t.dx} ${t.origin.y + t.dy}) scale(${t.scale}) translate(${-t.origin.x} ${-t.origin.y})`;
+  };
+
+  /** An element under a lasso move/scale. */
+  function xfElement(e: BoardElement, t: InkXf): BoardElement {
+    const p = xfPt(t, n(e.x), n(e.y));
+    return { ...e, x: Math.round(p.x), y: Math.round(p.y), w: Math.round(n(e.w) * t.scale), h: Math.round(n(e.h) * t.scale) };
+  }
+
+  /** What the lasso selection moves: unbound connectors too, bound ones follow their ends. */
+  const lassoElements = () => (view.latest?.elements ?? []).filter((e) => selected().has(e.id) && (!isConnector(e) || (!e.from && !e.to)));
 
   function newElement(t: Tool, b: Box): BoardElement {
     const kind = t === "rect" || t === "ellipse" || t === "diamond" ? "shape" : t;
@@ -309,12 +493,40 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     if (editingId()) setEditingId(null);
     const p = toWorld(e.clientX, e.clientY);
     const t = tool();
-    if (e.button === 1 || t === "hand" || space) {
+    if (e.pointerType === "pen") sawPen = true;
+    const fingerPan = e.pointerType === "touch" && sawPen && (isInkTool(t) || t === "eraser" || t === "lasso");
+    if (e.button === 1 || t === "hand" || space || fingerPan) {
       e.preventDefault();
       start(e, { kind: "pan", start: { x: e.clientX, y: e.clientY }, cam: cam() });
       return;
     }
     if (e.button !== 0) return;
+    // The lasso selection moves by its box, scales by its corner, whichever tool took it.
+    const box = inkBox();
+    if (box && (t === "select" || t === "lasso") && target.closest(".board-inkbox")) {
+      start(e, { kind: "inkmove", start: p, box, scale: !!target.closest("[data-inkhandle]"), moved: false });
+      return;
+    }
+    if (inkSel().size && !e.shiftKey) {
+      setInkSel(new Set<string>());
+      setSelected(new Set<string>());
+    }
+    if (isInkTool(t)) {
+      const { color, size } = ink()[t];
+      start(e, { kind: "ink", tool: t, color, size, points: [sample(e, p)], predicted: [], snapped: false, still: { x: e.clientX, y: e.clientY } });
+      repaint();
+      return;
+    }
+    if (t === "eraser") {
+      const d: Drag = { kind: "erase", path: [], hits: new Set(), partial: ink().partial };
+      start(e, d);
+      eraseTo(d, p);
+      return;
+    }
+    if (t === "lasso") {
+      start(e, { kind: "lasso", points: [p.x, p.y] });
+      return;
+    }
     const id = elementAt(target);
     // Inside a query card's results (not its header) things work as on a page.
     const live = target.closest(".board-live") && (!target.closest(".query-head") || target.closest("button"));
@@ -363,11 +575,69 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     setDrag(d);
   }
 
+  /** The eraser moved to `p`: what it passes over (sampled finer than its radius). */
+  function eraseTo(d: Extract<Drag, { kind: "erase" }>, p: Pt) {
+    const r = ERASER / cam().z;
+    const last = d.path[d.path.length - 1];
+    const dist = last ? Math.hypot(p.x - last[0], p.y - last[1]) : 0;
+    if (last && dist < r / 3) return;
+    const steps = Math.max(1, Math.ceil(dist / (r / 2)));
+    let hit = false;
+    for (let i = 1; i <= steps; i++) {
+      const x = last ? last[0] + ((p.x - last[0]) * i) / steps : p.x;
+      const y = last ? last[1] + ((p.y - last[1]) * i) / steps : p.y;
+      for (const s of strokes()) if (!d.hits.has(s.id) && strokeHit(s, x, y, r)) (d.hits.add(s.id), (hit = true));
+    }
+    d.path.push([p.x, p.y]);
+    if (d.partial) repaint();
+    else if (hit) setErasing(new Set(d.hits));
+  }
+
   function onPointerMove(e: PointerEvent) {
     const d = drag();
     if (!d) return;
+    if (d.kind === "ink") {
+      if (d.snapped) return;
+      const r = container.getBoundingClientRect();
+      const c = cam();
+      const at = (ev: PointerEvent) => sample(ev, { x: (ev.clientX - r.left - c.x) / c.z, y: (ev.clientY - r.top - c.y) / c.z });
+      const coalesced = e.getCoalescedEvents?.() ?? [];
+      for (const ev of coalesced.length ? coalesced : [e]) d.points.push(at(ev));
+      d.predicted = (e.getPredictedEvents?.() ?? []).map(at);
+      if (Math.hypot(e.clientX - d.still.x, e.clientY - d.still.y) > 4) {
+        d.still = { x: e.clientX, y: e.clientY };
+        clearTimeout(d.hold);
+        d.hold = window.setTimeout(() => void trySnap(d), HOLD_MS);
+      }
+      repaint();
+      return;
+    }
     const p = toWorld(e.clientX, e.clientY);
     switch (d.kind) {
+      case "erase":
+        eraseTo(d, p);
+        break;
+      case "lasso": {
+        const k = d.points.length;
+        if (Math.hypot(p.x - d.points[k - 2], p.y - d.points[k - 1]) * cam().z < 2) return;
+        d.points.push(p.x, p.y);
+        setDrag({ ...d });
+        break;
+      }
+      case "inkmove": {
+        if (!d.moved && Math.hypot(p.x - d.start.x, p.y - d.start.y) * cam().z < 3) return;
+        d.moved = true;
+        let t: InkXf;
+        if (d.scale) {
+          // By the bottom-right corner, around the top-left one.
+          const o = { x: d.box.x, y: d.box.y };
+          const scale = Math.max(0.1, Math.hypot(p.x - o.x, p.y - o.y) / (Math.hypot(d.start.x - o.x, d.start.y - o.y) || 1));
+          t = { ids: inkSel(), dx: 0, dy: 0, scale, origin: o };
+        } else t = { ids: inkSel(), dx: Math.round(p.x - d.start.x), dy: Math.round(p.y - d.start.y), scale: 1, origin: { x: 0, y: 0 } };
+        setInkXf(t);
+        setDraft(new Map(lassoElements().map((el) => [el.id, xfElement(el, t)])));
+        break;
+      }
       case "pan":
         setCam({ ...d.cam, x: d.cam.x + e.clientX - d.start.x, y: d.cam.y + e.clientY - d.start.y });
         break;
@@ -425,6 +695,43 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     setDrag(null);
     if (container.hasPointerCapture(e.pointerId)) container.releasePointerCapture(e.pointerId);
     switch (d.kind) {
+      case "ink":
+        await commitStroke(d);
+        break;
+      case "erase": {
+        if (!d.hits.size) break;
+        // Whole strokes: exactly what was shown faded.
+        const cmd: EditCmd = d.partial
+          ? { cmd: "erase", board: board(), path: d.path, radius: ERASER / cam().z, partial: true }
+          : { cmd: "remove_strokes", board: board(), ids: [...d.hits] };
+        if (!(await exec(cmd))) setErasing(new Set<string>());
+        repaint();
+        break;
+      }
+      case "lasso": {
+        const poly = d.points;
+        if (poly.length < 6) break;
+        setInkSel(new Set(strokes().filter((s) => strokeInLasso(s, poly)).map((s) => s.id)));
+        const taken = elements().filter((el) => {
+          if (!isConnector(el)) return pointInPolygon(centre(el).x, centre(el).y, poly);
+          const pts = ends(el, byId());
+          return !!pts && pts.every((q) => pointInPolygon(q.x, q.y, poly));
+        });
+        setSelected(new Set(taken.map((el) => el.id)));
+        break;
+      }
+      case "inkmove": {
+        const t = inkXf();
+        if (!d.moved || !t) break;
+        const cmds: EditCmd[] = [];
+        if (t.ids.size) cmds.push({ cmd: "transform_ink", board: board(), ids: [...t.ids], dx: t.dx, dy: t.dy, scale: t.scale, origin: [t.origin.x, t.origin.y] });
+        const els = [...draft().values()];
+        if (els.length) cmds.push({ cmd: "put_elements", board: board(), elements: els });
+        const out = await exec({ cmd: "batch", cmds });
+        if (out) setInkSel(new Set(out.elements));
+        else (setInkXf(null), setDraft(new Map()));
+        break;
+      }
       case "move":
         if (d.moved) await put([...draft().values()]);
         // The pointer is captured, so links in cards get no click of their own.
@@ -542,9 +849,9 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       const k = e.code;
       if (k === "KeyZ") void exec(e.shiftKey ? "redo" : "undo");
       else if (k === "KeyY") void exec("redo");
-      else if (k === "KeyA") setSelected(new Set(elements().map((x) => x.id)));
+      else if (k === "KeyA") (setSelected(new Set(elements().map((x) => x.id))), setInkSel(new Set(strokes().map((x) => x.id))));
       else if (k === "KeyC") copy();
-      else if (k === "KeyX") (copy(), void remove(sel));
+      else if (k === "KeyX") (copy(), void removeSelection());
       else if (k === "KeyV") paste();
       else if (k === "KeyD") (copy(), paste());
       else if (k === "Equal") zoomAt(1.25);
@@ -559,8 +866,8 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     }
     if (e.altKey) return;
     const step = e.shiftKey ? 10 : 1;
-    if (e.key === "Delete" || e.key === "Backspace") void remove(sel);
-    else if (e.key === "Escape") (setSelected(new Set<string>()), setTool("select"));
+    if (e.key === "Delete" || e.key === "Backspace") void removeSelection();
+    else if (e.key === "Escape") (setSelected(new Set<string>()), setInkSel(new Set<string>()), setTool("select"));
     else if (e.key === "Enter" && sel.length === 1 && isTextual(byId().get(sel[0])!)) setEditingId(sel[0]);
     else if (e.key === "ArrowLeft" && sel.length) nudge(-step, 0);
     else if (e.key === "ArrowRight" && sel.length) nudge(step, 0);
@@ -570,7 +877,8 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       if (TOOL_BY_CODE[e.code] === "page") {
         const r = container.getBoundingClientRect();
         setPicking(toWorld(r.left + r.width / 2, r.top + r.height / 2));
-      } else setTool(TOOL_BY_CODE[e.code]);
+      } else if (TOOL_BY_CODE[e.code] === "eraser" && tool() === "eraser") setInk({ ...ink(), partial: !ink().partial });
+      else setTool(TOOL_BY_CODE[e.code]);
     } else return;
     e.preventDefault();
   };
@@ -703,13 +1011,52 @@ export function BoardScreen(props: { name: string; focus?: string }) {
             }}
           </Show>
         </svg>
+        <svg class="board-ink" width="1" height="1">
+          <For each={strokeOrder()}>
+            {(id) => {
+              const st = () => strokeById().get(id);
+              return (
+                <Show when={st()}>
+                  {(s) => (
+                    <path
+                      class={`ink-${s().tool}`}
+                      classList={{ erasing: erasing().has(id), selected: inkSel().has(id) }}
+                      data-stroke={id}
+                      d={pathOf(s())}
+                      style={{ fill: s().color === INK ? "var(--ink)" : s().color }}
+                      transform={xfAttr(id)}
+                    />
+                  )}
+                </Show>
+              );
+            }}
+          </For>
+          <Show when={(() => { const d = drag(); return d?.kind === "lasso" ? d : null; })()}>
+            {(d) => <polygon class="board-lasso" points={d().points.join(" ")} style={{ "stroke-width": 1.5 / cam().z, "stroke-dasharray": `${5 / cam().z} ${4 / cam().z}` }} />}
+          </Show>
+        </svg>
         <Show when={(() => { const d = drag(); return d?.kind === "marquee" || d?.kind === "create" ? d : null; })()}>
           {(d) => {
             const b = () => normBox(d().start, (d() as { now: Pt }).now);
             return <div class="board-marquee" style={{ left: `${b().x}px`, top: `${b().y}px`, width: `${b().w}px`, height: `${b().h}px` }} />;
           }}
         </Show>
-        <Show when={tool() === "select" && !drag() && selectionBox()}>
+        <Show when={(!drag() || drag()!.kind === "inkmove") && inkBox()}>
+          {(b) => {
+            const xb = () => {
+              const t = inkXf();
+              if (!t) return b();
+              const q = xfPt(t, b().x, b().y);
+              return { x: q.x, y: q.y, w: b().w * t.scale, h: b().h * t.scale };
+            };
+            return (
+              <div class="board-inkbox" style={{ left: `${xb().x}px`, top: `${xb().y}px`, width: `${xb().w}px`, height: `${xb().h}px`, "--z": cam().z }}>
+                <div class="board-handle se" data-inkhandle />
+              </div>
+            );
+          }}
+        </Show>
+        <Show when={tool() === "select" && !drag() && !inkSel().size && selectionBox()}>
           {(e) => (
             <div class="board-handles" style={{ left: `${n(e().x)}px`, top: `${n(e().y)}px`, width: `${n(e().w)}px`, height: `${n(e().h)}px`, "--z": cam().z }}>
               <For each={["nw", "ne", "sw", "se"]}>{(c) => <div class={`board-handle ${c}`} data-el={e().id} data-handle={c} />}</For>
@@ -717,6 +1064,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
           )}
         </Show>
       </div>
+      <canvas ref={wet} class="board-wet" />
 
       <div class="board-ui board-title">
         <a onClick={() => navigate({ kind: "boards" })}>Борды</a> / {props.name}
@@ -740,8 +1088,57 @@ export function BoardScreen(props: { name: string; focus?: string }) {
           )}
         </For>
       </div>
-      <Show when={selected().size > 0 && !drag()}>
+      <Show when={isInkTool(tool()) || tool() === "eraser"}>
+        <div class="board-ui board-inkbar">
+          <Show
+            when={isInkTool(tool())}
+            fallback={
+              <>
+                <button class="text-button" classList={{ active: !ink().partial }} title="Ластик убирает штрихи целиком (E)" onClick={() => setInk({ ...ink(), partial: false })}>
+                  Штрих целиком
+                </button>
+                <button class="text-button" classList={{ active: ink().partial }} title="Ластик стирает только то, по чему прошёл (E)" onClick={() => setInk({ ...ink(), partial: true })}>
+                  Часть штриха
+                </button>
+              </>
+            }
+          >
+            <For each={tool() === "marker" ? MARKER_COLORS : PEN_COLORS}>
+              {(c) => (
+                <button
+                  class="swatch"
+                  classList={{ active: ink()[tool() as InkTool].color === c }}
+                  title={c === INK ? "Чернила" : c}
+                  style={{ background: c === INK ? "var(--ink)" : c }}
+                  onClick={() => setInk({ ...ink(), [tool()]: { ...ink()[tool() as InkTool], color: c } })}
+                />
+              )}
+            </For>
+            <span class="sep" />
+            <For each={SIZES[tool() as InkTool]}>
+              {(size, i) => (
+                <button
+                  class="icon-button ink-size"
+                  classList={{ active: ink()[tool() as InkTool].size === size }}
+                  title={["Тонкий", "Средний", "Толстый"][i()]}
+                  onClick={() => setInk({ ...ink(), [tool()]: { ...ink()[tool() as InkTool], size } })}
+                >
+                  <span style={{ width: `${4 + i() * 4}px`, height: `${4 + i() * 4}px` }} />
+                </button>
+              )}
+            </For>
+          </Show>
+        </div>
+      </Show>
+      <Show when={(selected().size > 0 || inkSel().size > 0) && !drag()}>
         <div class="board-ui board-selbar">
+          <Show when={inkSel().size > 0}>
+            <For each={PEN_COLORS}>{(c) => <button class="swatch" title={`Штрихи: ${c === INK ? "чернила" : c}`} style={{ background: c === INK ? "var(--ink)" : c }} onClick={() => void recolorInk(c)} />}</For>
+            <Show when={selected().size > 0}>
+              <span class="sep" />
+            </Show>
+          </Show>
+          <Show when={selected().size > 0}>
           <For each={PALETTE}>
             {(c) => (
               <button
@@ -760,7 +1157,8 @@ export function BoardScreen(props: { name: string; focus?: string }) {
           <button class="text-button" title={`Вниз (${shortcut("[")})`} onClick={() => setZ(false)}>
             Вниз
           </button>
-          <button class="text-button danger" title="Удалить (Delete)" onClick={() => void remove([...selected()])}>
+          </Show>
+          <button class="text-button danger" title="Удалить (Delete)" onClick={() => void removeSelection()}>
             Удалить
           </button>
           <Show when={savable()}>

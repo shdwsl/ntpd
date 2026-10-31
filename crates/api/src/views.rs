@@ -62,7 +62,8 @@ pub struct Outcome {
     pub removed: Vec<String>,
     /// For `RefBlock`.
     pub block_id: Option<BlockId>,
-    /// Ids of the elements `AddElements` added.
+    /// Ids of the elements `AddElements` added, of strokes `AddStroke` and `TransformInk`
+    /// made (in a batch: all of them, in order).
     pub elements: Vec<String>,
     /// Boards whose elements changed (names).
     pub boards: Vec<String>,

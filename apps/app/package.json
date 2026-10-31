@@ -14,6 +14,7 @@
     "@tauri-apps/plugin-opener": "^2.7.2",
     "marked": "^18.1.2",
     "mermaid": "^11.17.2",
+    "perfect-freehand": "1.2.3",
     "solid-js": "^1.9.18"
   },
   "devDependencies": {

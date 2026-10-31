@@ -29,6 +29,9 @@ pub struct Board {
     pub invalid: Vec<String>,
     pub path: Option<PathBuf>,
     pub(crate) file_hash: Option<u64>,
+    /// Stylus strokes, by id.
+    pub strokes: BTreeMap<u64, ntpd_board::ink::Stroke>,
+    pub(crate) ink: crate::ink::InkFiles,
 }
 
 /// The name a board called `name` actually gets: what its file path gives back.
@@ -76,6 +79,7 @@ impl Graph {
                 elements,
                 invalid,
                 path,
+                strokes,
             } => {
                 if self.boards.contains_key(&board) {
                     return Err(Error::BoardExists(board));
@@ -104,6 +108,8 @@ impl Graph {
                         invalid,
                         path,
                         file_hash: None,
+                        strokes: strokes.into_iter().map(|s| (s.id, s)).collect(),
+                        ink: Default::default(),
                     },
                 );
                 self.touch_board(board);
@@ -119,12 +125,14 @@ impl Graph {
                 if let Some(path) = &b.path {
                     self.orphaned.insert(path.clone());
                 }
+                self.orphaned.extend(b.ink.files);
                 Ok(Op::CreateBoard {
                     board,
                     name: b.name,
                     elements: b.elements.into_values().collect(),
                     invalid: b.invalid,
                     path: b.path,
+                    strokes: b.strokes.into_values().collect(),
                 })
             }
 
@@ -196,10 +204,12 @@ impl Graph {
                 elements: parsed.elements,
                 invalid: parsed.invalid,
                 path: Some(rel.clone()),
+                strokes: vec![],
             };
             match self.apply(op) {
                 Ok(_) => {
-                    self.boards.get_mut(&board).expect("created").file_hash = Some(hash(&text))
+                    self.boards.get_mut(&board).expect("created").file_hash = Some(hash(&text));
+                    self.load_ink(root, board, warnings)?;
                 }
                 Err(e) => warnings.push(LoadWarning {
                     path: rel,
@@ -220,6 +230,9 @@ impl Graph {
         rel: &Path,
     ) -> io::Result<(crate::Reload, Vec<LoadWarning>)> {
         use crate::Reload;
+        if rel.extension().is_some_and(|e| e == "ink") {
+            return self.reload_ink(root, rel);
+        }
         let mut warnings = Vec::new();
         let Some(name) = rel
             .strip_prefix(DIR)
@@ -308,6 +321,7 @@ impl Graph {
                     elements: parsed.elements,
                     invalid: parsed.invalid,
                     path: Some(rel.to_owned()),
+                    strokes: vec![],
                 };
                 if let Err(e) = self.transact_external(vec![op]) {
                     warnings.push(LoadWarning {
@@ -317,6 +331,7 @@ impl Graph {
                     });
                     return Ok((Reload::Ignored, warnings));
                 }
+                self.load_ink(root, board, &mut warnings)?;
                 board
             }
         };
@@ -346,6 +361,7 @@ impl Graph {
             write_atomic(&root.join(&rel), &text)?;
             b.file_hash = Some(hash(&text));
             report.written.push(rel);
+            self.save_ink(root, key, report)?;
             self.dirty_boards.remove(&key);
         }
         Ok(())

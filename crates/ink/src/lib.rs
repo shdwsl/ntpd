@@ -8,6 +8,7 @@
 //! and in both ink layers (native wet ink via [`ffi`], dry ink via the app).
 
 pub mod ffi;
+pub mod shapes;
 
 use std::f64::consts::PI;
 

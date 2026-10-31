@@ -310,6 +310,12 @@ async fn search_boards(state: State<'_, App>, query: String, limit: usize) -> Re
     state.with(|c| Ok(c.search_boards(&query, limit)))
 }
 
+/// Hold-at-the-end shape recognition while drawing: `(shape, points)` or nothing.
+#[tauri::command]
+async fn recognize_shape(points: Vec<[f64; 4]>) -> Option<(String, Vec<[f64; 4]>)> {
+    ntpd_api::ink::recognize(&points)
+}
+
 #[tauri::command]
 async fn system_appearance() -> appearance::Appearance {
     appearance::current()
@@ -369,6 +375,7 @@ pub fn run() {
             board,
             boards_with,
             search_boards,
+            recognize_shape,
             journal_name,
             backlinks,
             schema,

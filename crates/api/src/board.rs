@@ -23,6 +23,8 @@ pub struct BoardView {
     pub blocks: BTreeMap<String, (String, BlockView)>,
     /// Results of query cards, by element id.
     pub queries: BTreeMap<String, QueryResult>,
+    /// Stylus strokes, drawn over the elements.
+    pub strokes: Vec<crate::StrokeView>,
 }
 
 impl Core {
@@ -67,6 +69,7 @@ impl Core {
             pages,
             blocks,
             queries,
+            strokes: self.stroke_views(key),
         })
     }
 
@@ -89,6 +92,7 @@ pub(crate) fn create(g: &Graph, name: &str) -> Result<(edit::Edit, String)> {
                 elements: vec![],
                 invalid: vec![],
                 path: None,
+                strokes: vec![],
             }],
             focus: None,
         },

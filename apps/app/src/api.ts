@@ -162,6 +162,34 @@ export interface BoardView {
   blocks: Record<string, [string, BlockView]>;
   /** Results of query cards, by element id. */
   queries: Record<string, QueryResult>;
+  /** Stylus ink, drawn over the elements. */
+  strokes: StrokeView[];
+}
+
+/** A stroke of ink (crates/api/src/ink.rs): an outline to fill, computed by the core. */
+export interface StrokeView {
+  /** 16 hex digits. */
+  id: string;
+  tool: InkTool;
+  /** `#rrggbb`; `#000000` is "ink", drawn in the theme's text colour. */
+  color: string;
+  size: number;
+  /** Filled polygon `[x0, y0, x1, y1, …]` in board units. */
+  outline: number[];
+  /** `[x1, y1, x2, y2]`. */
+  bounds: [number, number, number, number];
+}
+
+export type InkTool = "pen" | "marker";
+
+/** Points as drawn: `[x, y, pressure (< 0: none), tilt (0 upright … 1 flat)]`. */
+export type InkPoint = [number, number, number, number];
+
+export interface NewStroke {
+  tool: InkTool;
+  color: string;
+  size: number;
+  points: InkPoint[];
 }
 
 export interface OnBoard {
@@ -214,6 +242,10 @@ export type EditCmd =
   | { cmd: "add_elements"; board: string; elements: BoardElement[] }
   | { cmd: "put_elements"; board: string; elements: BoardElement[]; typing?: boolean }
   | { cmd: "remove_elements"; board: string; ids: string[] }
+  | { cmd: "add_stroke"; board: string; stroke: NewStroke }
+  | { cmd: "remove_strokes"; board: string; ids: string[] }
+  | { cmd: "transform_ink"; board: string; ids: string[]; dx?: number; dy?: number; scale?: number; origin?: [number, number]; color?: string | null }
+  | { cmd: "erase"; board: string; path: [number, number][]; radius: number; partial?: boolean }
   | { cmd: "save_card"; board: string; id: string; page?: string | null; as_block?: boolean }
   | { cmd: "batch"; cmds: EditCmd[] };
 
@@ -313,6 +345,8 @@ export const api = {
   board: (name: string) => invoke<BoardView>("board", { name }),
   boardsWith: (page: string) => invoke<OnBoard[]>("boards_with", { page }),
   searchBoards: (query: string, limit = 20) => invoke<BoardHit[]>("search_boards", { query, limit }),
+  /** A stroke held still at its end: `[shape, its points]` if it looks like one. */
+  recognizeShape: (points: InkPoint[]) => invoke<[string, InkPoint[]] | null>("recognize_shape", { points }),
   journalName: (date: string | null = null) => invoke<string>("journal_name", { date }),
   schema: () => invoke<Schema>("schema"),
   previewTransform: (block: BlockKey) => invoke<TransformPreview>("preview_transform", { block }),

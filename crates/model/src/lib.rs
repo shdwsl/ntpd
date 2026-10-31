@@ -10,6 +10,7 @@
 pub mod board;
 pub mod edit;
 mod history;
+pub mod ink;
 mod names;
 mod op;
 mod store;

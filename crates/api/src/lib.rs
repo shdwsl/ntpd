@@ -8,11 +8,13 @@
 mod board;
 mod conflict;
 pub mod git;
+pub mod ink;
 mod rename;
 mod views;
 mod watch;
 
 pub use board::{BoardHit, BoardSummary, BoardView, OnBoard};
+pub use ink::{NewStroke, StrokeView};
 pub use ntpd_model::Element;
 pub use ntpd_model::edit::Placement;
 pub use ntpd_model::{BlockId, BlockKey, LoadWarning, PageKind, SaveReport};
@@ -185,11 +187,48 @@ pub enum EditCmd {
         #[serde(default)]
         as_block: bool,
     },
+    /// A stylus stroke; its id is in [`Outcome::elements`].
+    AddStroke {
+        board: String,
+        stroke: NewStroke,
+    },
+    RemoveStrokes {
+        board: String,
+        ids: Vec<String>,
+    },
+    /// Lasso: strokes scaled by `scale` around `origin`, moved by `(dx, dy)`, maybe recoloured.
+    /// They get new ids ([`Outcome::elements`]).
+    TransformInk {
+        board: String,
+        ids: Vec<String>,
+        #[serde(default)]
+        dx: f64,
+        #[serde(default)]
+        dy: f64,
+        #[serde(default = "one")]
+        scale: f64,
+        #[serde(default)]
+        origin: [f64; 2],
+        #[serde(default)]
+        color: Option<String>,
+    },
+    /// Eraser along a path: whole strokes, or (`partial`) just the parts it touched.
+    Erase {
+        board: String,
+        path: Vec<[f64; 2]>,
+        radius: f64,
+        #[serde(default)]
+        partial: bool,
+    },
     /// Several commands as one undo step, each seeing the result of the previous ones
     /// (e.g. indenting a selection). Stops at the first error; earlier ones stay applied.
     Batch {
         cmds: Vec<EditCmd>,
     },
+}
+
+fn one() -> f64 {
+    1.0
 }
 
 /// What a Lua view's handler belongs to.
@@ -246,6 +285,8 @@ pub struct Core {
     typing: Option<(BlockKey, Instant, u64)>,
     /// The same for a board element's text.
     board_typing: Option<(ntpd_model::BoardKey, String, Instant, u64)>,
+    /// Stroke outlines by stroke id (strokes never change, so they never go stale).
+    outlines: std::cell::RefCell<std::collections::HashMap<u64, std::sync::Arc<Vec<f32>>>>,
     next_group: u64,
     /// Rebuilt after every change (cheap: only frontmatter is read).
     schema: Schema,
@@ -273,6 +314,7 @@ impl Core {
             dirty_since: None,
             typing: None,
             board_typing: None,
+            outlines: Default::default(),
             next_group: 1,
             schema,
             changed_at: None,
@@ -807,11 +849,19 @@ impl Core {
                 out.block_id = o.block_id.or(out.block_id);
                 out.changed.extend(o.changed);
                 out.removed.extend(o.removed);
+                out.elements.extend(o.elements);
+                out.boards.extend(o.boards);
+                out.removed_boards.extend(o.removed_boards);
             }
-            out.changed.sort();
-            out.changed.dedup();
-            out.removed.sort();
-            out.removed.dedup();
+            for v in [
+                &mut out.changed,
+                &mut out.removed,
+                &mut out.boards,
+                &mut out.removed_boards,
+            ] {
+                v.sort();
+                v.dedup();
+            }
             return Ok(out);
         }
         self.run_grouped(cmd, now, None)
@@ -1015,6 +1065,40 @@ impl Core {
                 page,
                 as_block,
             } => self.save_card(&board, &id, page, as_block)?,
+            EditCmd::AddStroke { board, stroke } => {
+                let (e, id) = ink::add(self.board_key(&board)?, stroke)?;
+                element_ids = vec![id];
+                e
+            }
+            EditCmd::RemoveStrokes { board, ids } => ink::remove(self.board_key(&board)?, &ids)?,
+            EditCmd::TransformInk {
+                board,
+                ids,
+                dx,
+                dy,
+                scale,
+                origin,
+                color,
+            } => {
+                let (e, ids) = ink::transform(
+                    g,
+                    self.board_key(&board)?,
+                    &ids,
+                    dx,
+                    dy,
+                    scale,
+                    origin,
+                    color.as_deref(),
+                )?;
+                element_ids = ids;
+                e
+            }
+            EditCmd::Erase {
+                board,
+                path,
+                radius,
+                partial,
+            } => ink::erase(g, self.board_key(&board)?, &path, radius, partial),
             EditCmd::RemoveElements { board, ids } => {
                 board::remove(g, self.board_key(&board)?, &ids)
             }

@@ -83,13 +83,13 @@ await page.waitForTimeout(700);
 check((await page.locator(".board-card .board-md strong").count()) === 1, "card renders markdown");
 
 // Page ref through the picker.
-await page.keyboard.press("p");
+await page.keyboard.press("g");
 await page.keyboard.type("Du");
 await page.waitForSelector(".picker-item");
 await page.keyboard.press("Enter");
 await page.waitForTimeout(200);
 c = await last();
-check(c.cmd === "add_elements" && c.elements[0].type === "ref" && c.elements[0].page === "Dune", "P picks a page and adds a ref");
+check(c.cmd === "add_elements" && c.elements[0].type === "ref" && c.elements[0].page === "Dune", "G picks a page and adds a ref");
 check((await page.locator(".board-ref .board-md").count()) >= 2, "ref shows the page's blocks");
 
 // Move the ref out of the way (by its body, not the title link).

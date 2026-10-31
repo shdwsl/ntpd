@@ -21,6 +21,7 @@ fn boards_save_reload_and_undo_with_pages() {
         elements: vec![el("aaaaaa", "card", "idea")],
         invalid: vec![],
         path: None,
+        strokes: vec![],
     }])
     .unwrap();
     // The name is what the file path can say.
@@ -32,6 +33,7 @@ fn boards_save_reload_and_undo_with_pages() {
         elements: vec![],
         invalid: vec![],
         path: None,
+        strokes: vec![],
     }]);
     assert!(matches!(r, Err(Error::NameTaken(_))));
 
@@ -128,6 +130,7 @@ fn boards_save_reload_and_undo_with_pages() {
         elements: vec![],
         invalid: vec![],
         path: None,
+        strokes: vec![],
     }])
     .unwrap();
     let rep = g.save().unwrap();
@@ -161,4 +164,199 @@ fn deleted_board_file_removes_the_board() {
     assert!(g.board(b).is_none());
     g.undo().unwrap();
     assert!(g.board_by_name("Work/Ideas").is_some());
+}
+
+mod ink {
+    use ntpd_board::ink::{Point, Stroke, Tool, decode, encode};
+    use ntpd_model::ink::ink_dir;
+    use ntpd_model::{Graph, Op, Reload};
+    use std::fs;
+    use std::path::Path;
+
+    fn stroke(id: u64, x: f64) -> Stroke {
+        Stroke {
+            id,
+            tool: Tool::Pen,
+            color: 0x112233,
+            size: 4.0,
+            points: (0..5)
+                .map(|i| Point {
+                    x: x + i as f64,
+                    y: i as f64 * 2.0,
+                    pressure: Some(0.5),
+                    tilt: 0.0,
+                })
+                .collect(),
+        }
+        .quantized()
+    }
+
+    fn segments(root: &Path) -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(root.join("boards/B.ink"))
+            .map(|d| {
+                d.map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn strokes_are_saved_as_segments_and_merged_from_other_devices() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let (mut g, _) = Graph::open(root).unwrap();
+        let b = g.new_board_key();
+        g.transact(vec![Op::CreateBoard {
+            board: b,
+            name: "B".into(),
+            elements: vec![],
+            invalid: vec![],
+            path: None,
+            strokes: vec![],
+        }])
+        .unwrap();
+        g.transact(vec![Op::AddStrokes {
+            board: b,
+            strokes: vec![stroke(1, 0.0), stroke(2, 10.0)],
+        }])
+        .unwrap();
+        // Added and removed before a save: never written.
+        g.transact(vec![Op::AddStrokes {
+            board: b,
+            strokes: vec![stroke(3, 20.0)],
+        }])
+        .unwrap();
+        g.undo().unwrap();
+        g.save().unwrap();
+        assert_eq!(
+            ink_dir(Path::new("boards/B.board")),
+            Path::new("boards/B.ink")
+        );
+        let segs = segments(root);
+        assert_eq!(segs.len(), 1);
+        let first = decode(&fs::read(root.join("boards/B.ink").join(&segs[0])).unwrap()).unwrap();
+        assert_eq!(first.strokes.len(), 2);
+
+        // A lasso move: one step that replaces stroke 1; the next save adds a segment
+        // without touching the first.
+        let moved = Stroke {
+            id: 4,
+            ..stroke(1, 100.0)
+        };
+        g.transact(vec![
+            Op::RemoveStrokes {
+                board: b,
+                ids: vec![1],
+            },
+            Op::AddStrokes {
+                board: b,
+                strokes: vec![moved],
+            },
+        ])
+        .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        g.save().unwrap();
+        let segs2 = segments(root);
+        assert_eq!(segs2.len(), 2);
+        assert_eq!(segs2[0], segs[0]);
+        let second = decode(&fs::read(root.join("boards/B.ink").join(&segs2[1])).unwrap()).unwrap();
+        assert_eq!(
+            (second.strokes.len(), second.tombstones.clone()),
+            (1, vec![1])
+        );
+
+        // Reopened: the same strokes.
+        let (g2, w) = Graph::open(root).unwrap();
+        assert!(w.is_empty(), "{w:?}");
+        let b2 = g2.board_by_name("B").unwrap();
+        assert_eq!(
+            g2.board(b2)
+                .unwrap()
+                .strokes
+                .keys()
+                .copied()
+                .collect::<Vec<_>>(),
+            vec![2, 4]
+        );
+
+        // Another device's segment arrives (it erased 2 and drew 5) while we have an unsaved
+        // stroke 6: everything is kept, nothing conflicts.
+        g.transact(vec![Op::AddStrokes {
+            board: b,
+            strokes: vec![stroke(6, 50.0)],
+        }])
+        .unwrap();
+        fs::write(
+            root.join("boards/B.ink/9999999999999-zzzz.ink"),
+            encode(&[&stroke(5, 70.0)], &[2]),
+        )
+        .unwrap();
+        let (r, _) = g
+            .reload_file(Path::new("boards/B.ink/9999999999999-zzzz.ink"))
+            .unwrap();
+        assert_eq!(r, Reload::Board(b));
+        assert_eq!(
+            g.board(b)
+                .unwrap()
+                .strokes
+                .keys()
+                .copied()
+                .collect::<Vec<_>>(),
+            vec![4, 5, 6]
+        );
+        // Our own segments are not news.
+        g.save().unwrap();
+        let last = segments(root).last().cloned().unwrap();
+        let (r, _) = g
+            .reload_file(&Path::new("boards/B.ink").join(last))
+            .unwrap();
+        assert_eq!(r, Reload::Unchanged);
+        let (g3, _) = Graph::open(root).unwrap();
+        let b3 = g3.board_by_name("B").unwrap();
+        assert_eq!(
+            g3.board(b3)
+                .unwrap()
+                .strokes
+                .keys()
+                .copied()
+                .collect::<Vec<_>>(),
+            vec![4, 5, 6]
+        );
+    }
+
+    #[test]
+    fn many_saves_compact_into_one_segment() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let (mut g, _) = Graph::open(root).unwrap();
+        let b = g.new_board_key();
+        g.transact(vec![Op::CreateBoard {
+            board: b,
+            name: "B".into(),
+            elements: vec![],
+            invalid: vec![],
+            path: None,
+            strokes: vec![],
+        }])
+        .unwrap();
+        for i in 1..=30u64 {
+            g.transact(vec![Op::AddStrokes {
+                board: b,
+                strokes: vec![stroke(i, i as f64)],
+            }])
+            .unwrap();
+            g.save().unwrap();
+        }
+        let segs = segments(root);
+        assert!(segs.len() < 24, "{} segments", segs.len());
+        let (g2, _) = Graph::open(root).unwrap();
+        let b2 = g2.board_by_name("B").unwrap();
+        assert_eq!(g2.board(b2).unwrap().strokes.len(), 30);
+        // Deleting the board removes its ink too.
+        g.transact(vec![Op::DeleteBoard { board: b }]).unwrap();
+        g.save().unwrap();
+        assert!(segments(root).is_empty());
+    }
 }
