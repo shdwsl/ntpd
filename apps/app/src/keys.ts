@@ -1,13 +1,13 @@
-// Block-level "normal mode": keys when no block is being edited. Vim-like, with Logseq
-// equivalents where they exist. Keys are matched by physical position (`code`), so they
-// work in any layout.
+// Block-level "normal mode": commands of the `selection` context, for when no block is being
+// edited (keys in commands.ts). Vim-like, with Logseq equivalents where they exist.
 
 import { createSignal } from "solid-js";
 import { cycleMarker } from "./markdown";
-import { mod as modKey } from "./platform";
+import { type Command, registerCommands, resetSequence } from "./commands";
 import {
   contentOf,
   exec,
+  graphRoot,
   isCollapsed,
   navigate,
   rowKey,
@@ -27,8 +27,6 @@ import type { BlockKey, EditCmd } from "./api";
 /** `v`: j/k extend the selection instead of moving it. */
 const [visual, setVisual] = createSignal(false);
 export { visual };
-
-let prefix = "";
 
 const rowOf = (k: BlockKey) => document.querySelector<HTMLElement>(`[data-block="${k}"]`);
 const blockOf = (k: BlockKey) => rowOf(k)?.closest<HTMLElement>(".block") ?? null;
@@ -97,129 +95,80 @@ function setCollapsedSel(value: boolean | "toggle") {
   }
 }
 
-/** Handles a key in normal mode; returns false if it isn't one. */
-export function normalKey(e: KeyboardEvent): boolean {
-  const { code } = e;
-  // Uppercase counts as shifted even without Shift (Caps Lock), as in vim.
-  const shift = e.shiftKey || (e.key.length === 1 && e.key !== e.key.toLowerCase());
-  const mod = modKey(e);
-  const s = selection();
-  const p = prefix;
-  prefix = "";
+const has = () => !!selection();
 
-  if (p === "g") {
-    if (code === "KeyG") return (moveTo(visibleRows().map(rowKey)[0], visual()), true);
-    if (code === "KeyJ") return (navigate({ kind: "journals" }), true);
-    if (code === "KeyA") return (navigate({ kind: "pages" }), true);
-  }
-  if (p === "d" && code === "KeyD") return (void deleteSelection(), true);
-  if (p === "t") {
-    if (code === "KeyL") return (setLeftOpen(!leftOpen()), true);
-    if (code === "KeyR") return (setRightOpen(!rightOpen()), true);
-  }
-  if (p === "z") {
-    if (code === "KeyC") return (setCollapsedSel(true), true);
-    if (code === "KeyO") return (setCollapsedSel(false), true);
-    if (code === "KeyA") return (setCollapsedSel("toggle"), true);
-  }
-
-  if (mod) {
-    if (code === "KeyZ") return (void exec(shift ? "redo" : "undo", null), true);
-    if (code === "KeyR" || code === "KeyY") return (void exec("redo", null), true);
-    if (code === "ArrowUp") return (setCollapsedSel(true), true);
-    if (code === "ArrowDown") return (setCollapsedSel(false), true);
-    if (code === "Enter") return (cycleTasks(), !!s);
-    return false;
-  }
-
-  switch (code) {
-    case "KeyJ":
-    case "ArrowDown":
-      if (shift && code === "KeyJ") forSelection((block) => ({ cmd: "move_down", block }), true);
-      else if (e.altKey && shift) forSelection((block) => ({ cmd: "move_down", block }), true);
-      else step(1, visual() || shift);
-      return true;
-    case "KeyK":
-    case "ArrowUp":
-      if (shift && code === "KeyK") forSelection((block) => ({ cmd: "move_up", block }));
-      else if (e.altKey && shift) forSelection((block) => ({ cmd: "move_up", block }));
-      else step(-1, visual() || shift);
-      return true;
-    case "KeyH":
-    case "ArrowLeft":
-      if (!s) return false;
-      if (hasChildren(s.head) && !isCollapsed(s.head)) setCollapsedFor(s.head, true);
-      else moveTo(parentOf(s.head));
-      return true;
-    case "KeyL":
-    case "ArrowRight":
-      if (!s) return false;
-      if (hasChildren(s.head) && isCollapsed(s.head)) setCollapsedFor(s.head, false);
-      else moveTo(firstChildOf(s.head));
-      return true;
-    case "KeyG":
-      if (shift) moveTo(visibleRows().map(rowKey).at(-1), visual());
-      else prefix = "g";
-      return true;
-    case "KeyD":
-      if (!s) return false;
-      prefix = "d";
-      return true;
-    case "KeyZ":
-      if (!s) return false;
-      prefix = "z";
-      return true;
-    case "KeyI":
-      edit(false);
-      return !!s;
-    case "KeyA":
-    case "Enter":
-      edit(true);
-      return !!s;
-    case "KeyO":
-      if (!s) return false;
-      setVisual(false);
-      select(null);
-      void exec({ cmd: shift ? "insert_before" : "insert_after", block: s.head, content: "" });
-      return true;
-    case "KeyV":
-      if (!s) return false;
-      setVisual(!visual());
-      select({ anchor: s.head, head: s.head });
-      return true;
-    case "Tab":
-      forSelection((block) => ({ cmd: shift ? "outdent" : "indent", block }), shift);
-      return !!s;
-    case "Period":
-      if (!shift && e.key !== ">") return false;
-      forSelection((block) => ({ cmd: "indent", block }));
-      return true;
-    case "Comma":
-      if (!shift && e.key !== "<") return false;
-      forSelection((block) => ({ cmd: "outdent", block }), true);
-      return true;
-    case "Delete":
-    case "Backspace":
-      if (!s) return false;
-      void deleteSelection();
-      return true;
-    case "KeyU":
-      void exec("undo", null);
-      return true;
-    case "KeyT":
-      prefix = "t";
-      return true;
-    case "Escape":
-      if (visual()) {
-        setVisual(false);
-        if (s) select({ anchor: s.head, head: s.head });
-      } else select(null);
-      return true;
-  }
-  return false;
+function parentOrCollapse() {
+  const s = selection()!;
+  if (hasChildren(s.head) && !isCollapsed(s.head)) setCollapsedFor(s.head, true);
+  else moveTo(parentOf(s.head));
 }
 
+function childOrExpand() {
+  const s = selection()!;
+  if (hasChildren(s.head) && isCollapsed(s.head)) setCollapsedFor(s.head, false);
+  else moveTo(firstChildOf(s.head));
+}
+
+function insert(before: boolean) {
+  const s = selection()!;
+  setVisual(false);
+  select(null);
+  void exec({ cmd: before ? "insert_before" : "insert_after", block: s.head, content: "" });
+}
+
+function toggleVisual() {
+  const s = selection()!;
+  setVisual(!visual());
+  select({ anchor: s.head, head: s.head });
+}
+
+function clear() {
+  const s = selection();
+  if (visual()) {
+    setVisual(false);
+    if (s) select({ anchor: s.head, head: s.head });
+  } else select(null);
+}
+
+const sel = (c: Omit<Command, "context">): Command => ({ ...c, context: "selection" });
+const glob = (c: Omit<Command, "context">): Command => ({ ...c, context: "global" });
+const graphOpen = () => !!graphRoot();
+
+// Keys in keymap order are in commands.ts (DEFAULTS.selection, .global).
+registerCommands([
+  sel({ id: "selection.down", title: "Следующий блок", hidden: true, run: () => step(1, visual()) }),
+  sel({ id: "selection.up", title: "Предыдущий блок", hidden: true, run: () => step(-1, visual()) }),
+  sel({ id: "selection.extend-down", title: "Расширить выделение вниз", hidden: true, run: () => step(1, true) }),
+  sel({ id: "selection.extend-up", title: "Расширить выделение вверх", hidden: true, run: () => step(-1, true) }),
+  sel({ id: "selection.parent", title: "К родителю (или свернуть)", hidden: true, enabled: has, run: parentOrCollapse }),
+  sel({ id: "selection.child", title: "К первому вложенному (или развернуть)", hidden: true, enabled: has, run: childOrExpand }),
+  sel({ id: "selection.first", title: "К первому блоку", hidden: true, run: () => moveTo(visibleRows().map(rowKey)[0], visual()) }),
+  sel({ id: "selection.last", title: "К последнему блоку", hidden: true, run: () => moveTo(visibleRows().map(rowKey).at(-1), visual()) }),
+  sel({ id: "selection.visual", title: "Визуальный режим: j/k расширяют выделение", enabled: has, run: toggleVisual }),
+  sel({ id: "selection.clear", title: "Снять выделение", hidden: true, run: clear }),
+  sel({ id: "block.edit-start", title: "Редактировать с начала", enabled: has, run: () => edit(false) }),
+  sel({ id: "block.edit-end", title: "Редактировать с конца", enabled: has, run: () => edit(true) }),
+  sel({ id: "block.insert-after", title: "Новый блок ниже", enabled: has, run: () => insert(false) }),
+  sel({ id: "block.insert-before", title: "Новый блок выше", enabled: has, run: () => insert(true) }),
+  sel({ id: "block.indent", title: "Вложить", enabled: has, run: () => forSelection((block) => ({ cmd: "indent", block })) }),
+  sel({ id: "block.outdent", title: "Выше по уровню", enabled: has, run: () => forSelection((block) => ({ cmd: "outdent", block }), true) }),
+  sel({ id: "block.move-up", title: "Переместить вверх", enabled: has, run: () => forSelection((block) => ({ cmd: "move_up", block })) }),
+  sel({ id: "block.move-down", title: "Переместить вниз", enabled: has, run: () => forSelection((block) => ({ cmd: "move_down", block }), true) }),
+  sel({ id: "block.delete", title: "Удалить блоки", enabled: has, run: () => void deleteSelection() }),
+  sel({ id: "block.collapse", title: "Свернуть", enabled: has, run: () => setCollapsedSel(true) }),
+  sel({ id: "block.expand", title: "Развернуть", enabled: has, run: () => setCollapsedSel(false) }),
+  sel({ id: "block.toggle", title: "Свернуть или развернуть", enabled: has, run: () => setCollapsedSel("toggle") }),
+  sel({ id: "task.cycle", title: "Задача: TODO → DOING → DONE", enabled: has, run: cycleTasks }),
+  sel({ id: "edit.undo", title: "Отменить", run: () => void exec("undo", null) }),
+  sel({ id: "edit.redo", title: "Повторить", run: () => void exec("redo", null) }),
+  glob({ id: "nav.journals", title: "Журналы", enabled: graphOpen, run: () => navigate({ kind: "journals" }) }),
+  glob({ id: "nav.pages", title: "Все страницы", enabled: graphOpen, run: () => navigate({ kind: "pages" }) }),
+  glob({ id: "nav.boards", title: "Доски", enabled: graphOpen, run: () => navigate({ kind: "boards" }) }),
+  glob({ id: "ui.toggle-left", title: "Левая панель", run: () => setLeftOpen(!leftOpen()) }),
+  glob({ id: "ui.toggle-right", title: "Правая панель", run: () => setRightOpen(!rightOpen()) }),
+]);
+
 export const resetNormalMode = () => {
-  prefix = "";
+  resetSequence();
   setVisual(false);
 };

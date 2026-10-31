@@ -38,32 +38,37 @@ import {
   strokeInLasso,
   wetOutline,
 } from "./ink";
-import { mod, shortcut } from "./platform";
+import { type Command, keyLabel, keysOf, registerCommands, setScreenContexts } from "./commands";
+import { shortcut } from "./platform";
 import { exec, graphRoot, navigate, refresh, setError, version } from "./state";
 import { dark } from "./theme";
 
 export type Tool = "select" | "hand" | "pen" | "marker" | "eraser" | "lasso" | "card" | "sticky" | "text" | "rect" | "ellipse" | "diamond" | "arrow" | "line" | "frame" | "query" | "page";
 
-const TOOLS: { tool: Tool; key: string; label: string }[] = [
-  { tool: "select", key: "V", label: "Выбор" },
-  { tool: "hand", key: "H", label: "Рука" },
-  { tool: "pen", key: "P", label: "Перо (держите в конце — фигура)" },
-  { tool: "marker", key: "M", label: "Маркер" },
-  { tool: "eraser", key: "E", label: "Ластик (E ещё раз — целиком / часть штриха)" },
-  { tool: "lasso", key: "K", label: "Лассо" },
-  { tool: "card", key: "C", label: "Карточка" },
-  { tool: "sticky", key: "S", label: "Стикер" },
-  { tool: "text", key: "T", label: "Текст" },
-  { tool: "rect", key: "R", label: "Прямоугольник" },
-  { tool: "ellipse", key: "O", label: "Эллипс" },
-  { tool: "diamond", key: "D", label: "Ромб" },
-  { tool: "arrow", key: "A", label: "Стрелка" },
-  { tool: "line", key: "L", label: "Линия" },
-  { tool: "frame", key: "F", label: "Фрейм" },
-  { tool: "query", key: "Q", label: "Запрос (живой результат)" },
-  { tool: "page", key: "G", label: "Страница или блок графа" },
+/** Keys: `board.tool.<tool>` commands (commands.ts). */
+const TOOLS: { tool: Tool; label: string }[] = [
+  { tool: "select", label: "Выбор" },
+  { tool: "hand", label: "Рука" },
+  { tool: "pen", label: "Перо (держите в конце — фигура)" },
+  { tool: "marker", label: "Маркер" },
+  { tool: "eraser", label: "Ластик (ещё раз — целиком / часть штриха)" },
+  { tool: "lasso", label: "Лассо" },
+  { tool: "card", label: "Карточка" },
+  { tool: "sticky", label: "Стикер" },
+  { tool: "text", label: "Текст" },
+  { tool: "rect", label: "Прямоугольник" },
+  { tool: "ellipse", label: "Эллипс" },
+  { tool: "diamond", label: "Ромб" },
+  { tool: "arrow", label: "Стрелка" },
+  { tool: "line", label: "Линия" },
+  { tool: "frame", label: "Фрейм" },
+  { tool: "query", label: "Запрос (живой результат)" },
+  { tool: "page", label: "Страница или блок графа" },
 ];
-const TOOL_BY_CODE = Object.fromEntries(TOOLS.map((t) => [`Key${t.key}`, t.tool]));
+const toolTitle = (t: (typeof TOOLS)[number]) => {
+  const k = keysOf("board", `board.tool.${t.tool}`)[0];
+  return k ? `${t.label} (${keyLabel(k)})` : t.label;
+};
 const isInkTool = (t: Tool): t is InkTool => t === "pen" || t === "marker";
 /** Eraser radius on screen. */
 const ERASER = 10;
@@ -1022,51 +1027,55 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     void put(els.map((e, i) => ({ ...e, z: edge + i })));
   }
 
+  // Keys are `board` commands (commands.ts; App dispatches them while the board is in front),
+  // `ink` too while drawing. Space held is panning, not a command.
+  createEffect(() => setScreenContexts(picking() ? [] : isInkTool(tool()) ? ["ink", "board"] : ["board"]));
+  onCleanup(() => setScreenContexts([]));
+  const hasSel = () => selected().size > 0;
+  const nudgeBy = (dx: number, dy: number) => () => nudge(dx, dy);
+  const pickTool = (t: Tool) => {
+    if (t === "page") {
+      const r = container.getBoundingClientRect();
+      setPicking(toWorld(r.left + r.width / 2, r.top + r.height / 2));
+    } else if (t === "eraser" && tool() === "eraser") setInk({ ...ink(), partial: !ink().partial });
+    else setTool(t);
+  };
+  const bc = (id: string, title: string, run: () => unknown, more: Partial<Command> = {}): Command => ({ id, context: "board", title, run, ...more });
+  onCleanup(
+    registerCommands([
+      bc("edit.undo", "Отменить", () => void exec("undo")),
+      bc("edit.redo", "Повторить", () => void exec("redo")),
+      bc("board.select-all", "Выделить всё", () => (setSelected(new Set(elements().map((x) => x.id))), setInkSel(new Set(strokes().map((x) => x.id))))),
+      bc("board.copy", "Копировать", copy, { enabled: hasSel }),
+      bc("board.cut", "Вырезать", () => (copy(), void removeSelection()), { enabled: () => hasSel() || inkSel().size > 0 }),
+      bc("board.paste", "Вставить", paste),
+      bc("board.duplicate", "Дублировать", () => (copy(), paste()), { enabled: hasSel }),
+      bc("board.zoom-in", "Приблизить", () => zoomAt(1.25)),
+      bc("board.zoom-out", "Отдалить", () => zoomAt(0.8)),
+      bc("board.zoom-reset", "Масштаб 100%", () => setCam({ ...cam(), z: 1 })),
+      bc("board.fit", "Показать всё", () => fit()),
+      bc("board.to-front", "На передний план", () => setZ(true), { enabled: hasSel }),
+      bc("board.to-back", "На задний план", () => setZ(false), { enabled: hasSel }),
+      bc("board.delete", "Удалить выделенное", () => void removeSelection(), { enabled: () => hasSel() || inkSel().size > 0 }),
+      bc("board.deselect", "Снять выделение", () => (setSelected(new Set<string>()), setInkSel(new Set<string>()), setTool("select")), { hidden: true }),
+      bc("board.edit", "Редактировать текст", () => setEditingId([...selected()][0]), {
+        enabled: () => selected().size === 1 && isTextual(byId().get([...selected()][0])!),
+      }),
+      bc("board.nudge-left", "Сдвинуть влево", nudgeBy(-1, 0), { enabled: hasSel, hidden: true }),
+      bc("board.nudge-right", "Сдвинуть вправо", nudgeBy(1, 0), { enabled: hasSel, hidden: true }),
+      bc("board.nudge-up", "Сдвинуть вверх", nudgeBy(0, -1), { enabled: hasSel, hidden: true }),
+      bc("board.nudge-down", "Сдвинуть вниз", nudgeBy(0, 1), { enabled: hasSel, hidden: true }),
+      bc("board.nudge-left-10", "Сдвинуть влево на 10", nudgeBy(-10, 0), { enabled: hasSel, hidden: true }),
+      bc("board.nudge-right-10", "Сдвинуть вправо на 10", nudgeBy(10, 0), { enabled: hasSel, hidden: true }),
+      bc("board.nudge-up-10", "Сдвинуть вверх на 10", nudgeBy(0, -10), { enabled: hasSel, hidden: true }),
+      bc("board.nudge-down-10", "Сдвинуть вниз на 10", nudgeBy(0, 10), { enabled: hasSel, hidden: true }),
+      ...TOOLS.map((t) => bc(`board.tool.${t.tool}`, `Инструмент: ${t.label}`, () => pickTool(t.tool))),
+    ]),
+  );
   const onKey = (e: KeyboardEvent) => {
-    if (e.isComposing || picking()) return;
-    const inField = (e.target as HTMLElement).closest("input, textarea, [contenteditable]");
-    if (inField) return;
-    if (e.code === "Space") {
-      space = true;
-      e.preventDefault();
-      return;
-    }
-    const sel = [...selected()];
-    if (mod(e)) {
-      const k = e.code;
-      if (k === "KeyZ") void exec(e.shiftKey ? "redo" : "undo");
-      else if (k === "KeyY") void exec("redo");
-      else if (k === "KeyA") (setSelected(new Set(elements().map((x) => x.id))), setInkSel(new Set(strokes().map((x) => x.id))));
-      else if (k === "KeyC") copy();
-      else if (k === "KeyX") (copy(), void removeSelection());
-      else if (k === "KeyV") paste();
-      else if (k === "KeyD") (copy(), paste());
-      else if (k === "Equal") zoomAt(1.25);
-      else if (k === "Minus") zoomAt(0.8);
-      else if (k === "Digit0") setCam({ ...cam(), z: 1 });
-      else if (k === "Digit1") fit();
-      else if (k === "BracketRight") setZ(true);
-      else if (k === "BracketLeft" && sel.length) setZ(false);
-      else return;
-      e.preventDefault();
-      return;
-    }
-    if (e.altKey) return;
-    const step = e.shiftKey ? 10 : 1;
-    if (e.key === "Delete" || e.key === "Backspace") void removeSelection();
-    else if (e.key === "Escape") (setSelected(new Set<string>()), setInkSel(new Set<string>()), setTool("select"));
-    else if (e.key === "Enter" && sel.length === 1 && isTextual(byId().get(sel[0])!)) setEditingId(sel[0]);
-    else if (e.key === "ArrowLeft" && sel.length) nudge(-step, 0);
-    else if (e.key === "ArrowRight" && sel.length) nudge(step, 0);
-    else if (e.key === "ArrowUp" && sel.length) nudge(0, -step);
-    else if (e.key === "ArrowDown" && sel.length) nudge(0, step);
-    else if (TOOL_BY_CODE[e.code] && !e.shiftKey) {
-      if (TOOL_BY_CODE[e.code] === "page") {
-        const r = container.getBoundingClientRect();
-        setPicking(toWorld(r.left + r.width / 2, r.top + r.height / 2));
-      } else if (TOOL_BY_CODE[e.code] === "eraser" && tool() === "eraser") setInk({ ...ink(), partial: !ink().partial });
-      else setTool(TOOL_BY_CODE[e.code]);
-    } else return;
+    if (e.code !== "Space" || e.isComposing || picking()) return;
+    if ((e.target as HTMLElement).closest("input, textarea, [contenteditable]")) return;
+    space = true;
     e.preventDefault();
   };
   const onKeyUp = (e: KeyboardEvent) => e.code === "Space" && (space = false);
@@ -1265,7 +1274,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
             <button
               class="icon-button"
               classList={{ active: tool() === t.tool }}
-              title={`${t.label} (${t.key})`}
+              title={toolTitle(t)}
               onClick={() => {
                 if (t.tool === "page") {
                   const r = container.getBoundingClientRect();

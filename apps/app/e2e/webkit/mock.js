@@ -1,9 +1,11 @@
-// In-memory stand-in for the Tauri core, enough for the board screen.
+// In-memory stand-in for the Tauri core, enough for the board screen, the editor and keys.
 (() => {
   const boards = {};
   const log = (window.__cmds = []);
   const task = { key: "status", type: "enum", values: [], min: null, max: null, display: null, to: null, many: false, workflow: true, cycle: ["TODO", "DOING", "DONE"], task: true, description: null, source: "Task" };
   const pages = { Dune: { name: "Dune", kind: "page", exists: true, types: ["Book"], properties: [], blocks: [{ key: 1, id: null, content: "Herbert, **1965**", properties: [], children: [{ key: 2, id: null, content: "[[Arrakis]]", properties: [], children: [], types: [] }], types: [] }] } };
+  // A test can put pages in before the app starts (keys.mjs).
+  Object.assign(pages, window.__seedPages ?? {});
   let n = 0;
   const id = () => "m" + String(++n).padStart(5, "0");
   let sn = 0;
@@ -109,6 +111,7 @@
     page: ({ name }) => pages[name] ?? { name, kind: "page", exists: false, blocks: [], types: [], properties: [] },
     backlinks: () => [],
     recent_graphs: () => [],
+    keymap: () => window.__keymap ?? { layers: [], errors: [] },
     graph_location: () => ({ dir: "/Users/me/Documents", mobile: !!window.__mockMobile }),
     create_graph: (a) => (log.push({ cmd: "create_graph", ...a }), null),
     git_set_token: (a) => (log.push({ cmd: "git_set_token", ...a }), null),

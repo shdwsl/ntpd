@@ -1,0 +1,326 @@
+// One registry of commands (ARCHITECTURE §8a): hotkeys, the command palette, the bar over the
+// on-screen keyboard and, later, plugins all go through it. A command lives in a context; the
+// same id can mean the same thing in several (`block.indent` while editing and on a selection).
+// Keys are matched by physical position (`code`), so they work in any layout. The keymap is
+// layered: defaults → the graph's `.ntpd/keymap.toml` → the user's `~/.config/ntpd/keymap.toml`.
+
+import { createSignal } from "solid-js";
+import { isMac } from "./platform";
+
+export type Context = "global" | "editing" | "selection" | "board" | "ink";
+
+export interface Command {
+  id: string;
+  context: Context;
+  title: string;
+  /** Short, a glyph or a word: for the bar over the on-screen keyboard (editing). */
+  label?: string;
+  /** Not now (nothing selected…): its key falls through and the palette leaves it out. */
+  enabled?: () => boolean;
+  /** Not in the palette (motions like j/k). */
+  hidden?: boolean;
+  run: () => unknown;
+}
+
+const [registry, setRegistry] = createSignal<Command[]>([]);
+export const commands = registry;
+const slot = (c: { id: string; context: Context }) => `${c.context}:${c.id}`;
+
+/** Adds commands (replacing ones with the same id in the same context); returns their removal. */
+export function registerCommands(cs: Command[]): () => void {
+  const keys = new Set(cs.map(slot));
+  setRegistry((list) => [...list.filter((c) => !keys.has(slot(c))), ...cs]);
+  return () => setRegistry((list) => list.filter((c) => !cs.includes(c)));
+}
+
+export function command(context: Context, id: string): Command | undefined {
+  return registry().find((c) => c.context === context && c.id === id);
+}
+
+// --- keys ---
+
+const NAMES: Record<string, string> = {
+  ArrowUp: "up",
+  ArrowDown: "down",
+  ArrowLeft: "left",
+  ArrowRight: "right",
+  Equal: "=",
+  Minus: "-",
+  BracketLeft: "[",
+  BracketRight: "]",
+  Comma: ",",
+  Period: ".",
+  Slash: "/",
+  Backslash: "\\",
+  Semicolon: ";",
+  Quote: "'",
+  Backquote: "`",
+  NumpadAdd: "=",
+  NumpadSubtract: "-",
+  NumpadEnter: "enter",
+};
+const ALIASES: Record<string, string> = { esc: "escape", cmd: "mod", option: "alt", opt: "alt", control: "ctrl", del: "delete", return: "enter", plus: "=" };
+const MODS = ["mod", "ctrl", "alt", "shift"];
+
+/** One chord as written in keymaps: `mod+shift+k`, `alt+up`, `g`. `null` for a lone modifier. */
+export function chordOf(e: KeyboardEvent): string | null {
+  const c = e.code;
+  if (/^(Shift|Control|Alt|Meta|OS|CapsLock)/.test(c) || !c) return null;
+  const key = c.startsWith("Key") ? c.slice(3).toLowerCase() : c.startsWith("Digit") ? c.slice(5) : NAMES[c] ?? c.toLowerCase();
+  // Uppercase counts as shifted even without Shift (Caps Lock), as in vim.
+  const shift = e.shiftKey || (e.key.length === 1 && e.key !== e.key.toLowerCase());
+  const mods = [isMac ? e.metaKey : e.ctrlKey, isMac && e.ctrlKey, e.altKey, shift];
+  return [...MODS.filter((_, i) => mods[i]), key].join("+");
+}
+
+/** A binding in canonical form (modifiers in order, aliases resolved); `null` if it isn't one. */
+export function normalize(binding: string): string | null {
+  const chords = binding.trim().toLowerCase().split(/\s+/);
+  const out: string[] = [];
+  for (const ch of chords) {
+    const parts = ch.split("+").map((p) => ALIASES[p] ?? p);
+    const key = parts.pop();
+    if (!key || parts.some((p) => !MODS.includes(p)) || MODS.includes(key)) return null;
+    out.push([...MODS.filter((m) => parts.includes(m)), key].join("+"));
+  }
+  return out.join(" ");
+}
+
+/** For hints: `⌘⇧P` / `Ctrl+Shift+P`, `g j`. */
+export function keyLabel(binding: string): string {
+  const glyph: Record<string, string> = { up: "↑", down: "↓", left: "←", right: "→", enter: "↩", escape: "Esc", tab: "⇥", backspace: "⌫", delete: "⌦", space: "Space" };
+  return binding
+    .split(" ")
+    .map((ch) => {
+      const parts = ch.split("+");
+      const key = parts.pop()!;
+      const k = glyph[key] ?? (key.length === 1 ? key.toUpperCase() : key);
+      if (!parts.length) return glyph[key] ?? key;
+      if (isMac) return parts.map((p) => ({ mod: "⌘", ctrl: "⌃", alt: "⌥", shift: "⇧" })[p]).join("") + k;
+      return [...parts.map((p) => ({ mod: "Ctrl", ctrl: "Ctrl", alt: "Alt", shift: "Shift" })[p]), k].join("+");
+    })
+    .join(" ");
+}
+
+// --- keymap ---
+
+export type Keymap = Partial<Record<Context, Record<string, string | false>>>;
+
+const DEFAULTS: Keymap = {
+  global: {
+    "mod+k": "search.open",
+    "mod+shift+p": "palette.open",
+    [isMac ? "mod+[" : "alt+left"]: "nav.back",
+    "g j": "nav.journals",
+    "g a": "nav.pages",
+    "g b": "nav.boards",
+    "t l": "ui.toggle-left",
+    "t r": "ui.toggle-right",
+  },
+  editing: {
+    tab: "block.indent",
+    "shift+tab": "block.outdent",
+    "alt+shift+up": "block.move-up",
+    "alt+shift+down": "block.move-down",
+    "mod+enter": "task.cycle",
+    "mod+z": "edit.undo",
+    "mod+shift+z": "edit.redo",
+    "mod+y": "edit.redo",
+  },
+  selection: {
+    j: "selection.down",
+    down: "selection.down",
+    k: "selection.up",
+    up: "selection.up",
+    "shift+down": "selection.extend-down",
+    "shift+up": "selection.extend-up",
+    "shift+j": "block.move-down",
+    "alt+shift+down": "block.move-down",
+    "shift+k": "block.move-up",
+    "alt+shift+up": "block.move-up",
+    h: "selection.parent",
+    left: "selection.parent",
+    l: "selection.child",
+    right: "selection.child",
+    "g g": "selection.first",
+    "shift+g": "selection.last",
+    i: "block.edit-start",
+    a: "block.edit-end",
+    enter: "block.edit-end",
+    o: "block.insert-after",
+    "shift+o": "block.insert-before",
+    v: "selection.visual",
+    tab: "block.indent",
+    "shift+.": "block.indent",
+    "shift+tab": "block.outdent",
+    "shift+,": "block.outdent",
+    "d d": "block.delete",
+    delete: "block.delete",
+    backspace: "block.delete",
+    "z c": "block.collapse",
+    "mod+up": "block.collapse",
+    "z o": "block.expand",
+    "mod+down": "block.expand",
+    "z a": "block.toggle",
+    "mod+enter": "task.cycle",
+    u: "edit.undo",
+    "mod+z": "edit.undo",
+    "mod+shift+z": "edit.redo",
+    "mod+r": "edit.redo",
+    "mod+y": "edit.redo",
+    escape: "selection.clear",
+  },
+  board: {
+    "mod+z": "edit.undo",
+    "mod+shift+z": "edit.redo",
+    "mod+y": "edit.redo",
+    "mod+a": "board.select-all",
+    "mod+c": "board.copy",
+    "mod+x": "board.cut",
+    "mod+v": "board.paste",
+    "mod+d": "board.duplicate",
+    "mod+=": "board.zoom-in",
+    "mod+-": "board.zoom-out",
+    "mod+0": "board.zoom-reset",
+    "mod+1": "board.fit",
+    "mod+]": "board.to-front",
+    "mod+[": "board.to-back",
+    delete: "board.delete",
+    backspace: "board.delete",
+    escape: "board.deselect",
+    enter: "board.edit",
+    left: "board.nudge-left",
+    right: "board.nudge-right",
+    up: "board.nudge-up",
+    down: "board.nudge-down",
+    "shift+left": "board.nudge-left-10",
+    "shift+right": "board.nudge-right-10",
+    "shift+up": "board.nudge-up-10",
+    "shift+down": "board.nudge-down-10",
+    v: "board.tool.select",
+    h: "board.tool.hand",
+    p: "board.tool.pen",
+    m: "board.tool.marker",
+    e: "board.tool.eraser",
+    k: "board.tool.lasso",
+    c: "board.tool.card",
+    s: "board.tool.sticky",
+    t: "board.tool.text",
+    r: "board.tool.rect",
+    o: "board.tool.ellipse",
+    d: "board.tool.diamond",
+    a: "board.tool.arrow",
+    l: "board.tool.line",
+    f: "board.tool.frame",
+    q: "board.tool.query",
+    g: "board.tool.page",
+  },
+};
+
+export interface KeymapLayer {
+  source: "graph" | "user";
+  path: string;
+  keymap: Keymap;
+}
+
+const [layers, setLayers] = createSignal<KeymapLayer[]>([]);
+/** Problems in the graph's or user's keymap: shown in the palette. */
+const [layerErrors, setLayerErrors] = createSignal<string[]>([]);
+export function setKeymapLayers(ls: KeymapLayer[], errors: string[] = []) {
+  setLayers(ls);
+  setLayerErrors(errors);
+}
+
+/** Context → key → command id, all layers applied (the user's last: it always wins). */
+function bindings(): Map<Context, Map<string, string>> {
+  const out = new Map<Context, Map<string, string>>();
+  for (const km of [DEFAULTS, ...layers().map((l) => l.keymap)])
+    for (const [ctx, keys] of Object.entries(km) as [Context, Record<string, string | false>][]) {
+      const m = out.get(ctx) ?? out.set(ctx, new Map()).get(ctx)!;
+      for (const [k, id] of Object.entries(keys ?? {})) {
+        const key = normalize(k);
+        if (!key) continue;
+        if (id === false) m.delete(key);
+        else m.set(key, id);
+      }
+    }
+  return out;
+}
+let cache: { layers: KeymapLayer[]; map: Map<Context, Map<string, string>> } | null = null;
+function keymap() {
+  if (cache?.layers !== layers()) cache = { layers: layers(), map: bindings() };
+  return cache.map;
+}
+
+/** The keys of a command in a context, as written in keymaps. */
+export function keysOf(context: Context, id: string): string[] {
+  return [...(keymap().get(context) ?? [])].filter(([, v]) => v === id).map(([k]) => k);
+}
+
+/** What's wrong with the keymap: unreadable keys, unknown commands, keys shadowing sequences. */
+export function keymapProblems(): string[] {
+  const out = [...layerErrors()];
+  for (const l of layers())
+    for (const [ctx, keys] of Object.entries(l.keymap))
+      for (const [k, id] of Object.entries(keys ?? {})) {
+        if (!normalize(k)) out.push(`${l.path}: [${ctx}] «${k}» — не клавиша`);
+        else if (id !== false && !command(ctx as Context, id)) out.push(`${l.path}: [${ctx}] «${k}» → ${id} — нет такой команды`);
+      }
+  for (const [ctx, m] of keymap())
+    for (const k of m.keys())
+      for (const other of m.keys())
+        if (other.startsWith(k + " ")) out.push(`[${ctx}] «${k}» (${m.get(k)}) закрывает «${other}» (${m.get(other)})`);
+  return out;
+}
+
+// --- dispatch ---
+
+let prefix = "";
+let prefixAt = 0;
+
+/** Runs the command bound to the key in the first of `contexts` that has it. Sequences (`g j`)
+ * wait for their next key for a second. Returns whether the key was taken. */
+export function dispatch(e: KeyboardEvent, contexts: Context[]): boolean {
+  const chord = chordOf(e);
+  if (!chord) return false;
+  const p = prefix && performance.now() - prefixAt < 1500 ? prefix : "";
+  prefix = "";
+  const km = keymap();
+  const tryKey = (key: string): boolean => {
+    for (const ctx of contexts) {
+      const id = km.get(ctx)?.get(key);
+      const c = id && command(ctx, id);
+      if (c && (c.enabled?.() ?? true)) {
+        c.run();
+        return true;
+      }
+    }
+    if ([...contexts].some((ctx) => [...(km.get(ctx)?.keys() ?? [])].some((k) => k.startsWith(key + " ")))) {
+      prefix = key;
+      prefixAt = performance.now();
+      return true;
+    }
+    return false;
+  };
+  // A sequence that didn't go on: the key counts on its own.
+  return (p && tryKey(`${p} ${chord}`)) || tryKey(chord);
+}
+
+export const resetSequence = () => (prefix = "");
+
+/** Commands for the palette: the first context that has an id wins. */
+export function available(contexts: Context[]): Command[] {
+  const seen = new Set<string>();
+  const out: Command[] = [];
+  for (const ctx of contexts)
+    for (const c of registry())
+      if (c.context === ctx && !c.hidden && !seen.has(c.id) && (c.enabled?.() ?? true)) {
+        seen.add(c.id);
+        out.push(c);
+      }
+  return out;
+}
+
+/** Contexts of the screen in front, before `global` (the board: `ink` while drawing, `board`). */
+const [screenContexts, setScreenContexts] = createSignal<Context[]>([]);
+export { screenContexts, setScreenContexts };

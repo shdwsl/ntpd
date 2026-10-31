@@ -5,8 +5,10 @@ import { api, type GraphInfo, type SyncEvent } from "./api";
 import { GitScreen } from "./Git";
 import { EditorBar } from "./EditorBar";
 import { GraphDialog, type GraphDialogMode, GraphMenu, graphName } from "./Graphs";
-import { normalKey, resetNormalMode, visual } from "./keys";
-import { isBack, isMac, mod, shortcut } from "./platform";
+import { chordOf, type Command, type Context, dispatch, registerCommands, screenContexts, setKeymapLayers } from "./commands";
+import { resetNormalMode, visual } from "./keys";
+import { Palette } from "./Palette";
+import { isMac, shortcut } from "./platform";
 import { IconBack, IconBoard, IconCalendar, IconFolder, IconGit, IconPages, IconSearch, IconSidebar, IconSidebarRight, IconSync } from "./icons";
 import { AllPages, BlockScreen, Journals, PageScreen, RightSidebar } from "./Page";
 import { BoardList, BoardScreen } from "./Board";
@@ -14,6 +16,7 @@ import { Search } from "./Search";
 import {
   back,
   editing,
+  type Editing,
   error,
   gitStatus,
   loadGitStatus,
@@ -36,6 +39,7 @@ import {
   setError,
   setGraphRoot,
   setLeftOpen,
+  setEditing,
   setRightOpen,
 } from "./state";
 
@@ -43,6 +47,13 @@ export default function App() {
   const [graph, setGraph] = createSignal<GraphInfo | null>(null);
   const [loading, setLoading] = createSignal(true);
   const [searching, setSearching] = createSignal(false);
+  /** The palette, with the contexts it was opened in (and the block being edited, to go back to). */
+  const [palette, setPalette] = createSignal<{ contexts: Context[]; editing: Editing | null } | null>(null);
+  const loadKeymap = () =>
+    api.keymap().then(
+      (k) => setKeymapLayers(k.layers, k.errors),
+      (e) => setKeymapLayers([], [String(e)]),
+    );
   const [graphMenu, setGraphMenu] = createSignal(false);
   const [graphDialog, setGraphDialog] = createSignal<GraphDialogMode | null>(null);
 
@@ -57,6 +68,7 @@ export default function App() {
       setSyncError(null);
       setLastSync(null);
       if (info) void loadGitStatus();
+      void loadKeymap();
       if (info?.warnings.length) setError(`Предупреждения при загрузке:\n${info.warnings.join("\n")}`);
       navigate({ kind: "journals" });
       refresh();
@@ -75,6 +87,8 @@ export default function App() {
     void openGraph(null);
     const unlisten = listen<{ conflicts: string[] }>("graph-changed", (e) => {
       refresh();
+      // A pull may bring the graph's keymap.
+      void loadKeymap();
       if (e.payload.conflicts.length)
         setError(`Изменены на диске, пока здесь были несохранённые правки (оставлены правки): ${e.payload.conflicts.join(", ")}`);
     });
@@ -112,19 +126,41 @@ export default function App() {
       ok: "Всё синхронизировано",
     })[syncState()];
 
-  // Global shortcuts. Typing in a block handles its own keys; otherwise it's block-level
-  // normal mode (keys.ts).
+  /** Where keys go, the most specific first (commands.ts). A block being edited runs its own
+   * `editing` keys (Block.tsx); the board adds `board` and `ink`; otherwise it's block-level normal mode. */
+  const contexts = (): Context[] => {
+    if (editing()) return ["editing", "global"];
+    if (route().kind === "board") return [...screenContexts(), "global"];
+    return graph() ? ["selection", "global"] : ["global"];
+  };
+  onCleanup(
+    registerCommands(
+      (
+        [
+          { id: "search.open", title: "Поиск", run: () => setSearching(true) },
+          { id: "palette.open", title: "Команды", hidden: true, run: () => setPalette({ contexts: contexts(), editing: editing() }) },
+          { id: "nav.back", title: "Назад", run: back },
+          { id: "keymap.reload", title: "Перечитать раскладку клавиш", run: () => void loadKeymap() },
+        ] satisfies Omit<Command, "context">[]
+      ).map((c) => ({ ...c, context: "global" as const })),
+    ),
+  );
+  const runFromPalette = (c: Command) => {
+    const p = palette();
+    setPalette(null);
+    if (!p?.editing) return void c.run();
+    // The block gets its focus back first: editing commands act on its text.
+    setEditing(p.editing);
+    requestAnimationFrame(() => requestAnimationFrame(() => c.run()));
+  };
   const onKey = (e: KeyboardEvent) => {
-    if (mod(e) && e.code === "KeyK") {
-      e.preventDefault();
-      setSearching(true);
+    if (e.isComposing || e.defaultPrevented || searching() || palette()) return;
+    // In a text field, only global chords with a modifier: letters are typing.
+    if ((e.target as HTMLElement).closest("input, textarea, [contenteditable]")) {
+      if (/^(mod|ctrl|alt)\+/.test(chordOf(e) ?? "") && dispatch(e, ["global"])) e.preventDefault();
       return;
     }
-    if (isBack(e)) return back();
-    const inField = (e.target as HTMLElement).closest("input, textarea");
-    // A board has its own keys (Board.tsx).
-    if (inField || editing() || searching() || !graph() || route().kind === "board") return;
-    if (normalKey(e)) e.preventDefault();
+    if (dispatch(e, contexts())) e.preventDefault();
   };
   // Keep the cursor block on screen.
   createEffect(() => {
@@ -264,6 +300,7 @@ export default function App() {
           <Show when={rightOpen()}>
             <RightSidebar />
           </Show>
+          <Show when={palette()}>{(p) => <Palette contexts={p().contexts} onClose={() => setPalette(null)} onRun={runFromPalette} />}</Show>
           <Show when={searching()}>
             <Search onClose={() => setSearching(false)} />
           </Show>

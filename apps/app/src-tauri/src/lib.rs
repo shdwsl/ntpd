@@ -3,6 +3,7 @@
 
 mod appearance;
 mod git;
+mod keymap;
 
 use ntpd_api::{
     BlockId, BlockKey, BlockView, BoardHit, BoardSummary, BoardView, Core, EditCmd, OnBoard,
@@ -433,6 +434,7 @@ pub fn run() {
             boards,
             board,
             stroke_outlines,
+            keymap::keymap,
             boards_with,
             search_boards,
             recognize_shape,

@@ -952,6 +952,25 @@ mark {
 .muted {
   color: var(--fg-muted);
 }
+.palette-item {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.palette-keys {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.palette-problems {
+  border-top: 1px solid var(--line);
+  padding: 6px 16px 10px;
+  font-size: 12px;
+  color: var(--fg-muted);
+  max-height: 20vh;
+  overflow-y: auto;
+}
 
 /* --- misc --- */
 

@@ -1,7 +1,8 @@
 import { createEffect, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, useContext } from "solid-js";
 import { api, type BlockKey, type BlockView } from "./api";
 import { dragging, drop, startDrag, takeSuppressedClick } from "./dnd";
-import { type Category, cycleMarker, markerInfo, render, splitMarker, toggleMarker } from "./markdown";
+import { type Category, markerInfo, render, splitMarker, toggleMarker } from "./markdown";
+import { dispatch } from "./commands";
 import { findCommands, type SlashCommand } from "./slash";
 import { clickLink, Html } from "./html";
 import { colorOf, PROPERTY_LINE, PropsBox, withProperty } from "./Props";
@@ -358,7 +359,6 @@ function Editor(props: { block: BlockView }) {
     const caret = ta.selectionStart;
     const collapsed = caret === ta.selectionEnd;
     const mod = modKey(e);
-    const here = { block: key, caret };
 
     const a = ac();
     if (a) {
@@ -380,22 +380,17 @@ function Editor(props: { block: BlockView }) {
       }
     }
 
-    if (e.key === "Enter" && mod) {
+    // Indent, move, task, undo… are `editing` commands (keys in commands.ts).
+    if (dispatch(e, ["editing"])) {
       e.preventDefault();
-      const v = cycleMarker(text());
-      change(v, Math.max(0, caret + v.length - text().length));
-    } else if (e.key === "Enter" && !e.shiftKey && !e.altKey) {
+      return;
+    }
+    if (e.key === "Enter" && !e.shiftKey && !e.altKey && !mod) {
       e.preventDefault();
       if (!lineToProperty(caret)) void exec({ cmd: "split", block: key, at: caret });
-    } else if (e.key === "Tab") {
-      e.preventDefault();
-      void exec({ cmd: e.shiftKey ? "outdent" : "indent", block: key }, here);
     } else if (e.key === "Backspace" && caret === 0 && collapsed) {
       e.preventDefault();
       void exec({ cmd: "join", block: key });
-    } else if ((e.key === "ArrowUp" || e.key === "ArrowDown") && e.altKey && e.shiftKey) {
-      e.preventDefault();
-      void exec({ cmd: e.key === "ArrowUp" ? "move_up" : "move_down", block: key }, here);
     } else if (e.key === "ArrowUp" && !e.shiftKey && collapsed && !text().slice(0, caret).includes("\n")) {
       e.preventDefault();
       moveFocus(-1);
@@ -408,12 +403,6 @@ function Editor(props: { block: BlockView }) {
       const pane = editing()?.pane;
       setEditing(null);
       if (pane === "main") select({ anchor: key, head: key });
-    } else if (mod && (e.key === "z" || e.key === "Z" || e.key === "я" || e.key === "Я")) {
-      e.preventDefault();
-      void exec(e.shiftKey ? "redo" : "undo", here);
-    } else if (mod && (e.key === "y" || e.key === "н")) {
-      e.preventDefault();
-      void exec("redo", here);
     }
   };
 

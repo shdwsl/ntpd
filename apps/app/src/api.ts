@@ -1,5 +1,6 @@
 // Typed wrappers over the Tauri commands in src-tauri/src/lib.rs (views from crates/api).
 
+import type { KeymapLayer } from "./commands";
 import { invoke } from "@tauri-apps/api/core";
 
 export type BlockKey = number;
@@ -345,6 +346,7 @@ export const api = {
   page: (name: string) => invoke<PageView>("page", { name }),
   boards: () => invoke<BoardSummary[]>("boards"),
   board: (name: string) => invoke<BoardView>("board", { name }),
+  keymap: () => invoke<{ layers: KeymapLayer[]; errors: string[] }>("keymap"),
   strokeOutlines: (board: string, ids: string[]) => invoke<Record<string, number[]>>("stroke_outlines", { board, ids }),
   boardsWith: (page: string) => invoke<OnBoard[]>("boards_with", { page }),
   searchBoards: (query: string, limit = 20) => invoke<BoardHit[]>("search_boards", { query, limit }),

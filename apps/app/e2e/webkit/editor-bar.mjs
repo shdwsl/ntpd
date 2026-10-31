@@ -34,7 +34,7 @@ check((await page.locator(".editor textarea").inputValue()).startsWith("TODO "),
 await bar("Настроить панель").click();
 await page.locator(".editor-bar-row", { hasText: "Тег" }).locator("input").uncheck();
 check((await bar("Тег").count()) === 0, "an action can be taken off the bar");
-check(await page.evaluate(() => !JSON.parse(localStorage.getItem("editor-bar")).includes("tag")), "kept for this device");
+check(await page.evaluate(() => !JSON.parse(localStorage.getItem("editor-bar")).includes("insert.tag")), "kept for this device");
 await page.screenshot({ path: `${outDir}/editor-bar.png` });
 await bar("Настроить панель").click();
 

@@ -1,9 +1,11 @@
 // The bar over the on-screen keyboard while a block is edited on a touch screen (iPad): outliner
-// actions a keyboard would have keys for. Actions live in a registry (`registerAction`), so
-// plugins can add theirs; which are on the bar and in what order is set per device (⋯ at the end).
+// actions a keyboard would have keys for. They are `editing` commands (commands.ts) with a
+// `label`, the same ones the keys run, so plugins can add theirs; which are on the bar and in what
+// order is set per device (⋯ at the end).
 
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import type { BlockKey } from "./api";
+import { type Command, commands, registerCommands } from "./commands";
 import { cycleMarker } from "./markdown";
 import { editing, exec, setEditing } from "./state";
 
@@ -14,56 +16,69 @@ export interface EditorContext {
   insert: (text: string, caret?: number) => void;
 }
 
-export interface EditorAction {
-  id: string;
-  /** Short: a glyph or a word. */
-  label: string;
-  title: string;
-  run: (ctx: EditorContext) => void;
-}
-
-const [actions, setActions] = createSignal<EditorAction[]>([]);
-
-/** Adds an action (built-in ones below; plugins later). A new one is off until turned on. */
-export function registerAction(a: EditorAction) {
-  setActions((list) => [...list.filter((x) => x.id !== a.id), a]);
+/** The block being edited and its text field, if it has the focus. */
+export function editorContext(): EditorContext | null {
+  const e = editing();
+  const ta = document.activeElement;
+  if (!e || !(ta instanceof HTMLTextAreaElement) || !ta.closest(".editor")) return null;
+  return {
+    block: e.block,
+    textarea: ta,
+    insert: (text, caret = text.length) => {
+      const a = ta.selectionStart;
+      setValue(ta, ta.value.slice(0, a) + text + ta.value.slice(ta.selectionEnd), a + caret);
+    },
+  };
 }
 
 const here = (c: EditorContext) => ({ block: c.block, caret: c.textarea.selectionStart });
 
-for (const a of [
-  { id: "outdent", label: "⇤", title: "Выше по уровню", run: (c) => void exec({ cmd: "outdent", block: c.block }, here(c)) },
-  { id: "indent", label: "⇥", title: "Вложить", run: (c) => void exec({ cmd: "indent", block: c.block }, here(c)) },
-  { id: "move_up", label: "↑", title: "Переместить вверх", run: (c) => void exec({ cmd: "move_up", block: c.block }, here(c)) },
-  { id: "move_down", label: "↓", title: "Переместить вниз", run: (c) => void exec({ cmd: "move_down", block: c.block }, here(c)) },
-  {
-    id: "todo",
-    label: "☐",
-    title: "Задача: TODO → DOING → DONE",
-    run: (c) => {
-      const ta = c.textarea;
-      const v = cycleMarker(ta.value);
-      const caret = Math.max(0, ta.selectionStart + v.length - ta.value.length);
-      setValue(ta, v, caret);
-    },
+/** An `editing` command acting on the block's text field. */
+const ed = (id: string, label: string, title: string, run: (c: EditorContext) => void): Command => ({
+  id,
+  context: "editing",
+  label,
+  title,
+  enabled: () => !!editorContext(),
+  run: () => {
+    const c = editorContext();
+    if (c) run(c);
   },
-  { id: "link", label: "[[ ]]", title: "Ссылка на страницу", run: (c) => c.insert("[[]]", 2) },
-  { id: "ref", label: "(( ))", title: "Ссылка на блок", run: (c) => c.insert("(())", 2) },
-  { id: "tag", label: "#", title: "Тег", run: (c) => c.insert("#") },
-  { id: "slash", label: "/", title: "Команды", run: (c) => c.insert("/") },
-  { id: "undo", label: "↶", title: "Отменить", run: (c) => void exec("undo", here(c)) },
-  { id: "redo", label: "↷", title: "Повторить", run: (c) => void exec("redo", here(c)) },
-  { id: "done", label: "⌄", title: "Готово (скрыть клавиатуру)", run: (c) => (c.textarea.blur(), setEditing(null)) },
-] satisfies EditorAction[])
-  registerAction(a);
+});
 
-const DEFAULT = ["outdent", "indent", "move_up", "move_down", "todo", "link", "ref", "tag", "slash", "undo", "redo", "done"];
+registerCommands([
+  ed("block.outdent", "⇤", "Выше по уровню", (c) => void exec({ cmd: "outdent", block: c.block }, here(c))),
+  ed("block.indent", "⇥", "Вложить", (c) => void exec({ cmd: "indent", block: c.block }, here(c))),
+  ed("block.move-up", "↑", "Переместить вверх", (c) => void exec({ cmd: "move_up", block: c.block }, here(c))),
+  ed("block.move-down", "↓", "Переместить вниз", (c) => void exec({ cmd: "move_down", block: c.block }, here(c))),
+  ed("task.cycle", "☐", "Задача: TODO → DOING → DONE", (c) => {
+    const ta = c.textarea;
+    const v = cycleMarker(ta.value);
+    setValue(ta, v, Math.max(0, ta.selectionStart + v.length - ta.value.length));
+  }),
+  ed("insert.page-link", "[[ ]]", "Ссылка на страницу", (c) => c.insert("[[]]", 2)),
+  ed("insert.block-ref", "(( ))", "Ссылка на блок", (c) => c.insert("(())", 2)),
+  ed("insert.tag", "#", "Тег", (c) => c.insert("#")),
+  ed("insert.slash", "/", "Команды", (c) => c.insert("/")),
+  ed("edit.undo", "↶", "Отменить", (c) => void exec("undo", here(c))),
+  ed("edit.redo", "↷", "Повторить", (c) => void exec("redo", here(c))),
+  ed("editor.done", "⌄", "Готово (скрыть клавиатуру)", (c) => (c.textarea.blur(), setEditing(null))),
+]);
+
+/** Commands that can be on the bar: `editing` ones with a label (plugins' too). */
+const actions = () => commands().filter((c) => c.context === "editing" && c.label);
+
+const DEFAULT = ["block.outdent", "block.indent", "block.move-up", "block.move-down", "task.cycle", "insert.page-link", "insert.block-ref", "insert.tag", "insert.slash", "edit.undo", "edit.redo", "editor.done"];
 const KEY = "editor-bar";
+/** Ids before the command registry. */
+const OLD: Record<string, string> = Object.fromEntries(
+  ["outdent", "indent", "move_up", "move_down", "todo", "link", "ref", "tag", "slash", "undo", "redo", "done"].map((id, i) => [id, DEFAULT[i]]),
+);
 
 function loadOrder(): string[] {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) ?? "null");
-    if (Array.isArray(v) && v.every((x) => typeof x === "string")) return v;
+    if (Array.isArray(v) && v.every((x) => typeof x === "string")) return v.map((x) => OLD[x] ?? x);
   } catch {
     // Not critical.
   }
@@ -100,20 +115,7 @@ export function EditorBar() {
     vv.addEventListener("scroll", update);
     onCleanup(() => (vv.removeEventListener("resize", update), vv.removeEventListener("scroll", update)));
   });
-  const ctx = (): EditorContext | null => {
-    const e = editing();
-    const ta = document.activeElement;
-    if (!e || !(ta instanceof HTMLTextAreaElement) || !ta.closest(".editor")) return null;
-    return {
-      block: e.block,
-      textarea: ta,
-      insert: (text, caret = text.length) => {
-        const a = ta.selectionStart;
-        setValue(ta, ta.value.slice(0, a) + text + ta.value.slice(ta.selectionEnd), a + caret);
-      },
-    };
-  };
-  const shown = () => order().map((id) => actions().find((a) => a.id === id)).filter((a): a is EditorAction => !!a);
+  const shown = () => order().map((id) => actions().find((a) => a.id === id)).filter((a): a is Command => !!a);
   // Tapping the bar mustn't take the focus (and the keyboard) away from the block.
   const keep = (e: PointerEvent | MouseEvent) => e.preventDefault();
 
@@ -123,7 +125,7 @@ export function EditorBar() {
         <div class="editor-bar-actions">
           <For each={shown()}>
             {(a) => (
-              <button class="editor-bar-button" title={a.title} onClick={() => { const c = ctx(); if (c) a.run(c); }}>
+              <button class="editor-bar-button" title={a.title} onClick={() => a.run()}>
                 {a.label}
               </button>
             )}

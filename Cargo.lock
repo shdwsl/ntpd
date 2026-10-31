@@ -2605,6 +2605,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-ink",
  "tauri-plugin-opener",
+ "toml 0.9.12+spec-1.1.0",
  "zbus 5.19.0",
 ]
 
