@@ -8,6 +8,8 @@ import { GraphDialog, type GraphDialogMode, GraphMenu, graphName } from "./Graph
 import { chordOf, type Command, type Context, dispatch, registerCommands, screenContexts, setKeymapLayers } from "./commands";
 import { resetNormalMode, visual } from "./keys";
 import { Palette } from "./Palette";
+import { asking, loadPlugins, setAsking } from "./plugins";
+import { PluginsDialog } from "./PluginsDialog";
 import { isMac, shortcut } from "./platform";
 import { IconBack, IconBoard, IconCalendar, IconFolder, IconGit, IconPages, IconSearch, IconSidebar, IconSidebarRight, IconSync } from "./icons";
 import { AllPages, BlockScreen, Journals, PageScreen, RightSidebar } from "./Page";
@@ -17,6 +19,8 @@ import {
   back,
   editing,
   type Editing,
+  notice,
+  setNotice,
   error,
   gitStatus,
   loadGitStatus,
@@ -48,6 +52,7 @@ export default function App() {
   const [loading, setLoading] = createSignal(true);
   const [searching, setSearching] = createSignal(false);
   /** The palette, with the contexts it was opened in (and the block being edited, to go back to). */
+  const [managing, setManaging] = createSignal(false);
   const [palette, setPalette] = createSignal<{ contexts: Context[]; editing: Editing | null } | null>(null);
   const loadKeymap = () =>
     api.keymap().then(
@@ -69,6 +74,7 @@ export default function App() {
       setLastSync(null);
       if (info) void loadGitStatus();
       void loadKeymap();
+      if (info) void loadPlugins();
       if (info?.warnings.length) setError(`Предупреждения при загрузке:\n${info.warnings.join("\n")}`);
       navigate({ kind: "journals" });
       refresh();
@@ -87,8 +93,6 @@ export default function App() {
     void openGraph(null);
     const unlisten = listen<{ conflicts: string[] }>("graph-changed", (e) => {
       refresh();
-      // A pull may bring the graph's keymap.
-      void loadKeymap();
       if (e.payload.conflicts.length)
         setError(`Изменены на диске, пока здесь были несохранённые правки (оставлены правки): ${e.payload.conflicts.join(", ")}`);
     });
@@ -98,6 +102,9 @@ export default function App() {
       setSyncing(ev.state === "running");
       if (ev.state === "error") setSyncError(ev.error);
       if (ev.state === "done") {
+        // A pull may bring the graph's keymap, or change its plugins (.ntpd/ isn't watched).
+        void loadKeymap();
+        void loadPlugins();
         setSyncError(null);
         setLastSync({ at: new Date(), report: ev.report });
       }
@@ -141,6 +148,7 @@ export default function App() {
           { id: "palette.open", title: "Команды", hidden: true, run: () => setPalette({ contexts: contexts(), editing: editing() }) },
           { id: "nav.back", title: "Назад", run: back },
           { id: "keymap.reload", title: "Перечитать раскладку клавиш", run: () => void loadKeymap() },
+          { id: "plugins.manage", title: "Плагины графа…", enabled: () => !!graph(), run: () => setManaging(true) },
         ] satisfies Omit<Command, "context">[]
       ).map((c) => ({ ...c, context: "global" as const })),
     ),
@@ -209,6 +217,7 @@ export default function App() {
                 onOpen={(p) => void openGraph(p)}
                 onPick={() => void pickGraph()}
                 onDialog={(m) => (setGraphMenu(false), setGraphDialog(m))}
+                onPlugins={() => (setGraphMenu(false), setManaging(true))}
                 onClose={() => setGraphMenu(false)}
               />
             </Show>
@@ -304,9 +313,17 @@ export default function App() {
           <Show when={searching()}>
             <Search onClose={() => setSearching(false)} />
           </Show>
+          <Show when={asking() || managing()}>
+            <PluginsDialog mode={managing() ? "manage" : "trust"} onClose={() => (setAsking(false), setManaging(false))} />
+          </Show>
           <Show when={error()}>
             <div class="toast" onClick={() => setError(null)}>
               <pre>{error()}</pre>
+            </div>
+          </Show>
+          <Show when={!error() && notice()}>
+            <div class="toast notice" onClick={() => setNotice(null)}>
+              <pre>{notice()}</pre>
             </div>
           </Show>
         </div>

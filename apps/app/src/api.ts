@@ -131,6 +131,33 @@ export interface Outcome {
   removed_boards: string[];
 }
 
+/** A graph's plugin (`.ntpd/plugins/<id>/`, crates/api/src/plugins.rs). */
+export interface PluginInfo {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  permissions: ("read" | "write" | "fs" | "net")[];
+  hosts: string[];
+  /** Of its files: what trust is given to. */
+  hash: string;
+  /** Trusted with these very files: it runs. */
+  enabled: boolean;
+  /** Trusted before with other files (a pull changed it). */
+  changed: boolean;
+  error: string | null;
+  commands: { id: string; title: string; context: "global" | "editing" | "selection"; label: string | null }[];
+  /** `[keymap.<context>]` of its manifest. */
+  keymap: Record<string, Record<string, string | false>> | null;
+}
+
+export interface PluginCtx {
+  context: string;
+  block?: BlockKey;
+  selection?: BlockKey[];
+  page?: string;
+}
+
 /** A board element (crates/board). Zero and empty fields are left out. */
 export interface BoardElement {
   id: string;
@@ -347,6 +374,11 @@ export const api = {
   boards: () => invoke<BoardSummary[]>("boards"),
   board: (name: string) => invoke<BoardView>("board", { name }),
   keymap: () => invoke<{ layers: KeymapLayer[]; errors: string[] }>("keymap"),
+  plugins: () => invoke<PluginInfo[]>("plugins"),
+  /** Trusts plugins with the files they have now: `[id, hash]` as listed. */
+  trustPlugins: (plugins: [string, string][]) => invoke<PluginInfo[]>("trust_plugins", { plugins }),
+  distrustPlugin: (id: string) => invoke<PluginInfo[]>("distrust_plugin", { id }),
+  runPluginCommand: (id: string, ctx: PluginCtx) => invoke<{ outcome: Outcome; message: string | null }>("run_plugin_command", { id, ctx }),
   strokeOutlines: (board: string, ids: string[]) => invoke<Record<string, number[]>>("stroke_outlines", { board, ids }),
   boardsWith: (page: string) => invoke<OnBoard[]>("boards_with", { page }),
   searchBoards: (query: string, limit = 20) => invoke<BoardHit[]>("search_boards", { query, limit }),

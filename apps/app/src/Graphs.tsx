@@ -29,6 +29,7 @@ export function GraphMenu(props: {
   current: string | null;
   onOpen: (path: string) => void;
   onPick: () => void;
+  onPlugins: () => void;
   onDialog: (mode: GraphDialogMode) => void;
   onClose: () => void;
 }) {
@@ -74,6 +75,12 @@ export function GraphMenu(props: {
         <Show when={!where()?.mobile}>
           <a class="item" onClick={() => props.onPick()}>
             Открыть папку…
+          </a>
+        </Show>
+        <Show when={props.current}>
+          <hr class="ui-divider" />
+          <a class="item" onClick={() => props.onPlugins()}>
+            Плагины графа…
           </a>
         </Show>
       </div>

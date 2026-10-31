@@ -4,6 +4,7 @@
 mod appearance;
 mod git;
 mod keymap;
+mod plugins;
 
 use ntpd_api::{
     BlockId, BlockKey, BlockView, BoardHit, BoardSummary, BoardView, Core, EditCmd, OnBoard,
@@ -90,7 +91,8 @@ async fn open_graph(
         old.save().map_err(err)?;
     }
 
-    let (core, warnings) = Core::open(&path).map_err(err)?;
+    let (mut core, warnings) = Core::open(&path).map_err(err)?;
+    plugins::apply(&app, &mut core);
     let root = core.root().display().to_string();
     // Images in notes can show files from the graph's assets folder, and nothing else.
     let _ = app
@@ -435,6 +437,10 @@ pub fn run() {
             board,
             stroke_outlines,
             keymap::keymap,
+            plugins::plugins,
+            plugins::trust_plugins,
+            plugins::distrust_plugin,
+            plugins::run_plugin_command,
             boards_with,
             search_boards,
             recognize_shape,

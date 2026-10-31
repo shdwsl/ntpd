@@ -13,6 +13,7 @@ import {
   type EnumValue,
   type GitStatus,
   type Outcome,
+  type PluginCtx,
   type PropSpec,
   type Schema,
   type SyncReport,
@@ -267,6 +268,16 @@ export const closeSideItem = (id: number) => setSideItems(sideItems().filter((i)
 const [error, setError] = createSignal<string | null>(null);
 export { error, setError };
 
+/** A short message (what a plugin command said); goes by itself. */
+const [notice, setNoticeSignal] = createSignal<string | null>(null);
+export { notice };
+let noticeTimer: number | undefined;
+export function setNotice(text: string | null) {
+  setNoticeSignal(text);
+  clearTimeout(noticeTimer);
+  if (text) noticeTimer = window.setTimeout(() => setNoticeSignal(null), 4000);
+}
+
 const [graphRoot, setGraphRoot] = createSignal("");
 export { graphRoot, setGraphRoot };
 
@@ -404,6 +415,25 @@ export function exec(cmd: EditCmd | "undo" | "redo", keep?: Editing | null): Pro
       if (out.focus) setEditing({ block: out.focus.block, caret: out.focus.offset });
       else if (keep !== undefined) setEditing(keep);
       return out;
+    } catch (e) {
+      setError(String(e));
+      return null;
+    }
+  });
+}
+
+/** Runs a plugin's command (after saving what was typed); its edits are one undo step. */
+export function runPluginCommand(id: string, ctx: PluginCtx): Promise<Outcome | null> {
+  const keep = editing();
+  return queue(async () => {
+    try {
+      await flushNow();
+      const { outcome, message } = await api.runPluginCommand(id, ctx);
+      refresh();
+      if (outcome.focus) setEditing({ block: outcome.focus.block, caret: outcome.focus.offset });
+      else if (keep) setEditing(keep);
+      if (message) setNotice(message);
+      return outcome;
     } catch (e) {
       setError(String(e));
       return null;

@@ -9,6 +9,7 @@ mod board;
 mod conflict;
 pub mod git;
 pub mod ink;
+mod plugins;
 mod rename;
 mod views;
 mod watch;
@@ -19,6 +20,7 @@ pub use ntpd_model::Element;
 pub use ntpd_model::edit::Placement;
 pub use ntpd_model::{BlockId, BlockKey, LoadWarning, PageKind, SaveReport};
 pub use ntpd_schema::{PropSpec, PropType, Schema, TypeDef};
+pub use plugins::{PluginCtx, PluginInfo, PluginRun};
 pub use views::{
     BlockView, ChangeView, FileReport, Focus, ItemView, Outcome, PageSummary, PageView,
     QueryResult, QueryView, RefGroup, SearchResult, TransformPreview, UiCard, UiView,
@@ -55,6 +57,8 @@ pub enum Error {
     BadFrontmatter(String),
     #[error("transformation: {0}")]
     Transform(String),
+    #[error("plugin: {0}")]
+    Plugin(String),
     #[error(transparent)]
     Git(ntpd_vcs::Error),
 }
@@ -301,6 +305,7 @@ pub struct Core {
     schema: Schema,
     /// When the graph last changed (auto sync waits for a pause).
     changed_at: Option<Instant>,
+    plugins: plugins::Plugins,
 }
 
 impl Core {
@@ -327,6 +332,7 @@ impl Core {
             next_group: 1,
             schema,
             changed_at: None,
+            plugins: Default::default(),
         };
         core.graph.take_changes();
         Ok((core, warnings))

@@ -21,8 +21,10 @@ use std::time::{Duration, Instant};
 
 const PRELUDE: &str = include_str!("prelude.lua");
 
+mod plugin;
 mod transform;
 mod view;
+pub use plugin::{CommandCtx, CommandSpec, Contributions, Perms, describe, run_command};
 pub use transform::{Change, Recorder};
 pub use view::{ViewInput, render_view, sanitize_css, view_event};
 
@@ -120,11 +122,44 @@ fn run_with(
     limits: Limits,
     edits: Option<&std::cell::RefCell<Recorder>>,
 ) -> Result<Output, String> {
-    session(env, limits, edits, |lua| {
+    session(env, limits, edits, &Access::FULL, |lua| {
         let v: Value = lua.load(source).set_name("query").eval()?;
         output(env, &v)
     })
 }
+
+/// Sets more globals in a fresh state.
+pub(crate) type Setup<'a> = &'a dyn Fn(&Lua) -> mlua::Result<()>;
+
+/// What a script may reach besides the UI primitives.
+pub(crate) struct Access<'a> {
+    /// The graph's contents (`objects`, `pages`, `search`, traversals…); without it a script sees
+    /// only the items it is given.
+    pub read: bool,
+    /// More globals, set just before the sandbox closes (plugins: `plugin`, `fs`, `http`).
+    pub setup: Option<Setup<'a>>,
+}
+
+impl Access<'_> {
+    pub const FULL: Access<'static> = Access {
+        read: true,
+        setup: None,
+    };
+}
+
+/// The query API's sources and traversals, refused without `read`.
+const READ_FNS: &[&str] = &[
+    "__pages",
+    "__blocks",
+    "__objects",
+    "__tasks",
+    "__search",
+    "__children",
+    "__parent",
+    "__refs",
+    "__backlinks",
+    "__page",
+];
 
 /// A sandboxed Lua state with the query API (and the edit functions when recording), in which
 /// `body` runs. Everything the state can reach lives only as long as this call.
@@ -132,6 +167,7 @@ pub(crate) fn session<T>(
     env: &Env,
     limits: Limits,
     edits: Option<&std::cell::RefCell<Recorder>>,
+    access: &Access,
     body: impl FnOnce(&Lua) -> mlua::Result<T>,
 ) -> Result<T, String> {
     let lua = Lua::new_with(StdLib::ALL_SAFE, LuaOptions::default()).map_err(|e| e.to_string())?;
@@ -253,6 +289,19 @@ pub(crate) fn session<T>(
         lua.load(view::PRELUDE).set_name("ui").exec()?;
         if let Some(b) = env.this {
             g.set("this", item(&lua, env, ItemRef::Block(b))?)?;
+        }
+        if !access.read {
+            let refuse = lua.create_function(|_, ()| -> mlua::Result<()> {
+                Err(mlua::Error::runtime(
+                    "this plugin may not read the graph (no `read` permission)",
+                ))
+            })?;
+            for f in READ_FNS {
+                g.set(*f, refuse.clone())?;
+            }
+        }
+        if let Some(setup) = access.setup {
+            setup(&lua)?;
         }
         lua.sandbox(true)?;
         body(&lua)

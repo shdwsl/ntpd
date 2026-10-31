@@ -112,6 +112,18 @@
     backlinks: () => [],
     recent_graphs: () => [],
     keymap: () => window.__keymap ?? { layers: [], errors: [] },
+    // Plugins as the app core lists them: commands only for enabled ones (plugins.mjs).
+    plugins: () => (window.__seedPlugins ?? []).map(({ all, ...p }) => ({ ...p, commands: p.enabled ? all : [] })),
+    trust_plugins: ({ plugins: list }) => {
+      log.push({ cmd: "trust_plugins", plugins: list });
+      for (const [id, hash] of list) for (const p of window.__seedPlugins) if (p.id === id && p.hash === hash) Object.assign(p, { enabled: true, changed: false });
+      return handlers.plugins();
+    },
+    distrust_plugin: ({ id }) => {
+      for (const p of window.__seedPlugins) if (p.id === id) p.enabled = false;
+      return handlers.plugins();
+    },
+    run_plugin_command: ({ id, ctx }) => (log.push({ cmd: "run_plugin_command", id, ctx }), { outcome: out(), message: `сделано: ${id}` }),
     graph_location: () => ({ dir: "/Users/me/Documents", mobile: !!window.__mockMobile }),
     create_graph: (a) => (log.push({ cmd: "create_graph", ...a }), null),
     git_set_token: (a) => (log.push({ cmd: "git_set_token", ...a }), null),

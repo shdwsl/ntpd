@@ -9,7 +9,7 @@
 //! recorded like a transformation's and applied by the core as one undo step.
 
 use crate::transform::{Change, Recorder};
-use crate::{Env, ItemRef, Limits, item, item_ref, items, session};
+use crate::{Access, Env, ItemRef, Limits, item, item_ref, items, session};
 use mlua::{Function, Lua, Table, Value};
 use std::cell::RefCell;
 
@@ -222,7 +222,7 @@ pub fn render_view(
     input: &ViewInput,
     limits: Limits,
 ) -> Result<Vec<serde_json::Value>, String> {
-    session(env, limits, None, |lua| {
+    session(env, limits, None, &Access::FULL, |lua| {
         build(lua, env, source, input, None).map(|(t, _)| t)
     })
 }
@@ -239,7 +239,7 @@ pub fn view_event(
     limits: Limits,
 ) -> Result<Vec<Change>, String> {
     let rec = RefCell::new(Recorder::default());
-    session(env, limits, Some(&rec), |lua| {
+    session(env, limits, Some(&rec), &Access::FULL, |lua| {
         let only = matches!(input, ViewInput::Each(_)).then_some(index);
         let (_, tree) = build(lua, env, source, input, only)?;
         // Only the handler may edit: drawing edits nothing, just like when rendering.

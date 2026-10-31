@@ -218,12 +218,15 @@ const DEFAULTS: Keymap = {
 };
 
 export interface KeymapLayer {
-  source: "graph" | "user";
+  source: "plugin" | "graph" | "user";
   path: string;
   keymap: Keymap;
 }
 
 const [layers, setLayers] = createSignal<KeymapLayer[]>([]);
+/** Plugins' keys: under the defaults (a plugin takes only free keys), its own commands only. */
+const [pluginLayers, setPluginLayers] = createSignal<KeymapLayer[]>([]);
+export { setPluginLayers };
 /** Problems in the graph's or user's keymap: shown in the palette. */
 const [layerErrors, setLayerErrors] = createSignal<string[]>([]);
 export function setKeymapLayers(ls: KeymapLayer[], errors: string[] = []) {
@@ -231,24 +234,35 @@ export function setKeymapLayers(ls: KeymapLayer[], errors: string[] = []) {
   setLayerErrors(errors);
 }
 
-/** Context → key → command id, all layers applied (the user's last: it always wins). */
+/** The default command on a key in a context, or in `global` (active everywhere). */
+function taken(ctx: Context, key: string): string | undefined {
+  const d = (c: Context) => Object.entries(DEFAULTS[c] ?? {}).find(([k]) => normalize(k) === key)?.[1] || undefined;
+  return d(ctx) ?? d("global");
+}
+
+/** Context → key → command id, all layers applied (the user's last: it always wins). Plugins
+ * come under the defaults: a plugin gets only keys that are free here and in `global`. */
 function bindings(): Map<Context, Map<string, string>> {
   const out = new Map<Context, Map<string, string>>();
-  for (const km of [DEFAULTS, ...layers().map((l) => l.keymap)])
+  const apply = (km: Keymap, plugin: boolean) => {
     for (const [ctx, keys] of Object.entries(km) as [Context, Record<string, string | false>][]) {
       const m = out.get(ctx) ?? out.set(ctx, new Map()).get(ctx)!;
       for (const [k, id] of Object.entries(keys ?? {})) {
         const key = normalize(k);
-        if (!key) continue;
+        if (!key || (plugin && (id === false || taken(ctx, key)))) continue;
         if (id === false) m.delete(key);
         else m.set(key, id);
       }
     }
+  };
+  apply(DEFAULTS, false);
+  for (const l of pluginLayers()) apply(l.keymap, true);
+  for (const l of layers()) apply(l.keymap, false);
   return out;
 }
-let cache: { layers: KeymapLayer[]; map: Map<Context, Map<string, string>> } | null = null;
+let cache: { layers: KeymapLayer[]; plugins: KeymapLayer[]; map: Map<Context, Map<string, string>> } | null = null;
 function keymap() {
-  if (cache?.layers !== layers()) cache = { layers: layers(), map: bindings() };
+  if (cache?.layers !== layers() || cache.plugins !== pluginLayers()) cache = { layers: layers(), plugins: pluginLayers(), map: bindings() };
   return cache.map;
 }
 
@@ -260,7 +274,14 @@ export function keysOf(context: Context, id: string): string[] {
 /** What's wrong with the keymap: unreadable keys, unknown commands, keys shadowing sequences. */
 export function keymapProblems(): string[] {
   const out = [...layerErrors()];
-  for (const l of layers())
+  for (const l of pluginLayers())
+    for (const [ctx, keys] of Object.entries(l.keymap))
+      for (const [k, id] of Object.entries(keys ?? {})) {
+        const key = normalize(k);
+        const t = key && taken(ctx as Context, key);
+        if (t && t !== id) out.push(`${l.path}: [${ctx}] «${k}» занята (${t}) — у плагина не работает`);
+      }
+  for (const l of [...pluginLayers(), ...layers()])
     for (const [ctx, keys] of Object.entries(l.keymap))
       for (const [k, id] of Object.entries(keys ?? {})) {
         if (!normalize(k)) out.push(`${l.path}: [${ctx}] «${k}» — не клавиша`);
