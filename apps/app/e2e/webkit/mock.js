@@ -123,6 +123,14 @@
       for (const p of window.__seedPlugins) if (p.id === id) p.enabled = false;
       return handlers.plugins();
     },
+    // A plugin draws ```shout blocks and display: mark.dots properties.
+    code_block: ({ block }) => {
+      const bl = Object.values(pages).flatMap((p) => p.blocks).find((b) => b.key === block);
+      const src = bl?.content.split("\n").slice(1, -1).join("\n") ?? "";
+      return { view: "mark:shout", nodes: [{ t: "button", props: { label: src.toUpperCase(), on_click: { handler: 0 } }, children: [] }], css: ".ui-button { color: rgb(255, 0, 0); }", error: null };
+    },
+    render_property: ({ value }) => ({ view: "mark:dots", nodes: [{ t: "text", props: { text: "•".repeat(Number(value) || 0) }, children: [] }], css: "", error: null }),
+    view_event: (a) => (log.push({ cmd: "view_event", ...a }), out()),
     run_plugin_command: ({ id, ctx }) => (log.push({ cmd: "run_plugin_command", id, ctx }), { outcome: out(), message: `сделано: ${id}` }),
     graph_location: () => ({ dir: "/Users/me/Documents", mobile: !!window.__mockMobile }),
     create_graph: (a) => (log.push({ cmd: "create_graph", ...a }), null),

@@ -6,7 +6,7 @@ const outDir = process.argv[2] ?? "/tmp";
 const browser = await webkit.launch();
 const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok) process.exitCode = 1; };
 const bl = (key, content) => ({ key, id: null, content, properties: [], children: [], types: [] });
-const journal = { name: "2026-10-31", kind: "journal", exists: true, types: [], properties: [], blocks: [bl(1, "milk"), bl(2, "bread")] };
+const journal = { name: "2026-10-31", kind: "journal", exists: true, types: [], properties: [], blocks: [bl(1, "milk"), bl(2, "bread"), bl(3, "```shout\nhi\n```")] };
 const plugin = (over) => ({
   id: "mark",
   name: "Отметки",
@@ -23,6 +23,9 @@ const plugin = (over) => ({
     { id: "done", title: "Отметить сделанным", context: "selection", label: null },
     { id: "tick", title: "Галочка", context: "editing", label: "✓" },
   ],
+  views: [],
+  code_blocks: ["shout"],
+  properties: ["dots"],
   ...over,
 });
 
@@ -79,6 +82,16 @@ const paletteItems = async (page) => {
   await keys(page, "Meta+Shift+P");
   check(await page.locator(".palette-problems", { hasText: "«mod+k» занята" }).isVisible(), "the taken key is reported");
   await keys(page, "Escape");
+
+  // It draws its code blocks; a handler in one goes to the core.
+  const btn = page.locator(".plugin-code .ui-root").first();
+  await page.waitForTimeout(200);
+  const label = await btn.evaluate((h) => h.shadowRoot.querySelector(".ui-button")?.textContent);
+  check(label === "HI", `a code block of its language is drawn by it (${label})`);
+  await btn.evaluate((h) => h.shadowRoot.querySelector(".ui-button").click());
+  await page.waitForTimeout(150);
+  const ev = (await cmds(page)).at(-1);
+  check(ev.cmd === "view_event" && ev.target.kind === "code" && ev.target.block === 3, "its handler runs on the block");
 
   // Editing: its command on the block being edited.
   await keys(page, "j", "Enter");

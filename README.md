@@ -3,7 +3,7 @@
 Приложение для заметок в духе Logseq: outliner, типизированные объекты, Lua-запросы и представления,
 доска для размышлений с рисованием стилусом, хранение в Markdown + git. Ядро на Rust, UI на Tauri 2.
 
-Статус: этапы 1–5 готовы (outliner, типы и представления, Lua, git, доска), этап 6 — чернила и мобильные: десктоп и iPad готовы, Android впереди; идёт этап 7 — плагины (`.ntpd/plugins/`: команды, хоткеи, права, доверие на устройстве). Крейты: `crates/syntax` (формат страниц), `crates/model` (граф и доски, операции, undo, запись), `crates/board` (элементы доски в JSON Lines, сегменты чернил), `crates/index` (SQLite, ссылки, поиск), `crates/schema` и `crates/query` (типы, Lua-запросы и представления), `crates/vcs` (git, merge по блокам), `crates/api` + `apps/cli` (фасад ядра, REPL), `apps/app` (десктоп на Tauri + Solid), `crates/ink` (геометрия штрихов, распознавание фигур).
+Статус: этапы 1–5 готовы (outliner, типы и представления, Lua, git, доска), этап 6 — чернила и мобильные: десктоп и iPad готовы, Android впереди; этап 7 — плагины (`.ntpd/plugins/`: команды, хоткеи, представления, кодовые блоки, свойства; права и доверие на устройстве). Крейты: `crates/syntax` (формат страниц), `crates/model` (граф и доски, операции, undo, запись), `crates/board` (элементы доски в JSON Lines, сегменты чернил), `crates/index` (SQLite, ссылки, поиск), `crates/schema` и `crates/query` (типы, Lua-запросы и представления), `crates/vcs` (git, merge по блокам), `crates/api` + `apps/cli` (фасад ядра, REPL), `apps/app` (десктоп на Tauri + Solid), `crates/ink` (геометрия штрихов, распознавание фигур).
 
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — концепция, стек, принятые решения, этапы.
 - [`docs/spike-ipad-ink.md`](docs/spike-ipad-ink.md) — спайк рисования на iPad: подготовка Mac, варианты, критерии.
@@ -16,7 +16,7 @@
 
 Приложение: `cd apps/app && npm install && npx tauri dev` (граф — папка; можно задать `NTPD_GRAPH=<папка>`).
 E2E-проверка интерфейса (Linux, нужен `WebKitWebDriver`; у WKWebView на macOS WebDriver нет): `npx tauri build --debug --no-bundle && python3 e2e/editing.py`.
-На macOS (и вообще без сборки приложения) — экран доски в WebKit через Playwright на заглушке ядра: `npx vite --port 1420` и `node e2e/webkit/board.mjs`, `node e2e/webkit/ink.mjs`, `node e2e/webkit/touch.mjs` (тач, пинч и мост к нативному слою Pencil), `graphs.mjs` (новый граф и клонирование), `editor-bar.mjs` (панель над клавиатурой и вставка), `keys.mjs` (нормальный режим, палитра команд, слои раскладки), `plugins.mjs` (доверие, команды плагинов; браузер — `npx playwright install webkit`).
+На macOS (и вообще без сборки приложения) — экран доски в WebKit через Playwright на заглушке ядра: `npx vite --port 1420` и `node e2e/webkit/board.mjs`, `node e2e/webkit/ink.mjs`, `node e2e/webkit/touch.mjs` (тач, пинч и мост к нативному слою Pencil), `graphs.mjs` (новый граф и клонирование), `editor-bar.mjs` (панель над клавиатурой и вставка), `keys.mjs` (нормальный режим, палитра команд, слои раскладки), `plugins.mjs` (доверие, команды и кодовые блоки плагинов; браузер — `npx playwright install webkit`).
 
 iPad: `rustup target add aarch64-apple-ios aarch64-apple-ios-sim && rustup component add llvm-tools` (без
 `llvm-objcopy` Xcode 27 прячет `@_cdecl`-символ плагина, и он не регистрируется), затем в `apps/app`
