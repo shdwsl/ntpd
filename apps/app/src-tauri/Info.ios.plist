@@ -5,5 +5,10 @@
 	<!-- 120 Hz for the Pencil layer on ProMotion screens (docs/spike-ipad-ink-results.md). -->
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
+	<!-- The graph in Documents shows in Files (and can be opened in place). -->
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 </dict>
 </plist>

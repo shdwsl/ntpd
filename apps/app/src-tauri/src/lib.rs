@@ -53,7 +53,8 @@ pub(crate) struct GraphChanged {
 }
 
 /// Opens a graph folder. Without a path: `NTPD_GRAPH`, then the last opened graph.
-/// Returns `None` if there is nothing to open (the UI then asks for a folder).
+/// Returns `None` if there is nothing to open (the UI then asks for a folder); on mobile the
+/// default is a graph in the app's Documents.
 #[tauri::command]
 async fn open_graph(
     app: AppHandle,
@@ -71,6 +72,13 @@ async fn open_graph(
                     .map(|s| PathBuf::from(s.trim()))
             }) {
             Some(p) if p.is_dir() => p,
+            // No folders to pick on a phone or tablet: the graph lives in the app's Documents
+            // (visible in Files; cloning from the sync screen goes next to it).
+            _ if cfg!(mobile) => {
+                let dir = app.path().document_dir().map_err(err)?.join("graph");
+                std::fs::create_dir_all(&dir).map_err(err)?;
+                dir
+            }
             _ => return Ok(None),
         },
     };

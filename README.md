@@ -20,6 +20,8 @@ E2E-проверка интерфейса (Linux, нужен `WebKitWebDriver`; 
 
 iPad: `rustup target add aarch64-apple-ios aarch64-apple-ios-sim && rustup component add llvm-tools` (без
 `llvm-objcopy` Xcode 27 прячет `@_cdecl`-символ плагина, и он не регистрируется), затем в `apps/app`
-`npx tauri ios dev` / `npx tauri ios build`. Нужны iOS-платформа Xcode (`xcodebuild -downloadPlatform iOS`,
-~8 ГБ — Tauri проверяет её и для сборки на устройство) и сертификат разработчика (`bundle > iOS >
-developmentTeam` или `APPLE_DEVELOPMENT_TEAM`). Проект Xcode — `src-tauri/gen/apple` (создан `tauri ios init`).
+`npx tauri ios dev` / `npx tauri ios build` — им нужны симулятор iOS (`xcodebuild -downloadPlatform iOS`,
+~8 ГБ, Tauri проверяет его и для устройства) и сертификат разработчика (`APPLE_DEVELOPMENT_TEAM`). Без
+симулятора, сразу на подключённое устройство: `scripts/ios-device.sh <id из xcrun devicectl list devices>
+<team id>`. Проект Xcode — `src-tauri/gen/apple` (`tauri ios init`; после `xcodegen` вернуть ключи из
+`Info.ios.plist` в `ntpd-app_iOS/Info.plist`). На iPad граф по умолчанию — `Documents/graph` приложения (виден в «Файлах»).
