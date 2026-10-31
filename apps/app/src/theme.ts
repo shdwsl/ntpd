@@ -1,5 +1,5 @@
-// Follows the system: light/dark and the accent colour come from the OS (on Linux through the
-// desktop portal, see src-tauri/src/appearance.rs). There are no theme settings on purpose.
+// Follows the system: light/dark and the accent colour come from the OS (Linux: the desktop portal,
+// macOS: AppKit; see src-tauri/src/appearance.rs). There are no theme settings on purpose.
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";

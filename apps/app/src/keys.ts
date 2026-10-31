@@ -4,6 +4,7 @@
 
 import { createSignal } from "solid-js";
 import { cycleMarker } from "./markdown";
+import { mod as modKey } from "./platform";
 import {
   contentOf,
   exec,
@@ -101,7 +102,7 @@ export function normalKey(e: KeyboardEvent): boolean {
   const { code } = e;
   // Uppercase counts as shifted even without Shift (Caps Lock), as in vim.
   const shift = e.shiftKey || (e.key.length === 1 && e.key !== e.key.toLowerCase());
-  const mod = e.ctrlKey || e.metaKey;
+  const mod = modKey(e);
   const s = selection();
   const p = prefix;
   prefix = "";

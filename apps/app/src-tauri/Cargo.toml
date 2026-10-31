@@ -23,3 +23,10 @@ serde_json.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 # System theme and accent colour from the XDG desktop portal (KDE, GNOME, …).
 zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Accent colour from AppKit (`NSColor.controlAccentColor`); light/dark the webview follows itself.
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSNotification", "NSOperation", "NSString", "NSObject"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSColor", "NSColorSpace"] }

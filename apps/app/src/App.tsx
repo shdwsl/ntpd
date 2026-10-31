@@ -5,6 +5,7 @@ import { api, type GraphInfo, type SyncEvent } from "./api";
 import { GitScreen } from "./Git";
 import { CloneForm, GraphMenu, graphName } from "./Graphs";
 import { normalKey, resetNormalMode, visual } from "./keys";
+import { isBack, isMac, mod, shortcut } from "./platform";
 import { IconBack, IconCalendar, IconFolder, IconGit, IconPages, IconSearch, IconSidebar, IconSidebarRight, IconSync } from "./icons";
 import { AllPages, BlockScreen, Journals, PageScreen, RightSidebar } from "./Page";
 import { Search } from "./Search";
@@ -111,13 +112,12 @@ export default function App() {
   // Global shortcuts. Typing in a block handles its own keys; otherwise it's block-level
   // normal mode (keys.ts).
   const onKey = (e: KeyboardEvent) => {
-    const mod = e.metaKey || e.ctrlKey;
-    if (mod && e.code === "KeyK") {
+    if (mod(e) && e.code === "KeyK") {
       e.preventDefault();
       setSearching(true);
       return;
     }
-    if (e.altKey && e.key === "ArrowLeft") return back();
+    if (isBack(e)) return back();
     const inField = (e.target as HTMLElement).closest("input, textarea");
     if (inField || editing() || searching() || !graph()) return;
     if (normalKey(e)) e.preventDefault();
@@ -196,7 +196,7 @@ export default function App() {
               <button class="icon-button" title="Левая панель (t l)" onClick={() => setLeftOpen(!leftOpen())}>
                 <IconSidebar />
               </button>
-              <button class="icon-button" title="Поиск (Ctrl K)" onClick={() => setSearching(true)}>
+              <button class="icon-button" title={`Поиск (${shortcut("K")})`} onClick={() => setSearching(true)}>
                 <IconSearch />
               </button>
               <span class="spacer" />
@@ -205,7 +205,7 @@ export default function App() {
                   <IconSync />
                 </button>
               </Show>
-              <button class="icon-button" title="Назад (Alt ←)" onClick={back}>
+              <button class="icon-button" title={`Назад (${isMac ? "⌘[" : "Alt+←"})`} onClick={back}>
                 <IconBack />
               </button>
               <button class="icon-button" title="Правая панель (t r)" onClick={() => setRightOpen(!rightOpen())}>

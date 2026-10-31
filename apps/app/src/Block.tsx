@@ -5,6 +5,7 @@ import { type Category, cycleMarker, markerInfo, render, splitMarker, toggleMark
 import { findCommands, type SlashCommand } from "./slash";
 import { clickLink, Html } from "./html";
 import { colorOf, PROPERTY_LINE, PropsBox, withProperty } from "./Props";
+import { mod as modKey, shortcut } from "./platform";
 import { isQuery, QueryBlock } from "./Query";
 import { isTransform, TransformBlock } from "./Transform";
 import {
@@ -167,7 +168,7 @@ function Rendered(props: { block: BlockView; readonly?: boolean }) {
           <button
             class={`task status-${info()!.category}`}
             style={info()!.color ? { color: colorOf(info()!.color) } : undefined}
-            title={`${m()} (${CATEGORY_NAMES[info()!.category]}) — нажмите, чтобы ${info()!.category === "done" ? "вернуть" : "завершить"} (Ctrl+Enter — по кругу)`}
+            title={`${m()} (${CATEGORY_NAMES[info()!.category]}) — нажмите, чтобы ${info()!.category === "done" ? "вернуть" : "завершить"} (${shortcut("Enter")} — по кругу)`}
             disabled={props.readonly}
             onClick={toggle}
           >
@@ -356,7 +357,7 @@ function Editor(props: { block: BlockView }) {
     if (e.isComposing) return;
     const caret = ta.selectionStart;
     const collapsed = caret === ta.selectionEnd;
-    const mod = e.metaKey || e.ctrlKey;
+    const mod = modKey(e);
     const here = { block: key, caret };
 
     const a = ac();

@@ -4,6 +4,7 @@
 
 import { createSignal, For, Show } from "solid-js";
 import type { BlockView, ChangeView, TransformPreview } from "./api";
+import { shortcut } from "./platform";
 import { applyTransform, openPage, previewTransform } from "./state";
 
 export const isTransform = (content: string) => /^```transform(\s|$)/.test(content);
@@ -39,7 +40,7 @@ export function TransformBlock(props: { block: BlockView; onEdit: () => void }) 
     setBusy(false);
     if (out) {
       setPreview(null);
-      setDone(`Применено изменений: ${p.changes.length}. Ctrl+Z отменит всё сразу.`);
+      setDone(`Применено изменений: ${p.changes.length}. ${shortcut("Z")} отменит всё сразу.`);
     }
   };
 

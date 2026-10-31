@@ -226,7 +226,43 @@ impl Repo {
             .fetch_options(fo)
             .clone(url, dest)
             .map_err(|e| auth.error(e))?;
-        Ok(Self { repo })
+        let r = Self { repo };
+        r.checkout_default_branch()?;
+        Ok(r)
+    }
+
+    /// A remote whose HEAD names a branch it doesn't have (`git init --bare` without
+    /// `init.defaultBranch` points at `master`, we push `main`) clones empty: take
+    /// `main`, `master` or the only branch there is instead.
+    fn checkout_default_branch(&self) -> Result<()> {
+        if self.repo.head().is_ok() {
+            return Ok(());
+        }
+        let mut names = vec![];
+        for b in self.repo.branches(Some(git2::BranchType::Remote))? {
+            let (b, _) = b?;
+            if let Some(n) = b.name()?.and_then(|n| n.strip_prefix("origin/"))
+                && n != "HEAD"
+            {
+                names.push(n.to_owned());
+            }
+        }
+        let pick = ["main", "master"]
+            .into_iter()
+            .find(|p| names.iter().any(|n| n == p))
+            .map(str::to_owned)
+            .or_else(|| (names.len() == 1).then(|| names[0].clone()));
+        let Some(name) = pick else { return Ok(()) };
+        let commit = self
+            .repo
+            .find_reference(&format!("refs/remotes/origin/{name}"))?
+            .peel_to_commit()?;
+        let mut local = self.repo.branch(&name, &commit, true)?;
+        local.set_upstream(Some(&format!("origin/{name}")))?;
+        self.repo.set_head(&format!("refs/heads/{name}"))?;
+        self.repo
+            .checkout_head(Some(git2::build::CheckoutBuilder::new().force()))?;
+        Ok(())
     }
 
     pub fn root(&self) -> &Path {
