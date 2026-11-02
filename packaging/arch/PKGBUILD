@@ -6,7 +6,7 @@
 # from the usual target/release: makepkg's RUSTFLAGS differ, and sharing one dir would rebuild both.
 
 pkgname=ntpd
-pkgver=0.2.0.r0.g57401b7
+pkgver=0.2.0.r2.gfd579bc
 pkgrel=1
 pkgdesc='Notes in the spirit of Logseq: outliner, typed objects, Lua queries, an ink board, Markdown + git'
 arch=('x86_64' 'aarch64')
