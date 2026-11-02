@@ -144,9 +144,10 @@ fn workflows_resolve_markers_by_type() {
         Category::Todo
     );
     assert_eq!(
-        s.marker("NOW plain", &[]).unwrap().category,
+        s.marker("DOING plain", &[]).unwrap().category,
         Category::Active
     );
+    assert_eq!(s.marker("NOW plain", &[]), None, "Logseq's LATER / NOW aren't statuses");
     assert_eq!(s.marker("FIXING plain", &[]), None);
     let read = s.marker("READ Dune #Book", &[]).unwrap();
     assert_eq!(

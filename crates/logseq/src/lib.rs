@@ -469,7 +469,13 @@ impl<'a> Conv<'a> {
                 "canceled" => "CANCELED",
                 _ => "TODO",
             };
-            let has = ["TODO ", "DOING ", "DONE ", "CANCELED ", "LATER ", "NOW "]
+            // Logseq's LATER / NOW are TODO / DOING here.
+            if let Some(rest) = text.strip_prefix("LATER ") {
+                text = format!("TODO {rest}");
+            } else if let Some(rest) = text.strip_prefix("NOW ") {
+                text = format!("DOING {rest}");
+            }
+            let has = ["TODO ", "DOING ", "DONE ", "CANCELED "]
                 .iter()
                 .any(|p| text.starts_with(p));
             if !has {

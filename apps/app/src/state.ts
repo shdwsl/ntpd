@@ -98,7 +98,7 @@ const EMPTY_SCHEMA: Schema = {
   task: {
     key: "status",
     type: "enum",
-    values: [v("TODO", "todo"), v("DOING", "active", "blue"), v("DONE", "done"), v("CANCELED", "canceled"), v("LATER", "todo"), v("NOW", "active", "blue")],
+    values: [v("TODO", "todo"), v("DOING", "active", "blue"), v("DONE", "done"), v("CANCELED", "canceled")],
     min: null,
     max: null,
     display: null,

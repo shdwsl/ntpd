@@ -1,5 +1,10 @@
-"""Minimal WebDriver client for driving the Tauri app through WebKitWebDriver."""
-import base64, json, os, subprocess, sys, time, urllib.request
+"""Minimal WebDriver client for driving the Tauri app through WebKitWebDriver.
+
+The app runs with its own config, data and cache folders for the whole test run (shared by
+restarts within it), so tests don't show up among your graphs or become the last one opened.
+Those folders and the test graphs (temp folders) are removed at exit; NTPD_E2E_KEEP=1 keeps them.
+"""
+import atexit, base64, json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 
 PORT = 4445
 APP = os.path.join(os.path.dirname(__file__), "../../../target/debug/ntpd-app")
@@ -14,9 +19,23 @@ def req(method, path, body=None):
     except urllib.error.HTTPError as e:
         raise RuntimeError(e.read().decode()) from None
 
+HOME = tempfile.mkdtemp(prefix="ntpd-e2e-home-")
+GRAPHS = set()
+
+@atexit.register
+def _clean():
+    if os.environ.get("NTPD_E2E_KEEP"):
+        return print(f"kept: {HOME} {' '.join(sorted(GRAPHS))}")
+    tmp = os.path.realpath(tempfile.gettempdir())
+    for d in [HOME, *GRAPHS]:
+        if os.path.realpath(d).startswith(tmp + os.sep):
+            shutil.rmtree(d, ignore_errors=True)
+
 class Session:
     def __init__(self, graph):
-        env = dict(os.environ, TAURI_WEBVIEW_AUTOMATION="true", NTPD_GRAPH=graph)
+        GRAPHS.add(graph)
+        xdg = {f"XDG_{k}_HOME": os.path.join(HOME, k.lower()) for k in ("CONFIG", "DATA", "CACHE")}
+        env = dict(os.environ, TAURI_WEBVIEW_AUTOMATION="true", NTPD_GRAPH=graph, **xdg)
         self.driver = subprocess.Popen(["WebKitWebDriver", f"--port={PORT}"], env=env,
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(50):
@@ -71,4 +90,9 @@ class Session:
 
     def close(self):
         try: req("DELETE", f"/session/{self.id}")
-        finally: self.driver.terminate()
+        finally:
+            self.driver.terminate()
+            # The app writes its state on the way out: let it finish before the folders go.
+            try: self.driver.wait(timeout=5)
+            except subprocess.TimeoutExpired: self.driver.kill()
+            time.sleep(0.3)

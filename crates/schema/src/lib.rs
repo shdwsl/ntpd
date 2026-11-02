@@ -160,7 +160,7 @@ pub struct Schema {
     /// View pages (`kind: view`) by lowercased name.
     pub views: BTreeMap<String, String>,
     /// Workflow of untagged markers: the `Task` type's when it declares one, else the built-in
-    /// TODO / DOING / DONE / CANCELED (plus Logseq's LATER / NOW).
+    /// TODO / DOING / DONE / CANCELED.
     pub task: PropSpec,
     pub warnings: Vec<String>,
 }
@@ -179,8 +179,6 @@ fn builtin_task() -> PropSpec {
             v("DOING", Category::Active, Some("blue")),
             v("DONE", Category::Done, None),
             v("CANCELED", Category::Canceled, None),
-            v("LATER", Category::Todo, None),
-            v("NOW", Category::Active, Some("blue")),
         ],
         workflow: true,
         cycle: vec!["TODO".into(), "DOING".into(), "DONE".into()],
