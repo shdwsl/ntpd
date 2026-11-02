@@ -213,6 +213,10 @@ interface Autocomplete {
   sel: number;
 }
 
+/** What the core keeps of typed text (`normalize_content`, without closing fences): no
+ * trailing whitespace on lines, no trailing blank lines. */
+const normalized = (s: string) => s.replace(/[^\S\n]+$/gm, "").replace(/\n+$/, "");
+
 function Editor(props: { block: BlockView }) {
   let ta!: HTMLTextAreaElement;
   const key = props.block.key;
@@ -238,12 +242,13 @@ function Editor(props: { block: BlockView }) {
   });
 
   // Changes from elsewhere (undo, files edited outside) replace the text, unless the user's
-  // own typing hasn't reached the core yet.
+  // own typing hasn't reached the core yet, or the core only normalized it (a space or a new
+  // line at the end, mid-typing: taking those away would pull the caret back).
   createEffect(
     on(
       () => props.block.content,
       (c) => {
-        if (!hasLocalText(key) && c !== text()) {
+        if (!hasLocalText(key) && c !== text() && c !== normalized(text())) {
           const caret = ta.selectionStart;
           setText(c);
           ta.value = c;

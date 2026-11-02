@@ -54,6 +54,11 @@ try:
     check("autocomplete suggests pages", "ntpd" in items, items)
     s.keys(ENTER); time.sleep(0.3)
     check("choosing inserts the ref", s.js("return document.activeElement.value") == "первыйвторой [[ntpd]]", s.js("return document.activeElement.value"))
+    # A pause after a space: the core drops trailing spaces, the editor must keep it and the caret.
+    s.keys(" "); time.sleep(1.0)
+    check("trailing space survives a pause", s.js("return document.activeElement.value") == "первыйвторой [[ntpd]] ", s.js("return document.activeElement.value"))
+    check("caret stays after the space", s.js("return document.activeElement.selectionStart") == 22, s.js("return document.activeElement.selectionStart"))
+    s.keys(BS); time.sleep(0.2)
     s.keys(ESC); time.sleep(1.6)
     check("saved with the ref", "- первыйвторой [[ntpd]]\n" in day.read_text(), day.read_text())
     # 6. Follow the ref, see backlinks.
