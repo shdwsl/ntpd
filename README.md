@@ -38,4 +38,6 @@ iPad: `rustup target add aarch64-apple-ios aarch64-apple-ios-sim && rustup compo
 <team id>`. Проект Xcode — `src-tauri/gen/apple` (`tauri ios init`; после `xcodegen` вернуть ключи из
 `Info.ios.plist` в `ntpd-app_iOS/Info.plist`). На iPad граф по умолчанию — `Documents/graph` приложения (виден в «Файлах»).
 
+Версии — по semver, одна на всё (`[workspace.package]` в `Cargo.toml`): `scripts/version.sh patch|minor|major` — patch для исправлений, minor для нового, major для несовместимого (формат файлов, конфиг, интерфейс CLI или MCP); затем коммит и тег `vX.Y.Z`.
+
 Лицензия — [MIT](LICENSE).

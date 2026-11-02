@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Bumps the version (semver): patch for fixes, minor for features, major for breaking changes
+# (formats, config, the CLI's or MCP's interface). One source: [workspace.package] in Cargo.toml,
+# which every crate, the app (tauri.conf.json has none) and the CLI take; package.json follows.
+#   scripts/version.sh patch|minor|major|X.Y.Z
+# Then commit and tag: git commit -am "Version X.Y.Z" && git tag vX.Y.Z
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+current=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)
+IFS=. read -r major minor patch <<<"$current"
+case "${1:-}" in
+  patch) next="$major.$minor.$((patch + 1))" ;;
+  minor) next="$major.$((minor + 1)).0" ;;
+  major) next="$((major + 1)).0.0" ;;
+  [0-9]*.[0-9]*.[0-9]*) next="$1" ;;
+  *) echo "usage: $0 patch|minor|major|X.Y.Z (now $current)" >&2; exit 2 ;;
+esac
+
+sed -i "/^\[workspace.package\]/,/^\[/s/^version *= *\".*\"/version = \"$next\"/" Cargo.toml
+(cd apps/app && npm version "$next" --no-git-tag-version --allow-same-version >/dev/null)
+cargo metadata --format-version 1 >/dev/null # refreshes Cargo.lock
+echo "$current -> $next"

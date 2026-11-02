@@ -2,11 +2,11 @@
 #   cd packaging/arch && makepkg -sif
 # -f matters: the version comes from HEAD, so with uncommitted changes it repeats, and without
 # -f makepkg installs the package already built under that name instead of building.
-# The version is <workspace version>.r<commits>.g<HEAD>. Cargo builds go to target/makepkg, apart
+# The version is <workspace version>.r<commits since its tag>.g<HEAD>. Cargo builds go to target/makepkg, apart
 # from the usual target/release: makepkg's RUSTFLAGS differ, and sharing one dir would rebuild both.
 
 pkgname=ntpd
-pkgver=0.1.0.r40.gb8e33bc
+pkgver=0.1.0.r43.g3d00747
 pkgrel=1
 pkgdesc='Notes in the spirit of Logseq: outliner, typed objects, Lua queries, an ink board, Markdown + git'
 arch=('x86_64' 'aarch64')
@@ -23,7 +23,10 @@ pkgver() {
   cd "$_repo"
   local base
   base=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)
-  printf '%s.r%s.g%s' "$base" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+  # Commits since the release tag (scripts/version.sh), or all of them before it's tagged.
+  local since=HEAD
+  git rev-parse -q --verify "refs/tags/v$base" >/dev/null && since="v$base..HEAD"
+  printf '%s.r%s.g%s' "$base" "$(git rev-list --count "$since")" "$(git rev-parse --short HEAD)"
 }
 
 build() {
