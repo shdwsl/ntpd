@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "ntpd": {
+      "command": "ntpd",
+      "args": ["mcp"]
+    }
+  }
+}

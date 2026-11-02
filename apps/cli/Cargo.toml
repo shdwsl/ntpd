@@ -3,12 +3,20 @@ name = "ntpd-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "ntpd in the terminal: a REPL over the core for trying it without the UI"
+description = "ntpd in the terminal: subcommands over a graph for scripts and pipes, and a REPL"
 
 [[bin]]
 name = "ntpd"
 path = "src/main.rs"
 
 [dependencies]
+clap = { version = "4.6", features = ["derive", "env"] }
+clap_complete = "4.6"
+clap_complete_nushell = "4.6"
 ntpd-api = { path = "../../crates/api" }
 ntpd-logseq = { path = "../../crates/logseq" }
+ntpd-model = { path = "../../crates/model" }
+ntpd-schema = { path = "../../crates/schema" }
+ntpd-syntax.workspace = true
+serde.workspace = true
+serde_json.workspace = true

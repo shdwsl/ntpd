@@ -1,337 +1,609 @@
-//! `ntpd <graph dir>` — a REPL over the core. Autosave and file watching run in the
-//! background, as in the app. Blocks are addressed by their number in `show` output.
+//! `ntpd` — the graph from the terminal, in the Unix way: one subcommand per action, data on
+//! stdout one item per line (or `--json`), messages on stderr, exit status 0 / 1 (failed) /
+//! 2 (usage). Text to add can come on stdin. `ntpd repl` is the interactive shell.
 
-use ntpd_api::{BlockKey, BlockView, Core, EditCmd, Outcome, watch};
-use std::io::{BufRead, Write};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+mod mcp;
+mod repl;
+mod tagged;
 
-const HELP: &str = "\
-pages | open <page> | today | show | find <text> | search <text> | back [page] | missing
-add <text>            new block at the end of the page (creates the page)
-after <n> <text>      new block after #n
-set <n> <text>        replace the text of #n
-split <n> <at>        Enter at offset <at> in #n
-indent|outdent|up|down|join|del|ref <n>
-rename <new name> | delpage
-undo | redo | save | help | quit";
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
+use ntpd_api::{BlockView, Core, EditCmd, PageView, QueryResult};
+use std::fmt::Display;
+use std::io::{IsTerminal, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
-struct Repl {
-    core: Arc<Mutex<Core>>,
-    page: String,
-    /// Blocks of the current page in `show` order.
-    numbered: Vec<BlockKey>,
+const AFTER_HELP: &str = "\
+The graph is the first of: --graph, $NTPD_GRAPH, the graph the current directory is in (a
+folder with .ntpd/), the graph last opened in the app.
+
+Pages default to today's journal; journals are named YYYY-MM-DD.";
+
+#[derive(Parser)]
+#[command(name = "ntpd", version, about = "Notes graph from the terminal", after_help = AFTER_HELP)]
+struct Cli {
+    /// Graph folder
+    #[arg(short, long, global = true, env = "NTPD_GRAPH", value_name = "DIR")]
+    graph: Option<PathBuf>,
+    /// Print data as JSON
+    #[arg(long, global = true)]
+    json: bool,
+    /// Report problems found while loading the graph
+    #[arg(short, long, global = true)]
+    verbose: bool,
+    #[command(subcommand)]
+    cmd: Cmd,
 }
 
-fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    if args.get(1).map(String::as_str) == Some("import-logseq") {
-        let [_, _, db, dir] = args.as_slice() else {
-            eprintln!("usage: ntpd import-logseq <logseq graph>/db.sqlite <graph dir>");
-            std::process::exit(2);
-        };
-        return import_logseq(db, dir);
-    }
-    let Some(dir) = args.get(1).cloned() else {
-        eprintln!("usage: ntpd <graph dir> | ntpd import-logseq <db.sqlite> <graph dir>");
-        std::process::exit(2);
-    };
-    let (core, warnings) = match Core::open(&dir) {
-        Ok(c) => c,
+#[derive(Subcommand)]
+enum Cmd {
+    /// List page names, one per line
+    #[command(visible_alias = "ls")]
+    Pages {
+        /// Only journals
+        #[arg(short, long, conflicts_with = "no_journals")]
+        journals: bool,
+        /// Leave journals out
+        #[arg(short = 'J', long)]
+        no_journals: bool,
+    },
+    /// Print a page as Markdown
+    Cat { page: Option<String> },
+    /// Print the path of a page's file (where it would be if it doesn't exist yet)
+    Path { page: Option<String> },
+    /// Open a page's file in $VISUAL or $EDITOR, creating the page if needed
+    Edit { page: Option<String> },
+    /// Add blocks at the end of a page: the arguments as one block, or stdin (an outline or
+    /// paragraphs become several blocks)
+    Add {
+        /// Page to add to
+        #[arg(short, long)]
+        page: Option<String>,
+        text: Vec<String>,
+    },
+    /// Full-text search over blocks: `page<TAB>excerpt` per hit
+    Search {
+        #[arg(required = true)]
+        query: Vec<String>,
+        #[arg(short = 'n', long, default_value_t = 50)]
+        limit: usize,
+    },
+    /// Page names matching the text
+    Find {
+        #[arg(required = true)]
+        query: Vec<String>,
+        #[arg(short = 'n', long, default_value_t = 50)]
+        limit: usize,
+    },
+    /// Blocks referring to a page: `page<TAB>first line` per block
+    #[command(visible_alias = "refs")]
+    Backlinks { page: Option<String> },
+    /// Pages referred to that don't exist
+    Missing,
+    /// Blocks with a tag, as work items: `page<TAB>path<TAB>status<TAB>first line`
+    Tagged {
+        tag: String,
+        /// Which ones: open (not DONE or CANCELED), closed or all
+        #[arg(short, long, value_enum, default_value_t = tagged::Which::Open)]
+        which: tagged::Which,
+    },
+    /// Run a Lua query (from the argument, or stdin when it's `-` or left out)
+    Query { source: Option<String> },
+    /// Rename a page and rewrite references to it
+    #[command(visible_alias = "mv")]
+    Rename { from: String, to: String },
+    /// Delete pages
+    Rm {
+        #[arg(required = true)]
+        pages: Vec<String>,
+    },
+    /// Commit changes, pull and merge, push (as the app's sync)
+    Sync,
+    /// Print problems in the graph's files; fails if there are any
+    Check,
+    /// Import another app's notes into the graph (created if missing); existing pages are kept
+    Import {
+        #[arg(value_enum)]
+        from: Source,
+        /// Logseq: the graph folder (~/logseq/graphs/<name>) or its db.sqlite
+        path: PathBuf,
+    },
+    /// Interactive shell over the graph
+    Repl,
+    /// Model Context Protocol server on stdio, for agents (tagged blocks, pages, search)
+    Mcp,
+    /// Print a shell completion script
+    Completions {
+        #[arg(value_enum)]
+        shell: Shell,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Source {
+    /// Logseq DB graph
+    Logseq,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Shell {
+    Bash,
+    Zsh,
+    Fish,
+    Elvish,
+    Powershell,
+    Nushell,
+}
+
+type Res<T = ()> = Result<T, String>;
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match run(cli) {
+        Ok(code) => code,
         Err(e) => {
-            eprintln!("can't open {dir}: {e}");
-            std::process::exit(1);
+            eprintln!("ntpd: {e}");
+            ExitCode::FAILURE
         }
-    };
-    for w in &warnings {
-        eprintln!("warning: {}:{}: {}", w.path.display(), w.line, w.message);
-    }
-    let core = Arc::new(Mutex::new(core));
-
-    let watched = Arc::clone(&core);
-    let _watcher = watch(std::path::Path::new(&dir), move |paths| {
-        let mut core = watched.lock().unwrap();
-        match core.files_changed(&paths) {
-            Ok(r) => {
-                if !r.changed.is_empty() || !r.removed.is_empty() {
-                    println!(
-                        "\n[files] changed: {:?} removed: {:?}",
-                        r.changed, r.removed
-                    );
-                }
-                for c in r.conflicts {
-                    println!("\n[files] {c}: changed on disk while edited here; keeping the edits");
-                }
-                for w in r.warnings {
-                    println!("\n[files] {}:{}: {}", w.path.display(), w.line, w.message);
-                }
-            }
-            Err(e) => println!("\n[files] error: {e}"),
-        }
-    })
-    .map_err(|e| eprintln!("file watching is off: {e}"))
-    .ok();
-
-    let saver = Arc::clone(&core);
-    std::thread::spawn(move || {
-        loop {
-            std::thread::sleep(Duration::from_millis(200));
-            match saver.lock().unwrap().tick(Instant::now()) {
-                Ok(Some(r)) if !r.written.is_empty() || !r.removed.is_empty() => {
-                    println!("\n[saved] {:?} {:?}", r.written, r.removed)
-                }
-                Err(e) => println!("\n[save] error: {e}"),
-                _ => {}
-            }
-        }
-    });
-
-    let today = core.lock().unwrap().journal_name(None).unwrap();
-    let mut repl = Repl {
-        core: Arc::clone(&core),
-        page: today,
-        numbered: vec![],
-    };
-    println!(
-        "{} pages. `help` for commands.",
-        core.lock().unwrap().pages().len()
-    );
-    repl.show();
-
-    let stdin = std::io::stdin();
-    loop {
-        print!("{}> ", repl.page);
-        std::io::stdout().flush().unwrap();
-        let mut line = String::new();
-        if stdin.lock().read_line(&mut line).unwrap() == 0 {
-            break;
-        }
-        let line = line.trim();
-        if line == "quit" || line == "q" {
-            break;
-        }
-        if let Err(e) = repl.command(line) {
-            println!("error: {e}");
-        }
-    }
-    if let Err(e) = core.lock().unwrap().save() {
-        eprintln!("save failed: {e}");
     }
 }
 
-impl Repl {
-    fn command(&mut self, line: &str) -> Result<(), String> {
-        let (cmd, rest) = line.split_once(' ').unwrap_or((line, ""));
-        let rest = rest.trim();
-        let mut core = self.core.lock().unwrap();
-        let s = |e: ntpd_api::Error| e.to_string();
-        let edit = |core: &mut Core, c: EditCmd| core.run(c).map_err(s);
-        let outcome: Option<Outcome> = match cmd {
-            "" => None,
-            "help" | "?" => {
-                println!("{HELP}");
-                return Ok(());
+fn run(cli: Cli) -> Res<ExitCode> {
+    let json = cli.json;
+    match cli.cmd {
+        Cmd::Completions { shell } => {
+            completions(shell);
+            return Ok(ExitCode::SUCCESS);
+        }
+        Cmd::Import {
+            from: Source::Logseq,
+            path,
+        } => {
+            let dir = match cli.graph {
+                Some(d) => d,
+                None => find_graph(None)?,
+            };
+            return import_logseq(&path, &dir, json).map(|_| ExitCode::SUCCESS);
+        }
+        Cmd::Mcp => {
+            mcp::serve(cli.graph);
+            return Ok(ExitCode::SUCCESS);
+        }
+        _ => {}
+    }
+
+    let dir = find_graph(cli.graph)?;
+    let (mut core, warnings) = Core::open(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    if cli.verbose {
+        for w in &warnings {
+            eprintln!("ntpd: {}", warning(w));
+        }
+    }
+    let e = |e: ntpd_api::Error| e.to_string();
+    let page_or_today = |core: &Core, page: Option<String>| match page {
+        Some(p) => Ok(p),
+        None => core.journal_name(None).map_err(e),
+    };
+
+    match cli.cmd {
+        Cmd::Pages {
+            journals,
+            no_journals,
+        } => {
+            let pages: Vec<_> = core
+                .pages()
+                .into_iter()
+                .filter(|p| match p.kind {
+                    ntpd_api::PageKind::Journal => !no_journals,
+                    ntpd_api::PageKind::Page => !journals,
+                })
+                .collect();
+            if json {
+                print_json(&pages);
+            } else {
+                pages.iter().for_each(|p| say(&p.name));
             }
-            "pages" => {
-                for p in core.pages() {
-                    println!("  {} ({:?})", p.name, p.kind);
-                }
-                return Ok(());
+        }
+        Cmd::Cat { page } => {
+            let name = page_or_today(&core, page)?;
+            let view = existing(&core, &name)?;
+            if json {
+                print_json(&view);
+            } else if let Some(view) = view {
+                let g = core.graph();
+                let key = g.page_by_name(&view.name).expect("page exists");
+                let text =
+                    ntpd_syntax::serialize(&g.page_to_syntax(key).map_err(|e| e.to_string())?);
+                out(text.trim_end());
             }
-            "open" => {
-                self.page = rest.to_owned();
-                None
+        }
+        Cmd::Path { page } => {
+            let name = page_or_today(&core, page)?;
+            say(file_of(&core, &name).display());
+        }
+        Cmd::Edit { page } => {
+            let name = page_or_today(&core, page)?;
+            if !core.page(&name).map_err(e)?.exists {
+                core.run(EditCmd::Append {
+                    page: name.clone(),
+                    content: String::new(),
+                })
+                .map_err(e)?;
+                core.save().map_err(e)?;
             }
-            "today" => {
-                self.page = core.journal_name(None).map_err(s)?;
-                None
-            }
-            "show" => None,
-            "find" => {
-                println!("  {}", core.find_pages(rest, 20).map_err(s)?.join(", "));
-                return Ok(());
-            }
-            "search" => {
-                for h in core.search(rest, 20).map_err(s)? {
+            return edit(&file_of(&core, &name));
+        }
+        Cmd::Add { page, text } => {
+            let page = page_or_today(&core, page)?;
+            let text = if text.is_empty() {
+                stdin()?
+            } else {
+                text.join(" ")
+            };
+            add(&mut core, &page, text.trim_end_matches('\n'))?;
+            core.save().map_err(e)?;
+        }
+        Cmd::Search { query, limit } => {
+            let hits = core.search(&query.join(" "), limit).map_err(e)?;
+            if json {
+                print_json(&hits);
+            } else {
+                let bold = color();
+                for h in hits {
                     let text: String = h
                         .snippet
                         .iter()
-                        .map(|(t, m)| if *m { format!("[{t}]") } else { t.clone() })
+                        .map(|(t, m)| match (*m, bold) {
+                            (true, true) => format!("\x1b[1m{t}\x1b[0m"),
+                            _ => t.clone(),
+                        })
                         .collect();
-                    println!("  {}: {}", h.page, text.replace('\n', " "));
+                    say(format_args!("{}\t{}", h.page, one_line(&text)));
                 }
-                return Ok(());
             }
-            "back" => {
-                let page = if rest.is_empty() {
-                    self.page.clone()
-                } else {
-                    rest.to_owned()
-                };
-                for g in core.backlinks(&page).map_err(s)? {
-                    println!("  {}", g.page);
+        }
+        Cmd::Find { query, limit } => {
+            let names = core.find_pages(&query.join(" "), limit).map_err(e)?;
+            if json {
+                print_json(&names);
+            } else {
+                names.iter().for_each(say);
+            }
+        }
+        Cmd::Backlinks { page } => {
+            let name = page_or_today(&core, page)?;
+            let groups = core.backlinks(&name).map_err(e)?;
+            if json {
+                print_json(&groups);
+            } else {
+                for g in &groups {
                     for b in &g.blocks {
-                        print_tree(b, 2, &mut None);
+                        say(format_args!("{}\t{}", g.page, first_line(b)));
                     }
                 }
-                return Ok(());
             }
-            "missing" => {
-                println!("  {}", core.missing_pages().map_err(s)?.join(", "));
-                return Ok(());
+        }
+        Cmd::Missing => {
+            let names = core.missing_pages().map_err(e)?;
+            if json {
+                print_json(&names);
+            } else {
+                names.iter().for_each(say);
             }
-            "add" => Some(edit(
-                &mut core,
-                EditCmd::Append {
-                    page: self.page.clone(),
-                    content: rest.into(),
-                },
-            )?),
-            "after" | "set" | "split" => {
-                let (n, text) = rest.split_once(' ').unwrap_or((rest, ""));
-                let block = self.block(n)?;
-                Some(edit(
-                    &mut core,
-                    match cmd {
-                        "after" => EditCmd::InsertAfter {
-                            block,
-                            content: text.into(),
-                        },
-                        "set" => EditCmd::SetContent {
-                            block,
-                            content: text.into(),
-                        },
-                        _ => EditCmd::Split {
-                            block,
-                            at: text.parse().map_err(|_| "offset?")?,
-                        },
-                    },
-                )?)
-            }
-            "indent" | "outdent" | "up" | "down" | "join" | "del" | "ref" => {
-                let block = self.block(rest)?;
-                let c = match cmd {
-                    "indent" => EditCmd::Indent { block },
-                    "outdent" => EditCmd::Outdent { block },
-                    "up" => EditCmd::MoveUp { block },
-                    "down" => EditCmd::MoveDown { block },
-                    "join" => EditCmd::Join { block },
-                    "del" => EditCmd::Delete {
-                        blocks: vec![block],
-                    },
-                    _ => EditCmd::RefBlock { block },
-                };
-                let out = edit(&mut core, c)?;
-                if let Some(id) = &out.block_id {
-                    println!("  (({id}))");
+        }
+        Cmd::Tagged { tag, which } => {
+            let items = tagged::list(&core, &tag, which)?;
+            if json {
+                print_json(&items);
+            } else {
+                for i in &items {
+                    let path: Vec<String> = i.at.path.iter().map(usize::to_string).collect();
+                    let first = i.text.lines().next().unwrap_or("").trim_start_matches("- ");
+                    say(format_args!(
+                        "{}\t{}\t{}\t{first}",
+                        i.at.page,
+                        path.join("."),
+                        i.status.as_deref().unwrap_or("-"),
+                    ));
                 }
-                Some(out)
             }
-            "rename" => {
-                let out = edit(
-                    &mut core,
-                    EditCmd::RenamePage {
-                        from: self.page.clone(),
-                        to: rest.into(),
-                    },
-                )?;
-                self.page = rest.to_owned();
-                Some(out)
+        }
+        Cmd::Query { source } => {
+            let source = match source.as_deref() {
+                None | Some("-") => stdin()?,
+                Some(s) => s.to_owned(),
+            };
+            let result = core.run_query(&source, None);
+            if let QueryResult::Error { message } = &result {
+                return Err(message.clone());
             }
-            "delpage" => Some(edit(
-                &mut core,
-                EditCmd::DeletePage {
-                    name: self.page.clone(),
-                },
-            )?),
-            "undo" => Some(core.undo().map_err(s)?),
-            "redo" => Some(core.redo().map_err(s)?),
-            "save" => {
-                let r = core.save().map_err(s)?;
-                println!("  written {:?}, removed {:?}", r.written, r.removed);
-                return Ok(());
+            if json {
+                print_json(&result);
+            } else {
+                print_query(&result);
             }
-            _ => return Err(format!("unknown command {cmd:?}; try `help`")),
-        };
-        if let Some(o) = &outcome
-            && o.changed.len() + o.removed.len() > 1
-        {
-            println!("  changed: {:?} removed: {:?}", o.changed, o.removed);
         }
-        drop(core);
-        self.show();
-        Ok(())
-    }
-
-    fn block(&self, n: &str) -> Result<BlockKey, String> {
-        let i: usize = n
-            .trim_start_matches('#')
-            .parse()
-            .map_err(|_| format!("block number? got {n:?}"))?;
-        self.numbered
-            .get(i.wrapping_sub(1))
-            .copied()
-            .ok_or_else(|| format!("no block #{i}"))
-    }
-
-    fn show(&mut self) {
-        let core = self.core.lock().unwrap();
-        let page = match core.page(&self.page) {
-            Ok(p) => p,
-            Err(e) => return println!("error: {e}"),
-        };
-        let mut numbered = Some(Vec::new());
-        if !page.exists {
-            println!("  ({} doesn't exist yet; `add` creates it)", page.name);
+        Cmd::Rename { from, to } => {
+            core.run(EditCmd::RenamePage { from, to }).map_err(e)?;
+            core.save().map_err(e)?;
         }
-        for b in &page.blocks {
-            print_tree(b, 0, &mut numbered);
+        Cmd::Rm { pages } => {
+            for name in pages {
+                if !core.page(&name).map_err(e)?.exists {
+                    return Err(format!("no page {name:?}"));
+                }
+                core.run(EditCmd::DeletePage { name }).map_err(e)?;
+            }
+            core.save().map_err(e)?;
         }
-        self.numbered = numbered.unwrap();
+        Cmd::Sync => {
+            let cell = std::sync::Mutex::new(Some(core));
+            let r = ntpd_api::git::sync(&cell).map_err(e)?;
+            if let Some(core) = cell.lock().unwrap().as_mut() {
+                core.save().map_err(e)?;
+            }
+            if json {
+                print_json(&r);
+            } else {
+                if r.committed {
+                    eprintln!("committed");
+                }
+                for p in r.changed.iter().chain(&r.boards) {
+                    eprintln!("updated: {p}");
+                }
+                for p in &r.removed {
+                    eprintln!("removed: {p}");
+                }
+                for c in &r.merge.conflicts {
+                    eprintln!("conflict: {c}");
+                }
+                if r.pushed {
+                    eprintln!("pushed");
+                }
+                if !r.merge.conflicts.is_empty() {
+                    return Ok(ExitCode::FAILURE);
+                }
+            }
+        }
+        Cmd::Check => {
+            warnings.iter().for_each(|w| say(warning(w)));
+            if !warnings.is_empty() {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        Cmd::Repl => repl::run(core, &dir),
+        Cmd::Import { .. } | Cmd::Completions { .. } | Cmd::Mcp => unreachable!("handled above"),
     }
+    Ok(ExitCode::SUCCESS)
 }
 
-fn print_tree(b: &BlockView, depth: usize, numbered: &mut Option<Vec<BlockKey>>) {
-    let label = match numbered {
-        Some(n) => {
-            n.push(b.key);
-            format!("#{:<3}", n.len())
-        }
-        None => String::new(),
+/// `--graph`/`$NTPD_GRAPH` (clap merges them), else the graph the current directory is in,
+/// else the app's last graph.
+pub(crate) fn find_graph(explicit: Option<PathBuf>) -> Res<PathBuf> {
+    if let Some(dir) = explicit {
+        return if dir.is_dir() {
+            Ok(dir)
+        } else {
+            Err(format!("{} is not a folder", dir.display()))
+        };
+    }
+    if let Ok(cwd) = std::env::current_dir()
+        && let Some(dir) = cwd.ancestors().find(|d| d.join(".ntpd").is_dir())
+    {
+        return Ok(dir.to_owned());
+    }
+    if let Some(dir) = app_config_dir()
+        .and_then(|d| std::fs::read_to_string(d.join("last-graph")).ok())
+        .map(|s| PathBuf::from(s.trim()))
+        .filter(|d| d.is_dir())
+    {
+        return Ok(dir);
+    }
+    Err("no graph: pass --graph <dir>, set NTPD_GRAPH or run inside a graph".into())
+}
+
+/// Tauri's `app_config_dir()` for the app's identifier.
+fn app_config_dir() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let base = if cfg!(target_os = "macos") {
+        home?.join("Library/Application Support")
+    } else if cfg!(windows) {
+        PathBuf::from(std::env::var_os("APPDATA")?)
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| Some(home?.join(".config")))?
     };
-    let indent = "  ".repeat(depth + 1);
-    let id = b.id.as_ref().map(|i| format!(" ^{i}")).unwrap_or_default();
-    let mut lines = b.content.lines();
-    println!("{label}{indent}- {}{id}", lines.next().unwrap_or(""));
-    let pad = " ".repeat(label.len());
-    for l in lines {
-        println!("{pad}{indent}  {l}");
-    }
-    for (k, v) in &b.properties {
-        println!("{pad}{indent}  {k}:: {v}");
-    }
-    for c in &b.children {
-        print_tree(c, depth + 1, numbered);
+    Some(base.join("dev.ntpd.app"))
+}
+
+/// The page if it exists; journals that don't are empty, other pages an error.
+fn existing(core: &Core, name: &str) -> Res<Option<PageView>> {
+    let view = core.page(name).map_err(|e| e.to_string())?;
+    match (view.exists, view.kind) {
+        (true, _) => Ok(Some(view)),
+        (false, ntpd_api::PageKind::Journal) => Ok(None),
+        (false, _) => Err(format!("no page {name:?}")),
     }
 }
 
-fn import_logseq(db: &str, dir: &str) {
-    match ntpd_logseq::import(std::path::Path::new(db), std::path::Path::new(dir)) {
-        Ok(r) => {
-            println!(
-                "imported {} pages, {} journals, {} blocks, {} asset files into {dir}",
-                r.pages, r.journals, r.blocks, r.assets
-            );
-            for s in &r.skipped {
-                println!("skipped (page exists): {s}");
-            }
-            for w in &r.warnings {
-                println!("warning: {w}");
+fn file_of(core: &Core, name: &str) -> PathBuf {
+    let g = core.graph();
+    let rel = match g.page_by_name(name) {
+        Some(key) => g.file_path(key).expect("page exists"),
+        None => {
+            let kind = core
+                .page(name)
+                .map(|p| p.kind)
+                .unwrap_or(ntpd_api::PageKind::Page);
+            Path::new(kind.dir()).join(ntpd_model::name_to_path(name.trim()))
+        }
+    };
+    core.root().join(rel)
+}
+
+/// One line is one block; more (an outline, paragraphs) go in as a paste into a new block.
+fn add(core: &mut Core, page: &str, text: &str) -> Res {
+    let e = |e: ntpd_api::Error| e.to_string();
+    if text.trim().is_empty() {
+        return Err("nothing to add".into());
+    }
+    let multi = text.contains('\n');
+    let out = core
+        .run(EditCmd::Append {
+            page: page.to_owned(),
+            content: if multi {
+                String::new()
+            } else {
+                text.to_owned()
+            },
+        })
+        .map_err(e)?;
+    if multi {
+        let block = out.focus.ok_or("the new block went missing")?.block;
+        core.run(EditCmd::Paste {
+            block,
+            at: 0,
+            end: None,
+            text: text.to_owned(),
+        })
+        .map_err(e)?;
+    }
+    Ok(())
+}
+
+fn edit(file: &Path) -> Res<ExitCode> {
+    let editor = std::env::var("VISUAL")
+        .or_else(|_| std::env::var("EDITOR"))
+        .unwrap_or_else(|_| "vi".into());
+    let mut words = editor.split_whitespace();
+    let program = words.next().ok_or("$EDITOR is empty")?;
+    let status = std::process::Command::new(program)
+        .args(words)
+        .arg(file)
+        .status()
+        .map_err(|e| format!("{program}: {e}"))?;
+    Ok(match status.code() {
+        Some(0) => ExitCode::SUCCESS,
+        Some(c) => ExitCode::from(c.clamp(1, 255) as u8),
+        None => ExitCode::FAILURE,
+    })
+}
+
+fn print_query(r: &QueryResult) {
+    let item = |i: &ntpd_api::ItemView| match i.kind {
+        "page" => i.name.clone(),
+        _ => format!("{}\t{}", i.page, one_line(&i.name)),
+    };
+    match r {
+        QueryResult::Items { items } => items.iter().for_each(|i| say(item(i))),
+        QueryResult::Groups { groups, .. } => {
+            for (group, items) in groups {
+                items
+                    .iter()
+                    .for_each(|i| say(format_args!("{group}\t{}", item(i))));
             }
         }
-        Err(e) => {
-            eprintln!("import failed: {e}");
-            std::process::exit(1);
+        QueryResult::Text { text } => out(text),
+        QueryResult::Error { .. } => {}
+    }
+}
+
+fn import_logseq(path: &Path, dir: &Path, json: bool) -> Res {
+    let db = if path.is_dir() {
+        path.join("db.sqlite")
+    } else {
+        path.to_owned()
+    };
+    if !db.is_file() {
+        return Err(format!(
+            "{} not found (Logseq DB graphs keep db.sqlite in ~/logseq/graphs/<name>/)",
+            db.display()
+        ));
+    }
+    let r = ntpd_logseq::import(&db, dir).map_err(|e| format!("import failed: {e}"))?;
+    if json {
+        print_json(&serde_json::json!({
+            "pages": r.pages, "journals": r.journals, "blocks": r.blocks, "assets": r.assets,
+            "skipped": r.skipped, "warnings": r.warnings,
+        }));
+    } else {
+        eprintln!(
+            "imported {} pages, {} journals, {} blocks, {} asset files into {}",
+            r.pages,
+            r.journals,
+            r.blocks,
+            r.assets,
+            dir.display()
+        );
+        for s in &r.skipped {
+            eprintln!("skipped (page exists): {s}");
+        }
+        for w in &r.warnings {
+            eprintln!("warning: {w}");
         }
     }
+    Ok(())
+}
+
+fn completions(shell: Shell) {
+    use clap_complete::Shell as S;
+    let mut cmd = Cli::command();
+    let out = &mut std::io::stdout();
+    match shell {
+        Shell::Bash => clap_complete::generate(S::Bash, &mut cmd, "ntpd", out),
+        Shell::Zsh => clap_complete::generate(S::Zsh, &mut cmd, "ntpd", out),
+        Shell::Fish => clap_complete::generate(S::Fish, &mut cmd, "ntpd", out),
+        Shell::Elvish => clap_complete::generate(S::Elvish, &mut cmd, "ntpd", out),
+        Shell::Powershell => clap_complete::generate(S::PowerShell, &mut cmd, "ntpd", out),
+        Shell::Nushell => {
+            clap_complete::generate(clap_complete_nushell::Nushell, &mut cmd, "ntpd", out)
+        }
+    }
+}
+
+fn warning(w: &ntpd_api::LoadWarning) -> String {
+    match w.line {
+        0 => format!("{}: {}", w.path.display(), w.message),
+        l => format!("{}:{l}: {}", w.path.display(), w.message),
+    }
+}
+
+fn first_line(b: &BlockView) -> &str {
+    b.content.lines().next().unwrap_or("")
+}
+
+pub(crate) fn one_line(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn color() -> bool {
+    std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none()
+}
+
+fn stdin() -> Res<String> {
+    if std::io::stdin().is_terminal() {
+        eprintln!("ntpd: reading stdin (^D to finish)");
+    }
+    let mut s = String::new();
+    std::io::stdin()
+        .read_to_string(&mut s)
+        .map_err(|e| format!("stdin: {e}"))?;
+    Ok(s)
+}
+
+/// A line on stdout. A closed pipe (`ntpd pages | head`) ends the program quietly.
+fn say(line: impl Display) {
+    out(format_args!("{line}"));
+}
+
+fn out(text: impl Display) {
+    if writeln!(std::io::stdout().lock(), "{text}").is_err() {
+        std::process::exit(0);
+    }
+}
+
+fn print_json(v: &impl serde::Serialize) {
+    out(serde_json::to_string_pretty(v).expect("views serialize"));
 }

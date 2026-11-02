@@ -9,13 +9,24 @@
 - [`docs/spike-ipad-ink.md`](docs/spike-ipad-ink.md) — спайк рисования на iPad: подготовка Mac, варианты, критерии.
 - [`docs/spike-ipad-ink-results.md`](docs/spike-ipad-ink-results.md) — результаты спайка: гибрид подтверждён, остаёмся на Tauri.
 
-Попробовать ядро в терминале: `cargo run -p ntpd-cli -- <папка графа>` (команды — `help`).
+CLI `ntpd` (`apps/cli`, из исходников — `cargo run -p ntpd-cli --`): подкоманды над графом в духе Unix — данные в stdout по строке (или `--json`), сообщения в stderr, текст можно подать через stdin. Граф — `-g <папка>`, `NTPD_GRAPH`, граф, внутри которого текущая папка, или последний открытый в приложении; страница по умолчанию — сегодняшний журнал.
 
-Импорт графа Logseq (DB-версия):
-`cargo run -p ntpd-cli -- import-logseq ~/logseq/graphs/<имя>/db.sqlite <папка графа>`.
+```
+ntpd ls                          # страницы;  ntpd ls -j — только журналы
+ntpd cat [страница]              # страница в Markdown
+ntpd add купить молоко           # блок в сегодняшний журнал;  … | ntpd add -p Проект — из stdin
+ntpd edit [страница]             # файл страницы в $EDITOR
+ntpd search текст | fzf          # page<TAB>фрагмент;  find, backlinks, missing, query '<lua>'
+ntpd mv старое новое; ntpd rm страница; ntpd sync; ntpd check; ntpd repl
+ntpd import logseq ~/logseq/graphs/<имя>   # DB-граф Logseq; существующие страницы не трогает
+ntpd completions zsh|bash|fish|nushell|…
+```
+
+Блоки с тегом как рабочие пункты: `ntpd tagged ntpd-review` (`-w closed|all`) — `страница<TAB>путь<TAB>статус<TAB>первая строка`.
+`ntpd mcp` — MCP-сервер на stdio для агентов (подключён в `.mcp.json`): `tagged_blocks`, `set_block_status` (статус и заметка дочерним блоком; блок адресуется страницей, путём и хэшем текста — если текст изменился, правка отказывается), `clear_closed` (убирает DONE/CANCELED с тегом: коммит страниц до и коммит удаления с их текстом в сообщении — история в git графа), `get_page`, `search`, `list_pages`. Граф ищется на каждый вызов как у CLI, так что сервер следует за графом, открытым в приложении.
 
 Приложение: `cd apps/app && npm install && npx tauri dev` (граф — папка; можно задать `NTPD_GRAPH=<папка>`).
-Установить на Arch / CachyOS: `cd packaging/arch && makepkg -si` — собирает рабочую копию как есть (вместе с незакоммиченным) в пакет `ntpd`: приложение `ntpd-app` с ярлыком в меню и CLI `ntpd`. Обновить — та же команда; удалить — `sudo pacman -R ntpd`.
+Установить на Arch / CachyOS: `cd packaging/arch && makepkg -si` — собирает рабочую копию как есть (вместе с незакоммиченным) в пакет `ntpd`: приложение `ntpd-app` с ярлыком в меню и CLI `ntpd` с дополнением для bash, zsh и fish. Обновить — та же команда; удалить — `sudo pacman -R ntpd`.
 E2E-проверка интерфейса (Linux, нужен `WebKitWebDriver`; у WKWebView на macOS WebDriver нет): `npx tauri build --debug --no-bundle && python3 e2e/editing.py`.
 На macOS (и вообще без сборки приложения) — экран доски в WebKit через Playwright на заглушке ядра: `npx vite --port 1420` и `node e2e/webkit/board.mjs`, `node e2e/webkit/ink.mjs`, `node e2e/webkit/touch.mjs` (тач, пинч и мост к нативному слою Pencil), `graphs.mjs` (новый граф и клонирование), `editor-bar.mjs` (панель над клавиатурой и вставка), `keys.mjs` (нормальный режим, палитра команд, слои раскладки), `plugins.mjs` (доверие, команды и кодовые блоки плагинов; браузер — `npx playwright install webkit`).
 

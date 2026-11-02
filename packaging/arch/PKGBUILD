@@ -4,7 +4,7 @@
 # from the usual target/release: makepkg's RUSTFLAGS differ, and sharing one dir would rebuild both.
 
 pkgname=ntpd
-pkgver=0.1.0.r38.g35f85a2
+pkgver=0.1.0.r39.ge927481
 pkgrel=1
 pkgdesc='Notes in the spirit of Logseq: outliner, typed objects, Lua queries, an ink board, Markdown + git'
 arch=('x86_64' 'aarch64')
@@ -38,6 +38,9 @@ package() {
   install -Dm755 "$bin/ntpd-app" "$pkgdir/usr/bin/ntpd-app"
   install -Dm755 "$bin/ntpd" "$pkgdir/usr/bin/ntpd"
   install -Dm644 "$_repo/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  "$bin/ntpd" completions bash | install -Dm644 /dev/stdin "$pkgdir/usr/share/bash-completion/completions/ntpd"
+  "$bin/ntpd" completions zsh | install -Dm644 /dev/stdin "$pkgdir/usr/share/zsh/site-functions/_ntpd"
+  "$bin/ntpd" completions fish | install -Dm644 /dev/stdin "$pkgdir/usr/share/fish/vendor_completions.d/ntpd.fish"
   install -Dm644 "$startdir/ntpd-app.desktop" "$pkgdir/usr/share/applications/ntpd-app.desktop"
   install -Dm644 "$_repo/apps/app/app-icon.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/ntpd.svg"
   install -Dm644 "$icons/32x32.png" "$pkgdir/usr/share/icons/hicolor/32x32/apps/ntpd.png"
