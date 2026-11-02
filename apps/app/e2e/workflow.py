@@ -52,8 +52,8 @@ try:
     s.wait(".task"); time.sleep(1.2)
     cls = s.js("return [...document.querySelectorAll('.task')].map(e => e.className)")
     check("custom marker resolved in the type's workflow", any("status-todo" in c for c in cls) and len(cls) == 3, cls)
-    icon = s.js("return document.querySelector('.rendered .tag .type-icon')?.innerText")
-    check("type icon on the tag", icon == "🐞", icon)
+    icon = s.js("return document.querySelector('.rendered .type-chip')?.innerText.slice(0, 2)")
+    check("type icon on the type chip", icon == "🐞", icon)
 
     # Ctrl+Enter in the editor steps through the Bug cycle.
     s.click(s.find(".rendered")[0]); s.wait("textarea")
@@ -92,7 +92,7 @@ try:
     check("out-of-range value is marked", bad == ["rating"], bad)
 
     # Type page lists its objects; gallery shows the declared card.
-    s.click([t for t in s.find(".rendered .tag") if "Book" in s.js("return arguments[0].innerText", E(t))][0])
+    s.click([t for t in s.find(".rendered .type-chip") if "Book" in s.js("return arguments[0].innerText", E(t))][0])
     # The chosen view is remembered on this device (and tests share it): pick the table.
     s.wait(".type-schema .view-button")
     s.click([b for b in s.find(".type-schema .view-button") if s.js("return arguments[0].innerText", E(b)) == "Таблица"][0])
@@ -111,7 +111,7 @@ try:
 
     # Right sidebar items survive a restart.
     s.js("document.querySelector('.type-head').scrollIntoView()")
-    s.js("document.querySelectorAll('.nav-item')[0].click()"); s.wait(".rendered .tag"); time.sleep(0.5)
+    s.js("document.querySelectorAll('.nav-item')[0].click()"); s.wait(".rendered .type-chip"); time.sleep(0.5)
     s.js("const e = new MouseEvent('click', {bubbles: true, shiftKey: true}); document.querySelectorAll('[data-block] .bullet')[1].dispatchEvent(e)")
     s.wait(".right-sidebar .outline .rendered"); time.sleep(0.6)
     check("no error toast", not s.find(".toast"), s.js("return document.querySelector('.toast')?.innerText"))

@@ -32,6 +32,11 @@ s = Session(str(G))
 E = lambda el: {"element-6066-11e4-a52e-4f735466cecf": el}
 try:
     s.wait(".prop-stars"); time.sleep(1.0)
+    # The type tag goes to the right of the block, out of its text.
+    text = s.js("return document.querySelector('.journal .rendered .md').innerText.trim()")
+    check("type tag is left out of the text", text == "Solaris", text)
+    chips = s.js("return [...document.querySelectorAll('.journal .rendered .type-chip')].map(e => e.innerText)")
+    check("type shown on the right", chips == ["#Book"], chips)
     on = s.js("return document.querySelectorAll('.prop-stars .star.on').length")
     check("number with display: stars shows stars", on == 4, on)
     s.click(s.find(".prop-stars .star")[4])
@@ -49,7 +54,7 @@ try:
     check("bool is a checkbox", saved(day, "read-it:: true"), day.read_text())
 
     # The type page shows its schema with inherited properties.
-    s.click(s.find(".rendered .tag")[0]); s.wait("table.schema"); time.sleep(0.3)
+    s.click(s.find(".rendered .type-chip")[0]); s.wait("table.schema"); time.sleep(0.3)
     rows = s.js("return [...document.querySelectorAll('table.schema tbody tr')].map(r => r.cells[0].innerText.trim())")
     check("type page lists its properties", rows == ["status", "read-it", "rating ← Media"], rows)
 

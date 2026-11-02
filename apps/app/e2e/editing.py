@@ -47,6 +47,9 @@ try:
     s.keys(BS); time.sleep(0.4)
     check("backspace at start joins", s.js("return document.activeElement.value") == "первыйвторой", s.js("return document.activeElement.value"))
     check("caret at the join point", s.js("return document.activeElement.selectionStart") == 6, s.js("return document.activeElement.selectionStart"))
+    s.chord(CTRL, "s"); time.sleep(0.4)
+    check("ctrl+s writes the file at once", "- первыйвторой\n" in day.read_text(), day.read_text())
+    check("ctrl+s keeps editing", s.js("return document.activeElement.tagName") == "TEXTAREA")
     # 5. [[ autocomplete.
     s.js("const t=document.activeElement; t.setSelectionRange(t.value.length,t.value.length)")
     s.keys(" [["); time.sleep(0.2); s.keys("nt"); time.sleep(0.5)
@@ -76,6 +79,13 @@ try:
     time.sleep(1.5)
     first = s.js("return document.querySelector('.page .rendered')?.innerText")
     check("external edit appears", first == "изменено снаружи", first)
+    # 9. Enter on an empty nested block outdents it (Logseq).
+    s.click(s.find(".page .rendered")[0]); s.wait("textarea")
+    s.keys(ENTER); time.sleep(0.3); s.keys(TAB); time.sleep(0.4)
+    check("an empty nested block", s.js("return document.activeElement.closest('.children') !== null && document.activeElement.value === ''"))
+    s.keys(ENTER); time.sleep(0.4)
+    check("enter on it outdents it", s.js("return document.activeElement.tagName === 'TEXTAREA' && document.activeElement.closest('.children') === null && document.activeElement.value === ''"))
+    s.keys(ESC)
     check("no error toast", s.js("return document.querySelector('.toast')?.innerText ?? null") is None,
           s.js("return document.querySelector('.toast')?.innerText ?? null"))
 finally:

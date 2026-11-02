@@ -76,7 +76,7 @@ try:
     s.click(s.find(".query-title")[0]); s.wait("textarea")
     val = s.js("return document.querySelector('textarea').value")
     check("title opens the editor", val.startswith("```query"), val)
-    s.screenshot("/tmp/claude-1000/-home-shdwsl-Projects-ntpd/e98a447c-794a-4b99-881d-f61a9dbf4c97/scratchpad/views.png")
+    s.screenshot(str(G / "views.png"))
     check("no error toast", not s.find(".toast"), s.js("return document.querySelector('.toast')?.innerText"))
 finally:
     s.close()

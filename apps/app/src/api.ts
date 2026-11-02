@@ -420,5 +420,6 @@ export const api = {
   gitFile: (path: string) => invoke<[string | null, string | null]>("git_file", { path }),
   gitCommit: (paths: string[] | null, message: string) => invoke<boolean>("git_commit", { paths, message }),
   gitSync: () => invoke<SyncReport>("git_sync"),
+  save: () => invoke<void>("save"),
   gitSetToken: (host: string, user: string, token: string) => invoke<void>("git_set_token", { host, user, token }),
 };

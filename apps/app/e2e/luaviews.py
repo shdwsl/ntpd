@@ -75,7 +75,7 @@ try:
     btn = s.js("return [...document.querySelectorAll('.view-button.active')].map(b => b.innerText)")
     check("custom view shows in the switcher", "Shelf" in btn, btn)
     s.js(SR + "roots[1].querySelector('.ui-check input').click()")
-    time.sleep(0.8); s.screenshot("/tmp/claude-1000/-home-shdwsl-Projects-ntpd/e98a447c-794a-4b99-881d-f61a9dbf4c97/scratchpad/lua.png")
+    time.sleep(0.8); s.screenshot(str(G / "lua.png"))
     check("bound checkbox sets the property", saved(shelf, "read:: true"), shelf.read_text())
     check("no error toast", not s.find(".toast"), s.js("return document.querySelector('.toast')?.innerText"))
 finally:

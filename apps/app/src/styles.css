@@ -549,6 +549,30 @@ body.dragging-blocks * {
 .tag {
   color: var(--link);
 }
+/* A block's types, on the right of its first line (their tags are left out of the text). */
+.type-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+  align-self: flex-start;
+  margin-top: 2px;
+  max-width: 40%;
+}
+.type-chip {
+  font-size: 12px;
+  line-height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--bg-secondary);
+  color: var(--fg-muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.type-chip:hover {
+  color: var(--link);
+}
 .block-ref {
   border-bottom: 1px solid color-mix(in srgb, var(--link) 50%, transparent);
   cursor: pointer;
@@ -842,6 +866,46 @@ table.schema td {
 }
 .popup .item.sel {
   background: var(--accent-soft);
+}
+/* Right-click menus (Menu.tsx). */
+.context-menu.popup {
+  position: fixed;
+  min-width: 220px;
+  max-height: none;
+}
+.context-menu .item {
+  align-items: center;
+  gap: 8px;
+}
+.context-menu .item:hover {
+  background: var(--accent-soft);
+}
+.context-menu .item.danger {
+  color: var(--danger);
+}
+.context-menu .menu-icon {
+  display: inline-flex;
+  justify-content: center;
+  width: 18px;
+  color: var(--fg-muted);
+}
+.context-menu .menu-icon:empty {
+  display: none;
+}
+.context-menu .menu-icon .task {
+  display: inline-flex;
+}
+.context-menu .menu-check {
+  width: 12px;
+  color: var(--accent);
+}
+.context-menu .item:not(:has(.detail)) .menu-check {
+  margin-left: auto;
+}
+.menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--line);
 }
 
 /* --- backlinks, lists --- */

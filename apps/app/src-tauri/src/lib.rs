@@ -339,6 +339,12 @@ async fn redo(state: State<'_, App>) -> Res<Outcome> {
     state.with(|c| c.redo())
 }
 
+/// Writes unsaved changes now (Ctrl+S), without waiting for autosave.
+#[tauri::command]
+async fn save(state: State<'_, App>) -> Res<()> {
+    state.with(|c| c.save().map(|_| ()))
+}
+
 #[tauri::command]
 async fn boards(state: State<'_, App>) -> Res<Vec<BoardSummary>> {
     state.with(|c| Ok(c.boards()))
@@ -459,7 +465,8 @@ pub fn run() {
             find_pages,
             edit,
             undo,
-            redo
+            redo,
+            save
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -43,6 +43,7 @@ const marked = new Marked({
         if (name) return { type: "tag", raw: "#" + name, name };
       },
       renderer: (t) => {
+        if (hiddenTags?.has(t.name.toLowerCase())) return "";
         const icon = typeIcon(t.name);
         return `<a class="tag" data-page="${esc(t.name)}">${icon ? `<span class="type-icon">${esc(icon)}</span>` : "#"}${esc(t.name)}</a>`;
       },
@@ -117,6 +118,14 @@ export function toggleMarker(content: string, wf: PropSpec): string {
   return target ? `${target} ${rest}` : rest;
 }
 
-export function render(content: string): string {
-  return marked.parse(content, { async: false });
+/** Tags left out of the text being rendered (a block's types, shown beside it). */
+let hiddenTags: Set<string> | null = null;
+
+export function render(content: string, hideTags: string[] = []): string {
+  hiddenTags = hideTags.length ? new Set(hideTags.map((t) => t.toLowerCase())) : null;
+  try {
+    return marked.parse(content, { async: false });
+  } finally {
+    hiddenTags = null;
+  }
 }

@@ -4,6 +4,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { api, type GraphInfo, type SyncEvent } from "./api";
 import { GitScreen } from "./Git";
 import { EditorBar } from "./EditorBar";
+import { ContextMenu, menuOpen } from "./Menu";
 import { GraphDialog, type GraphDialogMode, GraphMenu, graphName } from "./Graphs";
 import { chordOf, type Command, type Context, dispatch, registerCommands, screenContexts, setKeymapLayers } from "./commands";
 import { resetNormalMode, visual } from "./keys";
@@ -38,6 +39,7 @@ import {
   refresh,
   rightOpen,
   route,
+  saveNow,
   select,
   selection,
   setError,
@@ -148,6 +150,7 @@ export default function App() {
           { id: "palette.open", title: "Команды", hidden: true, run: () => setPalette({ contexts: contexts(), editing: editing() }) },
           { id: "nav.back", title: "Назад", run: back },
           { id: "keymap.reload", title: "Перечитать раскладку клавиш", run: () => void loadKeymap() },
+          { id: "graph.save", title: "Сохранить (и синхронизировать, если она автоматическая)", enabled: () => !!graph(), run: () => void saveNow() },
           { id: "plugins.manage", title: "Плагины графа…", enabled: () => !!graph(), run: () => setManaging(true) },
         ] satisfies Omit<Command, "context">[]
       ).map((c) => ({ ...c, context: "global" as const })),
@@ -162,7 +165,7 @@ export default function App() {
     requestAnimationFrame(() => requestAnimationFrame(() => c.run()));
   };
   const onKey = (e: KeyboardEvent) => {
-    if (e.isComposing || e.defaultPrevented || searching() || palette()) return;
+    if (e.isComposing || e.defaultPrevented || searching() || palette() || menuOpen()) return;
     // In a text field, only global chords with a modifier: letters are typing.
     if ((e.target as HTMLElement).closest("input, textarea, [contenteditable]")) {
       if (/^(mod|ctrl|alt)\+/.test(chordOf(e) ?? "") && dispatch(e, ["global"])) e.preventDefault();
@@ -183,6 +186,7 @@ export default function App() {
   return (
     <>
     <EditorBar />
+    <ContextMenu />
     <Show when={graphDialog()}>{(m) => <GraphDialog mode={m()} onOpen={(p) => void openGraph(p)} onClose={() => setGraphDialog(null)} />}</Show>
     <Show
       when={graph()}

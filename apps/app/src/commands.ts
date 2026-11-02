@@ -110,6 +110,7 @@ const DEFAULTS: Keymap = {
   global: {
     "mod+k": "search.open",
     "mod+shift+p": "palette.open",
+    "mod+s": "graph.save",
     [isMac ? "mod+[" : "alt+left"]: "nav.back",
     "g j": "nav.journals",
     "g a": "nav.pages",

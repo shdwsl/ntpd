@@ -2,6 +2,7 @@ import { createEffect, createSignal, For, Match, on, onCleanup, onMount, Show, S
 import { api, type BlockKey, type BlockView } from "./api";
 import { dragging, drop, startDrag, takeSuppressedClick } from "./dnd";
 import { type Category, markerInfo, render, splitMarker, toggleMarker } from "./markdown";
+import { copyText, type MenuEntry, openMenu } from "./Menu";
 import { dispatch } from "./commands";
 import { findCommands, type SlashCommand } from "./slash";
 import { clickLink, Html } from "./html";
@@ -21,12 +22,14 @@ import {
   isSelected,
   navigate,
   openInSidebar,
+  openPage,
   PaneContext,
   select,
   selection,
   setCollapsedFor,
   setEditing,
   typed,
+  typeIcon,
   workflowFor,
 } from "./state";
 
@@ -77,6 +80,7 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
             if (e.shiftKey) openInSidebar({ kind: "block", page: props.page, block: key() });
             else navigate({ kind: "block", page: props.page, block: key() });
           }}
+          onContextMenu={(e) => openMenu(e, bulletMenu(props.block, props.page, !!props.readonly))}
         >
           <span />
         </span>
@@ -117,6 +121,61 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
   );
 }
 
+/** The block with its children as a Markdown outline, as in its file. */
+function outlineText(b: BlockView, depth = 0): string {
+  const pad = "  ".repeat(depth);
+  const [first, ...rest] = b.content.split("\n");
+  return (
+    `${pad}- ${first}\n` +
+    rest.map((l) => `${pad}  ${l}\n`).join("") +
+    b.properties.map(([k, v]) => `${pad}  ${k}:: ${v}\n`).join("") +
+    b.children.map((c) => outlineText(c, depth + 1)).join("")
+  );
+}
+
+/** Collapses or expands the block and everything in it. */
+function setFoldedTree(b: BlockView, value: boolean) {
+  if (b.children.length) setCollapsedFor(b.key, value);
+  b.children.forEach((c) => setFoldedTree(c, value));
+}
+
+/** Right click on a bullet (Logseq's set). Read-only blocks (backlinks) only open and copy. */
+function bulletMenu(b: BlockView, page: string, readonly: boolean): MenuEntry[] {
+  const at = { kind: "block" as const, page, block: b.key };
+  const wf = workflowFor(b.types);
+  const items: MenuEntry[] = [
+    { label: "Открыть блок", run: () => navigate(at) },
+    { label: "Открыть в правой панели", hint: "Shift+клик", run: () => openInSidebar(at) },
+    "separator",
+    {
+      label: "Скопировать ссылку на блок",
+      run: async () => {
+        const out = await exec({ cmd: "ref_block", block: b.key }, null);
+        if (out?.block_id) await copyText(`((${out.block_id}))`);
+      },
+    },
+    { label: "Скопировать как текст", run: () => copyText(outlineText(b)) },
+  ];
+  if (readonly) return items;
+  items.push({
+    label: "Вырезать",
+    run: async () => {
+      await copyText(outlineText(b));
+      await exec({ cmd: "delete", blocks: [b.key] }, null);
+    },
+  });
+  items.push("separator");
+  if (!splitMarker(b.content, wf)[0] && wf.cycle[0])
+    items.push({ label: "Сделать задачей", hint: wf.cycle[0], run: () => exec({ cmd: "set_content", block: b.key, content: `${wf.cycle[0]} ${b.content}`.trimEnd() }, null) });
+  if (b.children.length)
+    items.push(
+      { label: "Развернуть всё", run: () => setFoldedTree(b, false) },
+      { label: "Свернуть всё", run: () => setFoldedTree(b, true) },
+    );
+  items.push("separator", { label: "Удалить", danger: true, run: () => exec({ cmd: "delete", blocks: [b.key] }, null) });
+  return items.filter((it, i, all) => it !== "separator" || (i > 0 && all[i - 1] !== "separator" && i < all.length - 1));
+}
+
 /** Task status icons by category, as in Logseq (Tabler circle family). */
 function StatusIcon(props: { category: Category }) {
   return (
@@ -155,6 +214,27 @@ function Rendered(props: { block: BlockView; readonly?: boolean }) {
     if (props.readonly) return;
     void exec({ cmd: "set_content", block: props.block.key, content: toggleMarker(props.block.content, wf()) });
   };
+  const setMarker = (word: string | null) => {
+    const rest = parts()[1];
+    const content = word ? (rest ? `${word} ${rest}` : word) : rest;
+    void exec({ cmd: "set_content", block: props.block.key, content }, null);
+  };
+  /** Right click on the status icon: every status of the block's workflow. */
+  const statusMenu = (): MenuEntry[] => [
+    ...wf().values.map((v) => ({
+      label: v.name,
+      hint: CATEGORY_NAMES[markerInfo(v.name, wf()).category],
+      checked: v.name === parts()[0],
+      icon: (
+        <span class={`task status-${markerInfo(v.name, wf()).category}`} style={v.color ? { color: colorOf(v.color) } : undefined}>
+          <StatusIcon category={markerInfo(v.name, wf()).category} />
+        </span>
+      ),
+      run: () => setMarker(v.name),
+    })),
+    "separator",
+    { label: "Убрать статус", run: () => setMarker(null) },
+  ];
   const edit = () => !props.readonly && (select(null), setEditing({ block: props.block.key, caret: props.block.content.length, pane }));
   const onClick = (e: MouseEvent) => {
     if (clickLink(e) || props.readonly) return;
@@ -174,13 +254,14 @@ function Rendered(props: { block: BlockView; readonly?: boolean }) {
             title={`${m()} (${CATEGORY_NAMES[info()!.category]}) — нажмите, чтобы ${info()!.category === "done" ? "вернуть" : "завершить"} (${shortcut("Enter")} — по кругу)`}
             disabled={props.readonly}
             onClick={toggle}
+            onContextMenu={(e) => !props.readonly && openMenu(e, statusMenu())}
           >
             <StatusIcon category={info()!.category} />
           </button>
         )}
       </Show>
       <Show when={props.block.content.trim()} fallback={<span class="empty">&nbsp;</span>}>
-        <Switch fallback={<Html class="md" html={render(parts()[1])} onClick={() => {}} />}>
+        <Switch fallback={<Html class="md" html={render(parts()[1], props.block.types)} onClick={() => {}} />}>
           <Match when={isQuery(props.block.content)}>
             <QueryBlock block={props.block} onEdit={edit} />
           </Match>
@@ -191,6 +272,26 @@ function Rendered(props: { block: BlockView; readonly?: boolean }) {
             <PluginCode block={props.block} onEdit={edit} />
           </Match>
         </Switch>
+      </Show>
+      {/* Types on the right, as in Logseq: their tags are left out of the text above. */}
+      <Show when={props.block.types.length}>
+        <span class="type-chips">
+          <For each={props.block.types}>
+            {(t) => (
+              <a
+                class="type-chip"
+                title={`Тип ${t}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openPage(t);
+                }}
+              >
+                {typeIcon(t) ?? "#"}
+                {t}
+              </a>
+            )}
+          </For>
+        </span>
       </Show>
     </div>
   );
@@ -397,7 +498,9 @@ function Editor(props: { block: BlockView }) {
     }
     if (e.key === "Enter" && !e.shiftKey && !e.altKey && !mod) {
       e.preventDefault();
-      if (!lineToProperty(caret)) void exec({ cmd: "split", block: key, at: caret });
+      // On an empty nested block it goes a level up instead, as in Logseq.
+      if (!text() && ta.closest(".children")) void exec({ cmd: "outdent", block: key }, editing());
+      else if (!lineToProperty(caret)) void exec({ cmd: "split", block: key, at: caret });
     } else if (e.key === "Backspace" && caret === 0 && collapsed) {
       e.preventDefault();
       void exec({ cmd: "join", block: key });

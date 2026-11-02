@@ -513,6 +513,18 @@ export function loadGitStatus(): Promise<GitStatus | null> {
   });
 }
 
+/** Ctrl+S: typing and unsaved changes to disk now; with automatic sync, a sync right away. */
+export async function saveNow() {
+  await flush();
+  try {
+    await api.save();
+  } catch (e) {
+    return setError(String(e));
+  }
+  const s = gitStatus() ?? (await loadGitStatus());
+  if (s?.repo && s.config.mode === "auto") await syncNow();
+}
+
 /** Commit (if auto), fetch, merge, push. Progress also arrives as `git-sync` events. */
 export async function syncNow(): Promise<SyncReport | null> {
   await flush();
