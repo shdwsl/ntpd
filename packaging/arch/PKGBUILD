@@ -1,10 +1,12 @@
 # Builds ntpd from this checkout (the working tree as it is, uncommitted changes included):
-#   cd packaging/arch && makepkg -si
+#   cd packaging/arch && makepkg -sif
+# -f matters: the version comes from HEAD, so with uncommitted changes it repeats, and without
+# -f makepkg installs the package already built under that name instead of building.
 # The version is <workspace version>.r<commits>.g<HEAD>. Cargo builds go to target/makepkg, apart
 # from the usual target/release: makepkg's RUSTFLAGS differ, and sharing one dir would rebuild both.
 
 pkgname=ntpd
-pkgver=0.1.0.r39.ge927481
+pkgver=0.1.0.r40.gb8e33bc
 pkgrel=1
 pkgdesc='Notes in the spirit of Logseq: outliner, typed objects, Lua queries, an ink board, Markdown + git'
 arch=('x86_64' 'aarch64')

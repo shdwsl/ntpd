@@ -2,7 +2,7 @@
   "mcpServers": {
     "ntpd": {
       "command": "ntpd",
-      "args": ["mcp"]
+      "args": ["-g", "${HOME}/Projects/notes", "mcp"]
     }
   }
 }
