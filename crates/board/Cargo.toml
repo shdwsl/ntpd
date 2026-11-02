@@ -2,6 +2,7 @@
 name = "ntpd-board"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 description = "ntpd boards: elements and their JSON Lines file format"
 
 [lib]

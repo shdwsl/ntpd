@@ -2,6 +2,7 @@
 name = "ntpd-ink"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 description = "Stroke geometry for ntpd: smoothing, pressure, outline (port of perfect-freehand 1.2.3)"
 
 [lib]

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=ntpd
+Comment=Notes: outliner, typed objects, a board for thinking with ink
+Comment[ru]=Заметки: outliner, типизированные объекты, доска с рисованием
+Exec=ntpd-app
+Icon=ntpd
+Terminal=false
+Categories=Office;
+Keywords=notes;outliner;markdown;logseq;
+StartupWMClass=ntpd-app

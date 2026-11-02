@@ -2,6 +2,7 @@
 name = "ntpd-syntax"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 description = "ntpd page format: outline Markdown parser and canonical serializer"
 
 [lib]

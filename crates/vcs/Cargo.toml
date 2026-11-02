@@ -2,6 +2,7 @@
 name = "ntpd-vcs"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 description = "ntpd git sync: commits, fetch/merge/push, block-level merge of pages, credentials in the system keyring"
 
 [lib]

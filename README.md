@@ -15,6 +15,7 @@
 `cargo run -p ntpd-cli -- import-logseq ~/logseq/graphs/<имя>/db.sqlite <папка графа>`.
 
 Приложение: `cd apps/app && npm install && npx tauri dev` (граф — папка; можно задать `NTPD_GRAPH=<папка>`).
+Установить на Arch / CachyOS: `cd packaging/arch && makepkg -si` — собирает рабочую копию как есть (вместе с незакоммиченным) в пакет `ntpd`: приложение `ntpd-app` с ярлыком в меню и CLI `ntpd`. Обновить — та же команда; удалить — `sudo pacman -R ntpd`.
 E2E-проверка интерфейса (Linux, нужен `WebKitWebDriver`; у WKWebView на macOS WebDriver нет): `npx tauri build --debug --no-bundle && python3 e2e/editing.py`.
 На macOS (и вообще без сборки приложения) — экран доски в WebKit через Playwright на заглушке ядра: `npx vite --port 1420` и `node e2e/webkit/board.mjs`, `node e2e/webkit/ink.mjs`, `node e2e/webkit/touch.mjs` (тач, пинч и мост к нативному слою Pencil), `graphs.mjs` (новый граф и клонирование), `editor-bar.mjs` (панель над клавиатурой и вставка), `keys.mjs` (нормальный режим, палитра команд, слои раскладки), `plugins.mjs` (доверие, команды и кодовые блоки плагинов; браузер — `npx playwright install webkit`).
 
@@ -25,3 +26,5 @@ iPad: `rustup target add aarch64-apple-ios aarch64-apple-ios-sim && rustup compo
 симулятора, сразу на подключённое устройство: `scripts/ios-device.sh <id из xcrun devicectl list devices>
 <team id>`. Проект Xcode — `src-tauri/gen/apple` (`tauri ios init`; после `xcodegen` вернуть ключи из
 `Info.ios.plist` в `ntpd-app_iOS/Info.plist`). На iPad граф по умолчанию — `Documents/graph` приложения (виден в «Файлах»).
+
+Лицензия — [MIT](LICENSE).

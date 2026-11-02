@@ -2,6 +2,7 @@
 name = "ntpd-schema"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 description = "ntpd types: type and property definitions from page frontmatter, inheritance, objects"
 
 [lib]

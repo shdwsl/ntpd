@@ -2,6 +2,7 @@
 name = "ntpd-api"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 description = "ntpd core facade: commands, views and events over model + index; autosave, file watching"
 
 [lib]

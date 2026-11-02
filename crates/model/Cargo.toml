@@ -2,6 +2,7 @@
 name = "ntpd-model"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 description = "ntpd graph: pages and blocks, operations, transactions, undo, persistence"
 
 [lib]

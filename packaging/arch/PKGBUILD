@@ -1,0 +1,46 @@
+# Builds ntpd from this checkout (the working tree as it is, uncommitted changes included):
+#   cd packaging/arch && makepkg -si
+# The version is <workspace version>.r<commits>.g<HEAD>. Cargo builds go to target/makepkg, apart
+# from the usual target/release: makepkg's RUSTFLAGS differ, and sharing one dir would rebuild both.
+
+pkgname=ntpd
+pkgver=0.1.0.r37.g0c90c32
+pkgrel=1
+pkgdesc='Notes in the spirit of Logseq: outliner, typed objects, Lua queries, an ink board, Markdown + git'
+arch=('x86_64' 'aarch64')
+license=('MIT')
+depends=('webkit2gtk-4.1' 'gtk3' 'libsoup3' 'glib2' 'cairo' 'pango' 'gdk-pixbuf2'
+         'openssl' 'libssh2' 'zlib' 'dbus' 'hicolor-icon-theme')
+makedepends=('cargo' 'nodejs' 'npm' 'git' 'pkgconf')
+# Bundled C (SQLite, Luau, libgit2) as LTO bitcode in static libs doesn't always link with Rust.
+options=('!lto')
+
+_repo=$(realpath "$startdir/../..")
+
+pkgver() {
+  cd "$_repo"
+  local base
+  base=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)
+  printf '%s.r%s.g%s' "$base" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+build() {
+  export CARGO_TARGET_DIR="$_repo/target/makepkg"
+  cd "$_repo/apps/app"
+  npm ci --no-audit --no-fund
+  # `tauri build` (not plain cargo) so the frontend is built and embedded (custom-protocol).
+  npx tauri build --no-bundle -- --locked
+  cargo build --release --locked -p ntpd-cli
+}
+
+package() {
+  local bin="$_repo/target/makepkg/release" icons="$_repo/apps/app/src-tauri/icons"
+  install -Dm755 "$bin/ntpd-app" "$pkgdir/usr/bin/ntpd-app"
+  install -Dm755 "$bin/ntpd" "$pkgdir/usr/bin/ntpd"
+  install -Dm644 "$_repo/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$startdir/dev.ntpd.app.desktop" "$pkgdir/usr/share/applications/dev.ntpd.app.desktop"
+  install -Dm644 "$icons/32x32.png" "$pkgdir/usr/share/icons/hicolor/32x32/apps/ntpd.png"
+  install -Dm644 "$icons/128x128.png" "$pkgdir/usr/share/icons/hicolor/128x128/apps/ntpd.png"
+  install -Dm644 "$icons/128x128@2x.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/ntpd.png"
+  install -Dm644 "$icons/icon.png" "$pkgdir/usr/share/icons/hicolor/512x512/apps/ntpd.png"
+}

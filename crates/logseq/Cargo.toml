@@ -2,6 +2,7 @@
 name = "ntpd-logseq"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 description = "Import from a Logseq DB graph (db.sqlite) into an ntpd graph"
 
 [lib]
