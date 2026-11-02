@@ -258,13 +258,15 @@ fn objects_follow_type_pages() {
         ]
     );
     assert_eq!(page.blocks[0].types, ["Book"]);
-    assert!(page.blocks[1].types.is_empty());
+    // Every tag is a type (Logseq): `idea` has no type page, so nothing declared.
+    assert_eq!(page.blocks[1].types, ["idea"]);
+    assert!(core.schema().get("idea").is_none());
     assert_eq!(
         core.schema().get("book").unwrap().properties[0].key,
         "rating"
     );
 
-    // Making `idea` a type turns tagged blocks into objects right away.
+    // A type page for `idea` gives its objects what it declares right away.
     core.run(EditCmd::CreatePage {
         name: "idea".into(),
     })

@@ -511,12 +511,13 @@ impl Schema {
     /// `ty` is `ancestor` or inherits from it.
     pub fn is_a(&self, ty: &str, ancestor: &str) -> bool {
         let a = ancestor.to_lowercase();
-        self.get(ty).is_some_and(|t| {
+        // A tag without a type page is its own type and extends nothing.
+        self.get(ty).map_or(ty.to_lowercase() == a, |t| {
             t.name.to_lowercase() == a || t.ancestors.iter().any(|x| x.to_lowercase() == a)
         })
     }
 
-    /// Types of a block: its tags (and `tags::`) that are types, in order.
+    /// Types of a block: its tags (and `tags::`), in order.
     pub fn block_types(&self, content: &str, properties: &[(String, String)]) -> Vec<String> {
         let mut names: Vec<String> = ntpd_syntax::refs(content)
             .into_iter()
@@ -531,7 +532,7 @@ impl Schema {
         self.known(names)
     }
 
-    /// Types of a page: frontmatter `tags` that are types.
+    /// Types of a page: its frontmatter `tags`.
     pub fn page_types(&self, frontmatter: Option<&Frontmatter>) -> Vec<String> {
         match frontmatter {
             Some(Frontmatter::Map(m)) => self.known(names_of(m.get("tags"))),
@@ -539,13 +540,14 @@ impl Schema {
         }
     }
 
+    /// Every tag is a type, as in Logseq: one with a type page has its properties, workflow and
+    /// icon (and the page's spelling of the name); any other is a type with nothing declared.
     fn known(&self, names: Vec<String>) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for n in names {
-            if let Some(t) = self.get(&n)
-                && !out.contains(&t.name)
-            {
-                out.push(t.name.clone());
+            let name = self.get(&n).map_or(n, |t| t.name.clone());
+            if !name.is_empty() && !out.iter().any(|o| o.to_lowercase() == name.to_lowercase()) {
+                out.push(name);
             }
         }
         out
