@@ -8,7 +8,7 @@
 
 import { createSignal } from "solid-js";
 import type { BlockKey, EditCmd, Placement } from "./api";
-import { exec, isSelected, rowKey, selectedRoots } from "./state";
+import { exec, isEmptyRow, isSelected, rowKey, selectedRoots } from "./state";
 
 export interface Drop {
   target: BlockKey;
@@ -42,6 +42,7 @@ function dropAt(x: number, y: number, dragged: readonly BlockKey[]): Drop | null
   // Not into a dragged block or its children.
   if (dragged.some((k) => blockEl(k)?.contains(row))) return null;
   const target = rowKey(row);
+  if (isEmptyRow(target)) return null;
   const r = row.getBoundingClientRect();
   if (y < r.top + r.height / 2) return { target, placement: "before" };
   const text = row.querySelector(".content")?.getBoundingClientRect().left ?? r.left;

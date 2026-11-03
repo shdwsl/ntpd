@@ -6,10 +6,13 @@ import { cycleMarker } from "./markdown";
 import { type Command, registerCommands, resetSequence } from "./commands";
 import {
   contentOf,
+  deletePage,
   exec,
   graphRoot,
   isCollapsed,
+  isEmptyRow,
   navigate,
+  route,
   rowKey,
   select,
   selectedRoots,
@@ -20,6 +23,7 @@ import {
   setEditing,
   setLeftOpen,
   setRightOpen,
+  startEmptyRow,
   visibleRows,
 } from "./state";
 import type { BlockKey, EditCmd } from "./api";
@@ -60,9 +64,10 @@ function step(dir: -1 | 1, extend: boolean) {
 function edit(atEnd: boolean) {
   const s = selection();
   if (!s) return;
+  setVisual(false);
+  if (isEmptyRow(s.head)) return startEmptyRow(s.head);
   const len = Number(rowOf(s.head)?.dataset.len ?? 0);
   select(null);
-  setVisual(false);
   setEditing({ block: s.head, caret: atEnd ? len : 0 });
 }
 
@@ -112,6 +117,7 @@ function childOrExpand() {
 function insert(before: boolean) {
   const s = selection()!;
   setVisual(false);
+  if (isEmptyRow(s.head)) return startEmptyRow(s.head);
   select(null);
   void exec({ cmd: before ? "insert_before" : "insert_after", block: s.head, content: "" });
 }
@@ -133,6 +139,10 @@ function clear() {
 const sel = (c: Omit<Command, "context">): Command => ({ ...c, context: "selection" });
 const glob = (c: Omit<Command, "context">): Command => ({ ...c, context: "global" });
 const graphOpen = () => !!graphRoot();
+const pageOnScreen = () => {
+  const r = route();
+  return r.kind === "page" ? r.name : r.kind === "block" ? r.page : null;
+};
 
 // Keys in keymap order are in commands.ts (DEFAULTS.selection, .global).
 registerCommands([
@@ -164,6 +174,7 @@ registerCommands([
   glob({ id: "nav.journals", title: "Журналы", enabled: graphOpen, run: () => navigate({ kind: "journals" }) }),
   glob({ id: "nav.pages", title: "Все страницы", enabled: graphOpen, run: () => navigate({ kind: "pages" }) }),
   glob({ id: "nav.boards", title: "Доски", enabled: graphOpen, run: () => navigate({ kind: "boards" }) }),
+  glob({ id: "page.delete", title: "Удалить эту страницу", enabled: () => !!pageOnScreen(), run: () => void deletePage(pageOnScreen()!) }),
   glob({ id: "ui.toggle-left", title: "Левая панель", run: () => setLeftOpen(!leftOpen()) }),
   glob({ id: "ui.toggle-right", title: "Правая панель", run: () => setRightOpen(!rightOpen()) }),
 ]);

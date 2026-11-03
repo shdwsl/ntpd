@@ -1,23 +1,30 @@
-import { createEffect, createResource, createSignal, For, on, Show } from "solid-js";
+import { createEffect, createResource, createSignal, For, on, Show, useContext } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { api, type BlockKey, type BlockView, type EditCmd, type PageView } from "./api";
 import { Block } from "./Block";
 import { PropsBox, SchemaTable } from "./Props";
 import { splitMarker } from "./markdown";
 import { TypeObjects } from "./Query";
+import { copyText, openMenu } from "./Menu";
+import { shortcut } from "./platform";
 import {
   closeSideItem,
   collapsed,
+  deletePage,
+  emptyRowKey,
   exec,
   navigate,
+  openInSidebar,
   openPage,
   PaneContext,
   refresh,
+  isSelected,
   restoreCollapsed,
   schema,
   saveCollapsed,
   setError,
   setSidePath,
+  startEmptyRow,
   typeIcon,
   sideItems,
   version,
@@ -61,7 +68,6 @@ function usePage(name: () => string) {
 /** A page's outline. Refetched on every change; `reconcile` keeps DOM (and the editor) in place. */
 export function PageBody(props: { name: string }) {
   const page = usePage(() => props.name);
-  const start = () => void exec({ cmd: "append", page: props.name, content: "" });
   return (
     <Show when={page()}>
       {(page) => (
@@ -69,13 +75,31 @@ export function PageBody(props: { name: string }) {
           <PageProps page={page()} />
           <For each={page().blocks}>{(b) => <Block block={b} page={page().name} />}</For>
           <Show when={page().blocks.length === 0}>
-            <div class="placeholder" onClick={start}>
-              Нажмите, чтобы начать писать…
-            </div>
+            <EmptyRow page={page().name} />
           </Show>
         </div>
       )}
     </Show>
+  );
+}
+
+/** A page with no blocks shows one empty row: clicked, or selected and edited from the
+ * keyboard, it becomes the first block. Nothing is written before that. */
+function EmptyRow(props: { page: string }) {
+  const pane = useContext(PaneContext);
+  const key = () => emptyRowKey(props.page);
+  return (
+    <div class="block" data-key={key()}>
+      <div class="row" classList={{ selected: pane === "main" && isSelected(key()) }} data-block={key()} data-page={props.page} data-len={0}>
+        <span class="fold" />
+        <span class="bullet">
+          <span />
+        </span>
+        <div class="content placeholder" onClick={() => startEmptyRow(key())}>
+          Нажмите, чтобы начать писать…
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -178,7 +202,20 @@ export function PageScreen(props: { name: string }) {
       <Show
         when={renaming()}
         fallback={
-          <h1 class="title" title="Нажмите, чтобы переименовать" onClick={() => setRenaming(true)}>
+          <h1
+            class="title"
+            title="Нажмите, чтобы переименовать"
+            onClick={() => setRenaming(true)}
+            onContextMenu={(e) =>
+              openMenu(e, [
+                { label: "Переименовать", run: () => setRenaming(true) },
+                { label: "Открыть справа", run: () => openInSidebar({ kind: "page", name: props.name }) },
+                { label: "Скопировать ссылку", run: () => copyText(`[[${props.name}]]`) },
+                "separator",
+                { label: "Удалить страницу", hint: shortcut("Z") + " — отменить", danger: true, run: () => deletePage(props.name) },
+              ])
+            }
+          >
             {props.name}
           </h1>
         }

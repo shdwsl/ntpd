@@ -823,7 +823,8 @@ table.schema td {
 }
 .placeholder {
   color: var(--fg-faint);
-  padding: 2px 26px;
+  min-height: 24px;
+  line-height: 24px;
   cursor: text;
 }
 
@@ -999,6 +1000,24 @@ table.schema td {
 }
 .result-page {
   font-weight: 600;
+}
+.result:has(> .result-delete) {
+  flex-direction: row;
+  align-items: center;
+}
+.result-delete {
+  margin-left: auto;
+  background: none;
+  border: none;
+  color: var(--fg-faint);
+  cursor: pointer;
+  visibility: hidden;
+}
+.result.sel > .result-delete {
+  visibility: visible;
+}
+.result-delete:hover {
+  color: var(--danger);
 }
 .result-in {
   font-size: 12px;

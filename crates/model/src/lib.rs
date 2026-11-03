@@ -362,9 +362,9 @@ impl Graph {
         self.dirty.iter().copied()
     }
 
-    /// Whether anything (pages, boards) waits to be saved.
+    /// Whether anything (pages, boards, files of deleted ones) waits to be saved.
     pub fn has_unsaved(&self) -> bool {
-        !self.dirty.is_empty() || !self.dirty_boards.is_empty()
+        !self.dirty.is_empty() || !self.dirty_boards.is_empty() || !self.orphaned.is_empty()
     }
 
     pub fn take_changes(&mut self) -> Changes {

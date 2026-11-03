@@ -1,18 +1,21 @@
 import { createResource, createSignal, For, onMount, Show } from "solid-js";
 import { api } from "./api";
-import { navigate, openPage } from "./state";
+import { mod, shortcut } from "./platform";
+import { deletePage, navigate, openPage, version } from "./state";
 
 type Item =
   | { kind: "page"; name: string }
   | { kind: "block"; page: string; snippet: [string, boolean][] }
   | { kind: "element"; board: string; element: string; snippet: [string, boolean][] };
 
-/** `mod+k`: pages by name, then blocks by text, then board elements. */
+/** `mod+k`: pages by name, then blocks by text, then board elements. A page found can be deleted:
+ * × or mod+Backspace, twice (WKWebView shows no confirm()). */
 export function Search(props: { onClose: () => void }) {
   let input!: HTMLInputElement;
   const [query, setQuery] = createSignal("");
   const [sel, setSel] = createSignal(0);
-  const [items] = createResource(query, async (q): Promise<Item[]> => {
+  const [deleting, setDeleting] = createSignal<string | null>(null);
+  const [items] = createResource(() => [query(), version()] as const, async ([q]): Promise<Item[]> => {
     if (!q.trim()) return [];
     const [pages, blocks, elements] = await Promise.all([api.findPages(q, 6), api.search(q, 30), api.searchBoards(q, 10)]);
     setSel(0);
@@ -29,9 +32,21 @@ export function Search(props: { onClose: () => void }) {
     if (it.kind === "element") navigate({ kind: "board", name: it.board, focus: it.element });
     else openPage(it.kind === "page" ? it.name : it.page);
   };
+  const del = (name: string) => {
+    if (deleting() !== name) return setDeleting(name);
+    setDeleting(null);
+    void deletePage(name);
+  };
   const onKeyDown = (e: KeyboardEvent) => {
     const list = items() ?? [];
+    const it = list[sel()];
+    // Any other key takes «Удалить?» back (not the modifier pressed for the second time).
+    if (!["Backspace", "Control", "Meta", "Shift", "Alt"].includes(e.key) || (e.key === "Backspace" && !mod(e))) setDeleting(null);
     if (e.key === "Escape") props.onClose();
+    else if (e.key === "Backspace" && mod(e) && it?.kind === "page") {
+      e.preventDefault();
+      del(it.name);
+    }
     else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       const n = Math.max(list.length, 1);
@@ -59,7 +74,18 @@ export function Search(props: { onClose: () => void }) {
               <div class="result" classList={{ sel: i() === sel() }} onMouseEnter={() => setSel(i())} onClick={() => open(it)}>
                 <Show
                   when={it.kind !== "page" && it}
-                  fallback={<span class="result-page">{(it as { name: string }).name}</span>}
+                  fallback={
+                    <>
+                      <span class="result-page">{(it as { name: string }).name}</span>
+                      <button
+                        class="text-button danger result-delete"
+                        title={`Удалить страницу (${shortcut("⌫")}, дважды)`}
+                        onClick={(e) => (e.stopPropagation(), del((it as { name: string }).name))}
+                      >
+                        {deleting() === (it as { name: string }).name ? "Удалить?" : "×"}
+                      </button>
+                    </>
+                  }
                 >
                   {(b) => (
                     <>

@@ -306,6 +306,7 @@ fn load_edit_save() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "- x\n");
 
     g.transact(vec![Op::DeletePage { page }]).unwrap();
+    assert!(g.has_unsaved(), "a deleted page's file waits for autosave");
     assert_eq!(
         g.save().unwrap().removed,
         [Path::new("pages/Projects/ntpd.md")]
@@ -540,6 +541,20 @@ fn external_changes() {
     );
     assert_eq!(g.page_by_name("projects/b"), None);
     assert_eq!(g.take_changes().removed, ["projects/b"]);
+
+    // A page we deleted isn't brought back by an event about its file before the save.
+    write(root, "pages/c.md", "- c\n");
+    let (Reload::Updated(c), _) = g.reload_file(Path::new("pages/c.md")).unwrap() else {
+        panic!()
+    };
+    g.transact(vec![Op::DeletePage { page: c }]).unwrap();
+    assert_eq!(
+        g.reload_file(Path::new("pages/c.md")).unwrap().0,
+        Reload::Unchanged
+    );
+    assert_eq!(g.page_by_name("c"), None);
+    g.save().unwrap();
+    assert!(!root.join("pages/c.md").exists());
 
     // A page we emptied (and whose file we removed) isn't deleted by the watcher event.
     for k in g.children(a, None).unwrap().to_vec() {

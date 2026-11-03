@@ -19,6 +19,7 @@ import {
   flush,
   hasLocalText,
   isCollapsed,
+  isEmptyRow,
   isSelected,
   navigate,
   openInSidebar,
@@ -28,6 +29,7 @@ import {
   selection,
   setCollapsedFor,
   setEditing,
+  startEmptyRow,
   typed,
   typeIcon,
   workflowFor,
@@ -462,7 +464,10 @@ function Editor(props: { block: BlockView }) {
     const rows = [...(ta.closest(".pane") ?? document).querySelectorAll<HTMLElement>("[data-block]")];
     const i = rows.findIndex((r) => r.dataset.block === String(key));
     const next = rows[i + dir];
-    if (next) setEditing({ block: Number(next.dataset.block), caret: dir < 0 ? Number(next.dataset.len) : 0 });
+    if (!next) return;
+    const k = Number(next.dataset.block);
+    if (isEmptyRow(k)) startEmptyRow(k);
+    else setEditing({ block: k, caret: dir < 0 ? Number(next.dataset.len) : 0 });
   };
 
   const onKeyDown = (e: KeyboardEvent) => {

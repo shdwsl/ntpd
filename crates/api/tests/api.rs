@@ -74,6 +74,13 @@ fn journal_typing_and_autosave() {
     assert_eq!(report.written, [PathBuf::from("journals/2026-10-30.md")]);
     assert_eq!(read(root, "journals/2026-10-30.md"), "- привет 👋\n");
     assert!(!core.has_unsaved());
+
+    // A deleted page's file goes with autosave too.
+    core.run(EditCmd::DeletePage { name: day.clone() }).unwrap();
+    assert!(core.has_unsaved());
+    let report = core.tick(Instant::now() + AUTOSAVE_DELAY).unwrap().unwrap();
+    assert_eq!(report.removed, [PathBuf::from("journals/2026-10-30.md")]);
+    assert!(!root.join("journals/2026-10-30.md").exists());
 }
 
 #[test]

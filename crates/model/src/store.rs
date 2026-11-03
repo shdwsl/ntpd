@@ -254,6 +254,11 @@ impl Graph {
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(e),
         };
+        // A page we deleted: its file is still there until the next save, which removes it.
+        // A late event about it (our own write before, an undo) doesn't bring the page back.
+        if existing.is_none() && text.is_some() && self.orphaned.contains(rel) {
+            return Ok((Reload::Unchanged, warnings));
+        }
         let Some(text) = text else {
             // No page there, or we removed the file ourselves (the page became empty).
             let Some(page) = existing.filter(|p| self.pages[p].file_hash.is_some()) else {

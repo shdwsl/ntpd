@@ -5,6 +5,7 @@
 // so visible pages refetch.
 
 import { createContext, createSignal } from "solid-js";
+import { shortcut } from "./platform";
 import {
   api,
   type BlockKey,
@@ -319,7 +320,24 @@ export function selectedRoots(): BlockKey[] {
       }
       return true;
     })
-    .map(rowKey);
+    .map(rowKey)
+    .filter((k) => !isEmptyRow(k));
+}
+
+/** The row of a page with no blocks yet: selectable like a block, it starts the page when
+ * edited. Its key is negative, so it is never a block's. */
+const emptyRows = new Map<string, BlockKey>();
+export function emptyRowKey(page: string): BlockKey {
+  const k = page.toLowerCase();
+  return emptyRows.get(k) ?? emptyRows.set(k, -(emptyRows.size + 1)).get(k)!;
+}
+export const isEmptyRow = (k: BlockKey) => k < 0;
+
+/** Starts the empty row's page with a block, being edited. */
+export function startEmptyRow(k: BlockKey) {
+  const page = document.querySelector<HTMLElement>(`[data-block="${k}"]`)?.dataset.page;
+  select(null);
+  if (page) void exec({ cmd: "append", page, content: "" });
 }
 
 // --- collapsed blocks (UI state: kept per graph in localStorage, not in files) ---
@@ -420,6 +438,24 @@ export function exec(cmd: EditCmd | "undo" | "redo", keep?: Editing | null): Pro
       return null;
     }
   });
+}
+
+/** Deletes a page (one undo step): it leaves the recent list and the right sidebar, and if
+ * it's on screen, the journals come instead. */
+export async function deletePage(name: string) {
+  if (!(await api.page(name)).exists) return setNotice(`Страницы «${name}» нет`);
+  if (!(await exec({ cmd: "delete_page", name }))) return;
+  const same = (n: string) => n.toLowerCase() === name.toLowerCase();
+  setRecent(recent().filter((n) => !same(n)));
+  try {
+    localStorage.setItem(recentKey(), JSON.stringify(recent()));
+  } catch {
+    // Not critical.
+  }
+  setSideItems(sideItems().filter((i) => !same(i.kind === "page" ? i.name : i.page)));
+  const r = route();
+  if ((r.kind === "page" && same(r.name)) || (r.kind === "block" && same(r.page))) navigate({ kind: "journals" });
+  setNotice(`Страница «${name}» удалена. Отменить — ${shortcut("Z")}`);
 }
 
 /** Runs a plugin's command (after saving what was typed); its edits are one undo step. */
