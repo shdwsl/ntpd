@@ -309,8 +309,8 @@ interface Suggestion {
 }
 
 interface Autocomplete {
-  kind: "page" | "block" | "slash";
-  /** Offset of `[[`, `((` or `/`. */
+  kind: "page" | "block" | "tag" | "slash";
+  /** Offset of `[[`, `((`, `#` or `/`. */
   start: number;
   items: Suggestion[];
   sel: number;
@@ -319,6 +319,14 @@ interface Autocomplete {
 /** What the core keeps of typed text (`normalize_content`, without closing fences): no
  * trailing whitespace on lines, no trailing blank lines. */
 const normalized = (s: string) => s.replace(/[^\S\n]+$/gm, "").replace(/\n+$/, "");
+
+/** A tag's body, as the core reads it (`tag_len`): up to whitespace or word-ending punctuation. */
+const TAG_CHARS = "[^\\s,;!?\"'()[\\]{}<>`]*";
+const TAG_TYPED = new RegExp(`(?:^|\\s)#(${TAG_CHARS})$`);
+const TAG_REST = new RegExp(`^${TAG_CHARS}`);
+/** `#name`, or `#[[name]]` when the name wouldn't read back whole. */
+const tagRef = (name: string) =>
+  new RegExp(`^${TAG_CHARS}$`).test(name) && !/[.:]$/.test(name) ? `#${name}` : `#[[${name}]]`;
 
 function Editor(props: { block: BlockView }) {
   let ta!: HTMLTextAreaElement;
@@ -385,12 +393,17 @@ function Editor(props: { block: BlockView }) {
     }
     const page = /\[\[([^[\]\n]*)$/.exec(before);
     const block = /\(\(([^()\n]*)$/.exec(before);
-    const m = page ?? block;
+    const tag = page || block ? null : TAG_TYPED.exec(before);
+    const m = page ?? block ?? tag;
     if (!m) return setAc(null);
     const req = ++acRequest;
     const query = m[1].trim();
     let items: Suggestion[];
-    if (page) {
+    if (tag) {
+      const found = await api.findTags(query, 8);
+      const names = query && !found.some((n) => n.toLowerCase() === query.toLowerCase()) ? [...found, query] : found;
+      items = names.map((label) => ({ label }));
+    } else if (page) {
       const found = await api.findPages(query, 8);
       const names = query && !found.some((n) => n.toLowerCase() === query.toLowerCase()) ? [...found, query] : found;
       items = names.map((label) => ({ label }));
@@ -402,7 +415,9 @@ function Editor(props: { block: BlockView }) {
         .map((r) => ({ label: r.snippet.map(([t]) => t).join("").split("\n")[0], detail: r.page, block: r.block }));
     }
     if (req !== acRequest) return;
-    setAc(items.length ? { kind: page ? "page" : "block", start: m.index, items, sel: 0 } : null);
+    const kind = tag ? "tag" : page ? "page" : "block";
+    const start = tag ? before.length - m[1].length - 1 : m.index;
+    setAc(items.length ? { kind, start, items, sel: 0 } : null);
   };
 
   const choose = async (item: Suggestion) => {
@@ -415,6 +430,14 @@ function Editor(props: { block: BlockView }) {
       change(r.text, r.caret, r.selEnd);
       return;
     }
+    const v = ta.value;
+    if (a.kind === "tag") {
+      // The rest of the word goes; a space follows, as typing would go on after it.
+      const after = v.slice(caret).replace(TAG_REST, "");
+      const ref = tagRef(item.label) + (/^\s/.test(after) ? "" : " ");
+      change(v.slice(0, a.start) + ref + after, a.start + ref.length);
+      return;
+    }
     let ref = `[[${item.label}]]`;
     if (a.kind === "block") {
       // The block gets an id if it has none.
@@ -422,7 +445,6 @@ function Editor(props: { block: BlockView }) {
       if (!out?.block_id) return;
       ref = `((${out.block_id}))`;
     }
-    const v = ta.value;
     const close = a.kind === "page" ? /^[^[\]\n]*\]\]/ : /^[^()\n]*\)\)/;
     const after = v.slice(caret).replace(close, "");
     change(v.slice(0, a.start) + ref + after, a.start + ref.length);

@@ -248,6 +248,29 @@ impl Index {
         let rows = stmt.query_map(params![like, q, limit as i64], |r| r.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
+
+    /// For `#` autocomplete: as [`Self::find_pages`], without journals, plus names that are
+    /// only referenced (a tag needn't have a page), lowercased as the refs keep them.
+    pub fn find_tags(&self, query: &str, limit: usize) -> Result<Vec<String>> {
+        let q = name_key(query);
+        let like = format!(
+            "%{}%",
+            q.replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_")
+        );
+        let mut stmt = self.db.prepare(
+            "SELECT name FROM (
+                 SELECT name, name_key FROM pages WHERE kind = 'page'
+                 UNION
+                 SELECT target, target FROM refs WHERE kind IN ('page', 'tag')
+                 AND target NOT IN (SELECT name_key FROM pages)
+             ) WHERE name_key LIKE ?1 ESCAPE '\\'
+             ORDER BY instr(name_key, ?2) != 1, length(name_key), name_key LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![like, q, limit as i64], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
 }
 
 fn index_page(tx: &rusqlite::Transaction, g: &Graph, key: PageKey) -> Result<()> {

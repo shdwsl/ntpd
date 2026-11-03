@@ -405,6 +405,7 @@ export const api = {
   blockById: (id: string) => invoke<[string, BlockView] | null>("block_by_id", { id }),
   search: (query: string, limit = 30) => invoke<SearchResult[]>("search", { query, limit }),
   findPages: (query: string, limit = 10) => invoke<string[]>("find_pages", { query, limit }),
+  findTags: (query: string, limit = 10) => invoke<string[]>("find_tags", { query, limit }),
   edit: (cmd: EditCmd) => invoke<Outcome>("edit", { cmd }),
   undo: () => invoke<Outcome>("undo"),
   redo: () => invoke<Outcome>("redo"),

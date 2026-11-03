@@ -325,6 +325,11 @@ async fn find_pages(state: State<'_, App>, query: String, limit: usize) -> Res<V
 }
 
 #[tauri::command]
+async fn find_tags(state: State<'_, App>, query: String, limit: usize) -> Res<Vec<String>> {
+    state.with(|c| c.find_tags(&query, limit))
+}
+
+#[tauri::command]
 async fn edit(state: State<'_, App>, cmd: EditCmd) -> Res<Outcome> {
     state.with(|c| c.run(cmd))
 }
@@ -463,6 +468,7 @@ pub fn run() {
             block_by_id,
             search,
             find_pages,
+            find_tags,
             edit,
             undo,
             redo,

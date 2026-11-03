@@ -904,6 +904,10 @@ impl Core {
         Ok(self.index.find_pages(query, limit)?)
     }
 
+    pub fn find_tags(&self, query: &str, limit: usize) -> Result<Vec<String>> {
+        Ok(self.index.find_tags(query, limit)?)
+    }
+
     pub fn missing_pages(&self) -> Result<Vec<String>> {
         Ok(self.index.missing_pages()?)
     }

@@ -75,6 +75,12 @@ fn queries() {
     assert_eq!(idx.find_pages("e", 10).unwrap(), ["Dune", "Frank Herbert"]);
     assert_eq!(idx.find_pages("2026", 10).unwrap(), ["2026-10-30"]);
     assert_eq!(idx.find_pages("%", 10).unwrap(), Vec::<String>::new());
+
+    assert_eq!(idx.find_tags("s", 10).unwrap(), ["sf"]);
+    assert_eq!(
+        idx.find_tags("", 10).unwrap(),
+        ["sf", "Dune", "Frank Herbert"]
+    );
 }
 
 #[test]

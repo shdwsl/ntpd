@@ -62,8 +62,16 @@ try:
     check("trailing space survives a pause", s.js("return document.activeElement.value") == "первыйвторой [[ntpd]] ", s.js("return document.activeElement.value"))
     check("caret stays after the space", s.js("return document.activeElement.selectionStart") == 22, s.js("return document.activeElement.selectionStart"))
     s.keys(BS); time.sleep(0.2)
-    s.keys(ESC); time.sleep(1.6)
-    check("saved with the ref", "- первыйвторой [[ntpd]]\n" in day.read_text(), day.read_text())
+    # # autocomplete: tags too, also one without a page.
+    s.keys(" #ru"); time.sleep(0.5)
+    items = s.js("return [...document.querySelectorAll('.popup .item')].map(e=>e.innerText)")
+    check("autocomplete suggests tags", "rust" in items, items)
+    s.keys(ENTER); time.sleep(0.3)
+    check("choosing inserts the tag and a space", s.js("return document.activeElement.value") == "первыйвторой [[ntpd]] #rust ", s.js("return document.activeElement.value"))
+    s.keys(BS); time.sleep(0.5)
+    check("back in the tag, it suggests again", s.js("return document.querySelectorAll('.popup .item').length") > 0)
+    s.keys(ESC); time.sleep(0.2); s.keys(ESC); time.sleep(1.6)
+    check("saved with the ref", "- первыйвторой [[ntpd]] #rust\n" in day.read_text(), day.read_text())
     # 6. Follow the ref, see backlinks.
     s.click(s.find(".journal:nth-child(2) a.ref")[0]); s.wait(".page h1.title"); time.sleep(0.5)
     check("ref opens the page", s.js("return document.querySelector('h1.title').innerText") == "ntpd")
