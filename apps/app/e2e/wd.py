@@ -3,6 +3,8 @@
 The app runs with its own config, data and cache folders for the whole test run (shared by
 restarts within it), so tests don't show up among your graphs or become the last one opened.
 Those folders and the test graphs (temp folders) are removed at exit; NTPD_E2E_KEEP=1 keeps them.
+The window goes to a compositor of its own that draws nowhere (kwin_wayland --virtual, or Xvfb),
+so it doesn't show up on screen; NTPD_E2E_SHOW=1 (or neither installed) shows it.
 """
 import atexit, base64, json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 
@@ -21,9 +23,37 @@ def req(method, path, body=None):
 
 HOME = tempfile.mkdtemp(prefix="ntpd-e2e-home-")
 GRAPHS = set()
+SCREEN = None
+
+def _screen():
+    """Display variables for an off-screen compositor, started once for the run; {} to show."""
+    global SCREEN
+    if SCREEN is not None or os.environ.get("NTPD_E2E_SHOW"):
+        return SCREEN[1] if SCREEN else {}
+    name = f"ntpd-e2e-{os.getpid()}"
+    if shutil.which("kwin_wayland"):
+        cmd = ["kwin_wayland", "--virtual", "--no-lockscreen", "--socket", name, "--width", "1280", "--height", "900"]
+        sock = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), name)
+        env = {"WAYLAND_DISPLAY": name, "GDK_BACKEND": "wayland", "DISPLAY": ""}
+    elif shutil.which("Xvfb"):
+        n = 90 + os.getpid() % 100
+        cmd = ["Xvfb", f":{n}", "-screen", "0", "1280x900x24", "-nolisten", "tcp"]
+        sock = f"/tmp/.X11-unix/X{n}"
+        env = {"DISPLAY": f":{n}", "GDK_BACKEND": "x11", "WAYLAND_DISPLAY": ""}
+    else:
+        SCREEN = (None, {})
+        return {}
+    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(50):
+        if os.path.exists(sock): break
+        time.sleep(0.1)
+    SCREEN = (proc, env)
+    return env
 
 @atexit.register
 def _clean():
+    if SCREEN and SCREEN[0]:
+        SCREEN[0].terminate()
     if os.environ.get("NTPD_E2E_KEEP"):
         return print(f"kept: {HOME} {' '.join(sorted(GRAPHS))}")
     tmp = os.path.realpath(tempfile.gettempdir())
@@ -35,7 +65,7 @@ class Session:
     def __init__(self, graph):
         GRAPHS.add(graph)
         xdg = {f"XDG_{k}_HOME": os.path.join(HOME, k.lower()) for k in ("CONFIG", "DATA", "CACHE")}
-        env = dict(os.environ, TAURI_WEBVIEW_AUTOMATION="true", NTPD_GRAPH=graph, **xdg)
+        env = dict(os.environ, TAURI_WEBVIEW_AUTOMATION="true", NTPD_GRAPH=graph, **xdg, **_screen())
         self.driver = subprocess.Popen(["WebKitWebDriver", f"--port={PORT}"], env=env,
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(50):
