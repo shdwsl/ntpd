@@ -76,7 +76,11 @@ fn scan_line<'a>(line: &'a str, offset: usize, out: &mut Vec<Ref<'a>>) {
                     i = end;
                     continue;
                 }
-                let len = tag_len(&line[i + 1..]);
+                // `## Heading` isn't a tag named `#`.
+                let len = match line[i + 1..].starts_with('#') {
+                    true => 0,
+                    false => tag_len(&line[i + 1..]),
+                };
                 if len > 0 {
                     let end = i + 1 + len;
                     out.push(Ref {
@@ -133,6 +137,19 @@ fn skip_code_span(line: &str, i: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn heading_marks_are_not_tags() {
+        let tags = |s: &str| {
+            super::super::refs(s)
+                .into_iter()
+                .map(|r| r.target.to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert!(tags("## Heading").is_empty());
+        assert!(tags("###### Heading").is_empty());
+        assert_eq!(tags("## Heading #tag"), ["tag"]);
+    }
+
     use super::*;
 
     fn targets(text: &str) -> Vec<(RefKind, &str)> {

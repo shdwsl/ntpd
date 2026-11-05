@@ -377,6 +377,8 @@ export type SyncEvent = { state: "running" } | { state: "done"; report: SyncRepo
 
 export const api = {
   query: (block: BlockKey) => invoke<QueryView>("query", { block }),
+  /** The system's print dialog for what's on screen (styles.css `@media print`). */
+  print: () => invoke<void>("print_page"),
   openGraph: (path: string | null) => invoke<GraphInfo | null>("open_graph", { path }),
   pages: () => invoke<PageSummary[]>("pages"),
   page: (name: string) => invoke<PageView>("page", { name }),

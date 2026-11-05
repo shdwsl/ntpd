@@ -391,6 +391,13 @@ async fn system_appearance() -> appearance::Appearance {
     appearance::current()
 }
 
+/// `window.print()` does nothing in WKWebView, so through the webview. Async: the dialog is modal
+/// and runs on the main thread, the call shouldn't wait for it.
+#[tauri::command]
+async fn print_page(window: tauri::WebviewWindow) -> Res<()> {
+    window.print().map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -428,6 +435,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             system_appearance,
+            print_page,
             open_graph,
             recent_graphs,
             graph_location,

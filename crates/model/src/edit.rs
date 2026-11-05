@@ -319,6 +319,20 @@ pub fn join_with_previous(g: &Graph, block: BlockKey) -> Result<Edit> {
     Ok(Edit::new(ops, Some((target, t.content.len()))))
 }
 
+/// Markdown that means what it does only at the start of a line.
+fn starts_a_line(content: &str) -> bool {
+    let word = content.split_whitespace().next().unwrap_or("");
+    (!word.is_empty() && word.bytes().all(|b| b == b'#'))
+        || ["```", "~~~", ">", "|"]
+            .iter()
+            .any(|s| content.starts_with(s))
+}
+
+/// Text added to it would land on the fence's closing line, or before the block's children.
+fn closes_its_line(t: &Tree) -> bool {
+    !t.children.is_empty() || t.content.ends_with("```") || t.content.ends_with("~~~")
+}
+
 fn is_ancestor(g: &Graph, ancestor: BlockKey, mut b: BlockKey) -> bool {
     while let Some(p) = g.block(b).and_then(|x| x.parent) {
         if p == ancestor {
@@ -332,14 +346,29 @@ fn is_ancestor(g: &Graph, ancestor: BlockKey, mut b: BlockKey) -> bool {
 /// Pasting several blocks into `block` with `[at, end)` selected (bytes): the text before the
 /// selection gets the first block's content (its children become the block's first children),
 /// the rest follow as siblings, and the text after the selection ends the last one. One block
-/// without children is plain text in place.
-pub fn paste(g: &Graph, block: BlockKey, at: usize, end: usize, trees: Vec<Tree>) -> Result<Edit> {
+/// without children is plain text in place. Text around blocks that can't share a line with it
+/// (a heading, code, a table) stays in a block of its own.
+pub fn paste(
+    g: &Graph,
+    block: BlockKey,
+    at: usize,
+    end: usize,
+    mut trees: Vec<Tree>,
+) -> Result<Edit> {
     let b = g.block(block).ok_or(Error::NoBlock(block))?;
     let content = &b.content;
     if end < at || !content.is_char_boundary(at) || !content.is_char_boundary(end) {
         return Err(Error::BadIndex(end));
     }
     let (before, after) = (&content[..at], &content[end..]);
+    if trees.len() > 1 || trees.first().is_some_and(|t| !t.children.is_empty()) {
+        if !before.trim().is_empty() && starts_a_line(&trees[0].content) {
+            trees.insert(0, Tree::leaf(g.new_block_key(), ""));
+        }
+        if !after.trim().is_empty() && trees.last().is_some_and(closes_its_line) {
+            trees.push(Tree::leaf(g.new_block_key(), ""));
+        }
+    }
     let mut trees = trees.into_iter();
     let Some(first) = trees.next() else {
         return Ok(Edit::new(vec![], Some((block, at))));

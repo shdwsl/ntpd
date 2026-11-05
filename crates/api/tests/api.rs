@@ -559,6 +559,99 @@ fn git_sync_merges_and_conflicts_are_resolved_in_one_step() {
 }
 
 #[test]
+fn pasted_markdown_keeps_its_structure() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "pages/P.md", "- \n");
+    let (mut core, _) = Core::open(root).unwrap();
+    let block = core.page("P").unwrap().blocks[0].key;
+    core.run(EditCmd::Paste {
+        block,
+        at: 0,
+        end: None,
+        text: "# Doc\n\nIntro.\n\n```\na\n\nb\n```\n\n- [ ] x\n".into(),
+    })
+    .unwrap();
+    core.save().unwrap();
+    assert_eq!(
+        read(root, "pages/P.md"),
+        "- # Doc\n  - Intro.\n  -\n    ```\n    a\n\n    b\n    ```\n  - TODO x\n"
+    );
+    core.undo().unwrap();
+
+    // In the middle of a text: a heading doesn't go on after it, and the tail stays out of the
+    // code. A frontmatter has no page to go to, it stays as code.
+    write(root, "pages/Q.md", "- before after\n");
+    let (mut core, _) = Core::open(root).unwrap();
+    let block = core.page("Q").unwrap().blocks[0].key;
+    core.run(EditCmd::Paste {
+        block,
+        at: 7,
+        end: None,
+        text: "# H\n\n```\ncode\n```".into(),
+    })
+    .unwrap();
+    core.save().unwrap();
+    assert_eq!(
+        read(root, "pages/Q.md"),
+        "- before\n- # H\n  -\n    ```\n    code\n    ```\n- after\n"
+    );
+    core.run(EditCmd::AddText {
+        page: "Q".into(),
+        under: None,
+        text: "---\na: 1\n---\n- x\n".into(),
+    })
+    .unwrap();
+    core.save().unwrap();
+    assert!(read(root, "pages/Q.md").ends_with("-\n  ```yaml\n  a: 1\n  ```\n- x\n"));
+}
+
+#[test]
+fn text_added_to_a_page_or_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "pages/P.md", "- a\n  - b\n");
+    let (mut core, _) = Core::open(root).unwrap();
+    let a = core.page("P").unwrap().blocks[0].key;
+    core.run(EditCmd::AddText {
+        page: "P".into(),
+        under: Some(a),
+        text: "- c\n  - d\n- e".into(),
+    })
+    .unwrap();
+    core.run(EditCmd::AddText {
+        page: "P".into(),
+        under: None,
+        text: "- f".into(),
+    })
+    .unwrap();
+    core.save().unwrap();
+    assert_eq!(
+        read(root, "pages/P.md"),
+        "- a\n  - b\n  - c\n    - d\n  - e\n- f\n"
+    );
+    core.undo().unwrap();
+    core.save().unwrap();
+    assert_eq!(
+        read(root, "pages/P.md"),
+        "- a\n  - b\n  - c\n    - d\n  - e\n"
+    );
+
+    // A new page takes the frontmatter.
+    core.run(EditCmd::AddText {
+        page: "New".into(),
+        under: None,
+        text: "---\ntags: [x]\n---\n# H\ntext\n".into(),
+    })
+    .unwrap();
+    core.save().unwrap();
+    assert_eq!(
+        read(root, "pages/New.md"),
+        "---\ntags:\n- x\n---\n- # H\n  - text\n"
+    );
+}
+
+#[test]
 fn pasted_outline_becomes_blocks() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

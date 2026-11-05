@@ -211,6 +211,7 @@ export function PageScreen(props: { name: string }) {
                 { label: "Переименовать", run: () => setRenaming(true) },
                 { label: "Открыть справа", run: () => openInSidebar({ kind: "page", name: props.name }) },
                 { label: "Скопировать ссылку", run: () => copyText(`[[${props.name}]]`) },
+                { label: "Напечатать", run: () => api.print() },
                 "separator",
                 { label: "Удалить страницу", hint: shortcut("Z") + " — отменить", danger: true, run: () => deletePage(props.name) },
               ])

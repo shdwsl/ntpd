@@ -24,11 +24,13 @@
 
 mod inline;
 mod lines;
+mod markdown;
 mod parse;
 mod write;
 
 pub use inline::{Ref, RefKind, refs};
 pub use lines::{is_property_key, normalize_content};
+pub use markdown::from_markdown;
 pub use parse::{Parsed, Warning, WarningKind, parse};
 pub use serde_yaml_ng::{Mapping, Value};
 pub use write::serialize;

@@ -2404,3 +2404,74 @@ main.board-pane {
   text-align: center;
   color: var(--fg-muted);
 }
+
+/* Tables in block text. */
+.rendered table {
+  border-collapse: collapse;
+  margin: 4px 0;
+}
+.rendered th,
+.rendered td {
+  border: 1px solid var(--line);
+  padding: 4px 10px;
+  text-align: left;
+}
+.rendered th {
+  background: var(--bg-secondary);
+}
+
+/* Paper: the page alone, in the light theme whatever the system's, flowing over sheets. */
+@media print {
+  :root,
+  :root[data-theme],
+  :root:not([data-theme="light"]) {
+    --bg: #ffffff;
+    --bg-secondary: #f4f4f5;
+    --bg-code: #f4f4f5;
+    --fg: #000000;
+    --fg-muted: #525252;
+    --fg-faint: #737373;
+    --line: #d4d4d4;
+    --guide: #d4d4d4;
+    --bullet: #525252;
+    --bullet-ring: transparent;
+    --link: #000000;
+    color-scheme: light;
+  }
+  html,
+  body,
+  #root,
+  .app,
+  .main-col,
+  .pane {
+    display: block;
+    height: auto;
+    overflow: visible;
+  }
+  .pane {
+    padding: 0;
+  }
+  .row.selected {
+    background: none;
+  }
+  .fold,
+  .sidebar,
+  .right-sidebar,
+  .header,
+  .toast,
+  .context-menu,
+  .menu-backdrop {
+    display: none !important;
+  }
+  .row,
+  pre,
+  table,
+  img {
+    break-inside: avoid;
+  }
+  h1,
+  h2,
+  h3 {
+    break-after: avoid;
+  }
+}

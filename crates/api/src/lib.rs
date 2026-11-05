@@ -81,6 +81,13 @@ pub enum EditCmd {
         page: String,
         content: String,
     },
+    /// Markdown or an outline as blocks (see [`ntpd_syntax::from_markdown`]): at the end of
+    /// `page`, created if needed with the text's frontmatter, or the last under the block `under`.
+    AddText {
+        page: String,
+        under: Option<BlockKey>,
+        text: String,
+    },
     InsertAfter {
         block: BlockKey,
         content: String,
@@ -986,6 +993,7 @@ impl Core {
                     e
                 }
             },
+            EditCmd::AddText { page, under, text } => add_text(g, &page, under, &text)?,
             EditCmd::InsertAfter { block, content } => edit::insert_after(g, block, &content)?,
             EditCmd::InsertBefore { block, content } => edit::insert_before(g, block, &content)?,
             EditCmd::Paste {
@@ -1366,56 +1374,71 @@ pub(crate) fn kind_for(name: &str) -> PageKind {
     }
 }
 
-/// Text as blocks: an outline (`- `, `* ` or `+ ` lists, indented by spaces or tabs) as written,
-/// other text one block per paragraph. For pasting and for board cards saved as pages.
-pub(crate) fn text_blocks(g: &Graph, text: &str) -> Vec<ntpd_model::Tree> {
-    fn tree(g: &Graph, b: ntpd_syntax::Block) -> ntpd_model::Tree {
-        ntpd_model::Tree {
-            key: g.new_block_key(),
-            // Ids could clash with blocks elsewhere; references come later anyway.
-            id: None,
-            content: b.content,
-            properties: b.properties,
-            children: b.children.into_iter().map(|c| tree(g, c)).collect(),
-        }
+/// Text as blocks (see [`ntpd_syntax::from_markdown`]), for pasting and for board cards saved as
+/// pages. A frontmatter has no page to go to here, so it stays as a code block.
+pub(crate) fn text_blocks(g: &Graph, text: &str) -> Vec<Tree> {
+    let mut page = ntpd_syntax::from_markdown(text);
+    if let Some(fm) = page.frontmatter.take() {
+        let yaml = ntpd_syntax::serialize(&ntpd_syntax::Page {
+            frontmatter: Some(fm),
+            blocks: vec![],
+        });
+        let yaml = yaml.trim().trim_matches('-').trim();
+        page.blocks.insert(
+            0,
+            ntpd_syntax::Block {
+                content: format!("```yaml\n{yaml}\n```"),
+                ..Default::default()
+            },
+        );
     }
-    let text = text.replace("\r\n", "\n").replace('\t', "  ");
-    let lines: Vec<&str> = text.lines().collect();
-    let indent = lines
-        .iter()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| l.len() - l.trim_start().len())
-        .min()
-        .unwrap_or(0);
-    let lines: Vec<String> = lines
-        .iter()
-        .map(|l| {
-            let l = l.get(indent..).unwrap_or("").trim_end();
-            let body = l.trim_start();
-            match body.strip_prefix("* ").or_else(|| body.strip_prefix("+ ")) {
-                Some(rest) => format!("{}- {rest}", &l[..l.len() - body.len()]),
-                None => l.to_owned(),
-            }
+    page.blocks.into_iter().map(|b| tree(g, b)).collect()
+}
+
+fn tree(g: &Graph, b: ntpd_syntax::Block) -> Tree {
+    Tree {
+        key: g.new_block_key(),
+        // Ids could clash with blocks elsewhere; references come later anyway.
+        id: None,
+        content: b.content,
+        properties: b.properties,
+        children: b.children.into_iter().map(|c| tree(g, c)).collect(),
+    }
+}
+
+fn add_text(g: &Graph, page: &str, under: Option<BlockKey>, text: &str) -> Result<edit::Edit> {
+    let target = match under {
+        Some(b) => Some(g.block(b).ok_or(ntpd_model::Error::NoBlock(b))?.page),
+        None => g.page_by_name(page),
+    };
+    let Some(target) = target else {
+        let md = ntpd_syntax::from_markdown(text);
+        let (_, mut e) = edit::create_page(g, page, kind_for(page))?;
+        if let Some(Op::CreatePage {
+            blocks,
+            frontmatter,
+            ..
+        }) = e.ops.first_mut()
+        {
+            *blocks = md.blocks.into_iter().map(|b| tree(g, b)).collect();
+            *frontmatter = md.frontmatter;
+        }
+        return Ok(e);
+    };
+    let index = g.children(target, under)?.len();
+    let ops = text_blocks(g, text)
+        .into_iter()
+        .enumerate()
+        .map(|(i, tree)| Op::InsertBlock {
+            at: Position {
+                page: target,
+                parent: under,
+                index: index + i,
+            },
+            tree,
         })
         .collect();
-    let body = lines.join("\n");
-    let body = body.trim_matches('\n');
-    if body.trim().is_empty() {
-        return vec![];
-    }
-    if body.starts_with("- ") {
-        return ntpd_syntax::parse(body)
-            .page
-            .blocks
-            .into_iter()
-            .map(|b| tree(g, b))
-            .collect();
-    }
-    body.split("\n\n")
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .map(|p| ntpd_model::Tree::leaf(g.new_block_key(), p))
-        .collect()
+    Ok(edit::Edit { ops, focus: None })
 }
 
 pub(crate) fn utf16_to_byte(s: &str, units: usize) -> usize {

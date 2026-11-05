@@ -103,6 +103,7 @@
     return out();
   }
   const handlers = {
+    print_page: () => { log.push({ cmd: "print_page" }); },
     open_graph: () => ({ root: "/tmp/graph", warnings: [] }),
     system_appearance: () => ({ dark: null, accent: null }),
     pages: () => [],

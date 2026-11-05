@@ -87,6 +87,12 @@ const keys = async (page, ...ks) => {
   await page.waitForSelector("[data-block]");
   check((await visible(page)).length === 5, "g j — back to the journals");
   await page.screenshot({ path: `${outDir}/keys.png` });
+
+  // Printing is in the palette (what goes on paper: e2e/print.py).
+  await keys(page, "Meta+Shift+P");
+  await page.keyboard.type("напечатать");
+  await keys(page, "Enter");
+  check((await last(page))?.cmd === "print_page", "the palette prints");
   check(errors.length === 0, "no errors in the page" + (errors.length ? ": " + errors.join(" | ") : ""));
   await page.close();
 }

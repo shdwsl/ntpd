@@ -26,7 +26,7 @@ import {
   startEmptyRow,
   visibleRows,
 } from "./state";
-import type { BlockKey, EditCmd } from "./api";
+import { api, type BlockKey, type EditCmd } from "./api";
 
 /** `v`: j/k extend the selection instead of moving it. */
 const [visual, setVisual] = createSignal(false);
@@ -175,6 +175,7 @@ registerCommands([
   glob({ id: "nav.pages", title: "Все страницы", enabled: graphOpen, run: () => navigate({ kind: "pages" }) }),
   glob({ id: "nav.boards", title: "Доски", enabled: graphOpen, run: () => navigate({ kind: "boards" }) }),
   glob({ id: "page.delete", title: "Удалить эту страницу", enabled: () => !!pageOnScreen(), run: () => void deletePage(pageOnScreen()!) }),
+  glob({ id: "page.print", title: "Напечатать", enabled: () => !!pageOnScreen() || route().kind === "journals", run: () => api.print() }),
   glob({ id: "ui.toggle-left", title: "Левая панель", run: () => setLeftOpen(!leftOpen()) }),
   glob({ id: "ui.toggle-right", title: "Правая панель", run: () => setRightOpen(!rightOpen()) }),
 ]);

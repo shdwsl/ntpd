@@ -115,6 +115,60 @@ pub fn set_status(
     Ok(())
 }
 
+/// A page's blocks in order, each with its address and own text (no children).
+pub fn blocks(core: &Core, page: &str) -> Res<Vec<Listed>> {
+    let g = core.graph();
+    let key = g
+        .page_by_name(page)
+        .ok_or_else(|| format!("no page {page:?}"))?;
+    g.blocks_in_order(key)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|k| {
+            Ok(Listed {
+                at: address(core, k)?,
+                text: g.block(k).ok_or("block is gone")?.content.clone(),
+            })
+        })
+        .collect()
+}
+
+#[derive(Debug, Serialize)]
+pub struct Listed {
+    #[serde(flatten)]
+    pub at: Address,
+    pub text: String,
+}
+
+/// Markdown or an outline as blocks: under the block at `under`, or at the end of `page`
+/// (created if there's none).
+pub fn add_blocks(core: &mut Core, page: &str, under: Option<&Address>, text: &str) -> Res {
+    if text.trim().is_empty() {
+        return Err("`content` is empty".into());
+    }
+    let under = under.map(|at| resolve(core, at)).transpose()?;
+    core.run(EditCmd::AddText {
+        page: page.to_owned(),
+        under,
+        text: text.to_owned(),
+    })
+    .map_err(err)?;
+    core.save().map_err(err)?;
+    Ok(())
+}
+
+/// Replaces the block's text; its properties and children stay.
+pub fn update_block(core: &mut Core, at: &Address, content: &str) -> Res {
+    let block = resolve(core, at)?;
+    core.run(EditCmd::SetContent {
+        block,
+        content: content.to_owned(),
+    })
+    .map_err(err)?;
+    core.save().map_err(err)?;
+    Ok(())
+}
+
 #[derive(Debug, Default, Serialize)]
 pub struct Cleared {
     /// Each removed block as it was, as an outline under its page.

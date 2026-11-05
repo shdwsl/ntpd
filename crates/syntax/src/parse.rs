@@ -57,7 +57,10 @@ pub fn parse(src: &str) -> Parsed {
     }
 }
 
-fn frontmatter(all: &[&str], warnings: &mut Vec<Warning>) -> (Option<Frontmatter>, usize) {
+pub(crate) fn frontmatter(
+    all: &[&str],
+    warnings: &mut Vec<Warning>,
+) -> (Option<Frontmatter>, usize) {
     if all.first().map(|l| l.trim_end()) != Some("---") {
         return (None, 0);
     }
