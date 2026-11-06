@@ -427,6 +427,29 @@ async fn print_page() -> Res<()> {
     Err("Печать на этом устройстве недоступна".into())
 }
 
+fn save_all(app: &tauri::AppHandle) {
+    if let Some(c) = app.state::<App>().core.lock().unwrap().as_mut()
+        && let Err(e) = c.save()
+    {
+        eprintln!("saving on close: {e}");
+    }
+}
+
+/// Closing a window on macOS leaves the app running, the Dock icon brings the window back
+/// (`RunEvent::Reopen`). A hidden fullscreen window would leave a black Space, so there the whole
+/// app hides: the Space goes away, and the window is back in it on the next activation.
+#[cfg(target_os = "macos")]
+fn hide_window(window: &tauri::Window) {
+    let hidden = if window.is_fullscreen().unwrap_or(false) {
+        window.app_handle().hide()
+    } else {
+        window.hide()
+    };
+    if let Err(e) = hidden {
+        eprintln!("hiding the window: {e}");
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -455,11 +478,15 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { .. } = event
-                && let Some(c) = window.state::<App>().core.lock().unwrap().as_mut()
-                && let Err(e) = c.save()
-            {
-                eprintln!("saving on close: {e}");
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                save_all(window.app_handle());
+                #[cfg(target_os = "macos")]
+                {
+                    api.prevent_close();
+                    hide_window(window);
+                }
+                #[cfg(not(target_os = "macos"))]
+                let _ = api;
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -511,8 +538,21 @@ pub fn run() {
             redo,
             save
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| match event {
+            // Cmd+Q on macOS comes here without a CloseRequested.
+            tauri::RunEvent::Exit => save_all(app),
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.unminimize();
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
+            _ => {}
+        });
 }
 
 #[cfg(test)]
