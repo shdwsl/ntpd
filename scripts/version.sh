@@ -17,7 +17,9 @@ case "${1:-}" in
   *) echo "usage: $0 patch|minor|major|X.Y.Z (now $current)" >&2; exit 2 ;;
 esac
 
-sed -i "/^\[workspace.package\]/,/^\[/s/^version *= *\".*\"/version = \"$next\"/" Cargo.toml
+# With a suffix: BSD sed (macOS) takes the next argument for one otherwise.
+sed -i.bak "/^\[workspace.package\]/,/^\[/s/^version *= *\".*\"/version = \"$next\"/" Cargo.toml
+rm Cargo.toml.bak
 (cd apps/app && npm version "$next" --no-git-tag-version --allow-same-version >/dev/null)
 cargo metadata --format-version 1 >/dev/null # refreshes Cargo.lock
 echo "$current -> $next"

@@ -392,10 +392,17 @@ async fn system_appearance() -> appearance::Appearance {
 }
 
 /// `window.print()` does nothing in WKWebView, so through the webview. Async: the dialog is modal
-/// and runs on the main thread, the call shouldn't wait for it.
+/// and runs on the main thread, the call shouldn't wait for it. Tauri has no printing on iOS.
+#[cfg(desktop)]
 #[tauri::command]
 async fn print_page(window: tauri::WebviewWindow) -> Res<()> {
     window.print().map_err(|e| e.to_string())
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+async fn print_page() -> Res<()> {
+    Err("Печать на этом устройстве недоступна".into())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

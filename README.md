@@ -29,7 +29,7 @@ ntpd completions zsh|bash|fish|nushell|…
 Установить на Arch / CachyOS: `cd packaging/arch && makepkg -sif` — собирает рабочую копию как есть (вместе с незакоммиченным) в пакет `ntpd`: приложение `ntpd-app` с ярлыком в меню и CLI `ntpd` с дополнением для bash, zsh и fish. Обновить — та же команда; удалить — `sudo pacman -R ntpd`.
 Установить на macOS через Homebrew: `packaging/macos/install.sh` — так же собирает рабочую копию как есть и ставит cask `ntpd` из локального tap `ntpd/local`: `ntpd.app` в `/Applications` и CLI `ntpd` с дополнением для bash, zsh и fish. Приложение подписано ad hoc, без Developer ID, поэтому скрипт снимает с него карантин. Обновить — та же команда; удалить — `brew uninstall --cask ntpd/local/ntpd`.
 E2E-проверка интерфейса (Linux, нужен `WebKitWebDriver`; у WKWebView на macOS WebDriver нет): `npx tauri build --debug --no-bundle && python3 e2e/editing.py` (вставка Markdown и печать — `e2e/print.py`); окно приложения уходит в невидимый композитор (`kwin_wayland --virtual` или `Xvfb`), `NTPD_E2E_SHOW=1` — показать на экране.
-На macOS (и вообще без сборки приложения) — экран доски в WebKit через Playwright на заглушке ядра: `npx vite --port 1420` и `node e2e/webkit/board.mjs`, `node e2e/webkit/ink.mjs`, `node e2e/webkit/touch.mjs` (тач, пинч и мост к нативному слою Pencil), `graphs.mjs` (новый граф и клонирование), `editor-bar.mjs` (панель над клавиатурой и вставка), `keys.mjs` (нормальный режим, палитра команд, слои раскладки), `plugins.mjs` (доверие, команды и кодовые блоки плагинов; браузер — `npx playwright install webkit`).
+На macOS (и вообще без сборки приложения) — экран доски в WebKit через Playwright на заглушке ядра: `npx vite --port 1420` и `node e2e/webkit/board.mjs`, `node e2e/webkit/ink.mjs`, `node e2e/webkit/touch.mjs` (тач, пинч и мост к нативному слою Pencil), `graphs.mjs` (новый граф и клонирование), `editor-bar.mjs` (панель над клавиатурой и вставка), `keys.mjs` (нормальный режим, палитра команд, слои раскладки), `phone.mjs` (экран iPhone: панели, жесты и их настройки, панель над клавиатурой), `plugins.mjs` (доверие, команды и кодовые блоки плагинов; браузер — `npx playwright install webkit`).
 
 iPad: `rustup target add aarch64-apple-ios aarch64-apple-ios-sim && rustup component add llvm-tools` (без
 `llvm-objcopy` Xcode 27 прячет `@_cdecl`-символ плагина, и он не регистрируется), затем в `apps/app`
@@ -37,7 +37,9 @@ iPad: `rustup target add aarch64-apple-ios aarch64-apple-ios-sim && rustup compo
 ~8 ГБ, Tauri проверяет его и для устройства) и сертификат разработчика (`APPLE_DEVELOPMENT_TEAM`). Без
 симулятора, сразу на подключённое устройство: `scripts/ios-device.sh <id из xcrun devicectl list devices>
 <team id>`. Проект Xcode — `src-tauri/gen/apple` (`tauri ios init`; после `xcodegen` вернуть ключи из
-`Info.ios.plist` в `ntpd-app_iOS/Info.plist`). На iPad граф по умолчанию — `Documents/graph` приложения (виден в «Файлах»).
+`Info.ios.plist` в `ntpd-app_iOS/Info.plist`). На iPad и iPhone граф по умолчанию — `Documents/graph` приложения (виден в «Файлах»).
+
+iPhone — та же сборка и тот же `scripts/ios-device.sh`. Жесты: на блоке смахивание (вправо — вложить, влево — выше по уровню, длинное вправо — задача, длинное влево — свернуть) и долгое нажатие (меню блока); на экране — от краёв (панели), двумя пальцами касание (отменить) и смахивание (назад, команды). Команды на жестах и панель над клавиатурой (порядок, что показывать, что закрепить справа) настраиваются на устройстве: «Жесты» в левой панели, `⋯` на панели над клавиатурой. С бесплатной командой Apple ID подпись живёт 7 дней: приложение перестаёт открываться, данные остаются, лечится повторным запуском скрипта.
 
 Версии — по semver, одна на всё (`[workspace.package]` в `Cargo.toml`): `scripts/version.sh patch|minor|major` — patch для исправлений, minor для нового, major для несовместимого (формат файлов, конфиг, интерфейс CLI или MCP); затем коммит и тег `vX.Y.Z`.
 

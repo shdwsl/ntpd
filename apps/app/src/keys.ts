@@ -18,6 +18,7 @@ import {
   selectedRoots,
   selection,
   setCollapsedFor,
+  setError,
   leftOpen,
   rightOpen,
   setEditing,
@@ -136,6 +137,19 @@ function clear() {
   } else select(null);
 }
 
+/** The block's bullet: its menu and zoom live there (Block.tsx). */
+const bullet = () => {
+  const s = selection();
+  return s ? rowOf(s.head)?.querySelector<HTMLElement>(".bullet") : null;
+};
+
+function openBlockMenu() {
+  const b = bullet();
+  if (!b) return;
+  const r = b.getBoundingClientRect();
+  b.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: r.right, clientY: r.bottom }));
+}
+
 const sel = (c: Omit<Command, "context">): Command => ({ ...c, context: "selection" });
 const glob = (c: Omit<Command, "context">): Command => ({ ...c, context: "global" });
 const graphOpen = () => !!graphRoot();
@@ -168,6 +182,8 @@ registerCommands([
   sel({ id: "block.collapse", title: "Свернуть", enabled: has, run: () => setCollapsedSel(true) }),
   sel({ id: "block.expand", title: "Развернуть", enabled: has, run: () => setCollapsedSel(false) }),
   sel({ id: "block.toggle", title: "Свернуть или развернуть", enabled: has, run: () => setCollapsedSel("toggle") }),
+  sel({ id: "block.menu", title: "Меню блока", enabled: has, run: openBlockMenu }),
+  sel({ id: "block.open", title: "Открыть блок", enabled: has, run: () => bullet()?.click() }),
   sel({ id: "task.cycle", title: "Задача: TODO → DOING → DONE", enabled: has, run: cycleTasks }),
   sel({ id: "edit.undo", title: "Отменить", run: () => void exec("undo", null) }),
   sel({ id: "edit.redo", title: "Повторить", run: () => void exec("redo", null) }),
@@ -175,7 +191,7 @@ registerCommands([
   glob({ id: "nav.pages", title: "Все страницы", enabled: graphOpen, run: () => navigate({ kind: "pages" }) }),
   glob({ id: "nav.boards", title: "Доски", enabled: graphOpen, run: () => navigate({ kind: "boards" }) }),
   glob({ id: "page.delete", title: "Удалить эту страницу", enabled: () => !!pageOnScreen(), run: () => void deletePage(pageOnScreen()!) }),
-  glob({ id: "page.print", title: "Напечатать", enabled: () => !!pageOnScreen() || route().kind === "journals", run: () => api.print() }),
+  glob({ id: "page.print", title: "Напечатать", enabled: () => !!pageOnScreen() || route().kind === "journals", run: () => void api.print().catch((e) => setError(String(e))) }),
   glob({ id: "ui.toggle-left", title: "Левая панель", run: () => setLeftOpen(!leftOpen()) }),
   glob({ id: "ui.toggle-right", title: "Правая панель", run: () => setRightOpen(!rightOpen()) }),
 ]);

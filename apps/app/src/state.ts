@@ -5,7 +5,7 @@
 // so visible pages refetch.
 
 import { createContext, createSignal } from "solid-js";
-import { shortcut } from "./platform";
+import { narrow, shortcut } from "./platform";
 import {
   api,
   type BlockKey,
@@ -216,7 +216,7 @@ function store(key: string, value: boolean) {
   }
 }
 
-const [leftOpen, setLeftOpenSignal] = createSignal(stored("sidebar-open", true));
+const [leftOpen, setLeftOpenSignal] = createSignal(stored("sidebar-open", !narrow()));
 const [rightOpen, setRightOpenSignal] = createSignal(stored("right-sidebar-open", false));
 export { leftOpen, rightOpen };
 export const setLeftOpen = (v: boolean) => (setLeftOpenSignal(v), store("sidebar-open", v));

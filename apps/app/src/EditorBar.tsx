@@ -3,9 +3,10 @@
 // `label`, the same ones the keys run, so plugins can add theirs; which are on the bar and in what
 // order is set per device (⋯ at the end).
 
-import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import type { BlockKey } from "./api";
 import { type Command, commands, registerCommands } from "./commands";
+import { openGestures } from "./Gestures";
 import { cycleMarker } from "./markdown";
 import { editing, exec, setEditing } from "./state";
 
@@ -46,6 +47,13 @@ const ed = (id: string, label: string, title: string, run: (c: EditorContext) =>
   },
 });
 
+/** Puts `mark` around the selection; the caret goes after the text, inside the marks. */
+function wrap(c: EditorContext, mark: string) {
+  const ta = c.textarea;
+  const text = ta.value.slice(ta.selectionStart, ta.selectionEnd);
+  c.insert(mark + text + mark, mark.length + text.length);
+}
+
 registerCommands([
   ed("block.outdent", "⇤", "Выше по уровню", (c) => void exec({ cmd: "outdent", block: c.block }, here(c))),
   ed("block.indent", "⇥", "Вложить", (c) => void exec({ cmd: "indent", block: c.block }, here(c))),
@@ -60,6 +68,9 @@ registerCommands([
   ed("insert.block-ref", "(( ))", "Ссылка на блок", (c) => c.insert("(())", 2)),
   ed("insert.tag", "#", "Тег", (c) => c.insert("#")),
   ed("insert.slash", "/", "Команды", (c) => c.insert("/")),
+  ed("text.bold", "B", "Жирный", (c) => wrap(c, "**")),
+  ed("text.italic", "I", "Курсив", (c) => wrap(c, "*")),
+  ed("text.code", "`", "Код", (c) => wrap(c, "`")),
   ed("edit.undo", "↶", "Отменить", (c) => void exec("undo", here(c))),
   ed("edit.redo", "↷", "Повторить", (c) => void exec("redo", here(c))),
   ed("editor.done", "⌄", "Готово (скрыть клавиатуру)", (c) => (c.textarea.blur(), setEditing(null))),
@@ -68,30 +79,41 @@ registerCommands([
 /** Commands that can be on the bar: `editing` ones with a label (plugins' too). */
 const actions = () => commands().filter((c) => c.context === "editing" && c.label);
 
-const DEFAULT = ["block.outdent", "block.indent", "block.move-up", "block.move-down", "task.cycle", "insert.page-link", "insert.block-ref", "insert.tag", "insert.slash", "edit.undo", "edit.redo", "editor.done"];
+const DEFAULT = ["block.outdent", "block.indent", "block.move-up", "block.move-down", "task.cycle", "insert.page-link", "insert.block-ref", "insert.tag", "insert.slash", "edit.undo", "edit.redo", "editor.done", "text.bold", "text.italic", "text.code"];
 const KEY = "editor-bar";
+const PINNED_KEY = "editor-bar-pinned";
 /** Ids before the command registry. */
 const OLD: Record<string, string> = Object.fromEntries(
   ["outdent", "indent", "move_up", "move_down", "todo", "link", "ref", "tag", "slash", "undo", "redo", "done"].map((id, i) => [id, DEFAULT[i]]),
 );
 
-function loadOrder(): string[] {
+function loadIds(key: string): string[] | null {
   try {
-    const v = JSON.parse(localStorage.getItem(KEY) ?? "null");
-    if (Array.isArray(v) && v.every((x) => typeof x === "string")) return v.map((x) => OLD[x] ?? x);
+    const v = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (Array.isArray(v) && v.every((x) => typeof x === "string")) return v;
   } catch {
     // Not critical.
   }
-  return DEFAULT;
+  return null;
 }
-const [order, setOrderSignal] = createSignal(loadOrder());
+function saveIds(key: string, ids: string[]) {
+  try {
+    localStorage.setItem(key, JSON.stringify(ids));
+  } catch {
+    // Not critical.
+  }
+}
+const [order, setOrderSignal] = createSignal(loadIds(KEY)?.map((x) => OLD[x] ?? x) ?? DEFAULT);
 function setOrder(ids: string[]) {
   setOrderSignal(ids);
-  try {
-    localStorage.setItem(KEY, JSON.stringify(ids));
-  } catch {
-    // Not critical.
-  }
+  saveIds(KEY, ids);
+}
+/** Stay at the bar's end, outside its scrolling: a phone shows only half of the actions. */
+const PINNED = ["editor.done"];
+const [pinned, setPinnedSignal] = createSignal(loadIds(PINNED_KEY) ?? PINNED);
+function setPinned(ids: string[]) {
+  setPinnedSignal(ids);
+  saveIds(PINNED_KEY, ids);
 }
 
 /** Sets the editor's text the way typing does (its input handler saves it). */
@@ -106,31 +128,50 @@ const touch = () => matchMedia("(pointer: coarse)").matches;
 export function EditorBar() {
   const [kb, setKb] = createSignal(0);
   const [setup, setSetup] = createSignal(false);
+  const root = document.documentElement;
+  let bar: HTMLDivElement | undefined;
   // The on-screen keyboard shrinks the visual viewport; the bar sits on top of it.
   onMount(() => {
     const vv = window.visualViewport;
     if (!vv) return;
-    const update = () => setKb(Math.max(0, window.innerHeight - vv.height - vv.offsetTop));
+    const update = () => {
+      setKb(Math.max(0, window.innerHeight - vv.height - vv.offsetTop));
+      root.style.setProperty("--vv-height", `${vv.height}px`);
+    };
+    update();
     vv.addEventListener("resize", update);
     vv.addEventListener("scroll", update);
     onCleanup(() => (vv.removeEventListener("resize", update), vv.removeEventListener("scroll", update)));
   });
+  // The app ends at the bar: the page scrolls in what's left and the caret stays over the bar,
+  // instead of the system panning the whole window, header and all.
+  createEffect(() => {
+    const on = !!editing() && touch();
+    root.style.setProperty("--kb", on ? `${kb() + (bar?.offsetHeight ?? 0)}px` : "0px");
+    if (on)
+      requestAnimationFrame(() => {
+        window.scrollTo(0, 0);
+        document.activeElement?.closest(".editor")?.scrollIntoView({ block: "nearest" });
+      });
+  });
+  onCleanup(() => root.style.removeProperty("--kb"));
   const shown = () => order().map((id) => actions().find((a) => a.id === id)).filter((a): a is Command => !!a);
   // Tapping the bar mustn't take the focus (and the keyboard) away from the block.
   const keep = (e: PointerEvent | MouseEvent) => e.preventDefault();
 
+  const button = (a: Command) => (
+    <button class="editor-bar-button" title={a.title} onClick={() => a.run()}>
+      {a.label}
+    </button>
+  );
+
   return (
     <Show when={editing() && touch()}>
-      <div class="editor-bar" style={{ bottom: `${kb()}px` }} onPointerDown={keep} onMouseDown={keep}>
+      <div ref={bar} class="editor-bar" classList={{ docked: kb() === 0 }} style={{ bottom: `${kb()}px` }} onPointerDown={keep} onMouseDown={keep}>
         <div class="editor-bar-actions">
-          <For each={shown()}>
-            {(a) => (
-              <button class="editor-bar-button" title={a.title} onClick={() => a.run()}>
-                {a.label}
-              </button>
-            )}
-          </For>
+          <For each={shown().filter((a) => !pinned().includes(a.id))}>{button}</For>
         </div>
+        <For each={shown().filter((a) => pinned().includes(a.id))}>{button}</For>
         <button class="editor-bar-button" classList={{ active: setup() }} title="Настроить панель" onClick={() => setSetup(!setup())}>
           ⋯
         </button>
@@ -159,6 +200,14 @@ export function EditorBar() {
                       {a.title}
                     </label>
                     <Show when={i() >= 0}>
+                      <button
+                        class="icon-button small pin"
+                        classList={{ active: pinned().includes(a.id) }}
+                        title="Закрепить справа"
+                        onClick={() => setPinned(pinned().includes(a.id) ? pinned().filter((x) => x !== a.id) : [...pinned(), a.id])}
+                      >
+                        📌
+                      </button>
                       <button class="icon-button small" title="Левее" onClick={() => move(-1)}>
                         ↑
                       </button>
@@ -170,9 +219,22 @@ export function EditorBar() {
                 );
               }}
             </For>
-            <button class="text-button" onClick={() => setOrder(DEFAULT)}>
-              Как было
-            </button>
+            <div class="editor-bar-setup-actions">
+              <button class="text-button" onClick={() => (setOrder(DEFAULT), setPinned(PINNED))}>
+                Как было
+              </button>
+              <button
+                class="text-button"
+                onClick={() => {
+                  setSetup(false);
+                  (document.activeElement as HTMLElement | null)?.blur();
+                  setEditing(null);
+                  openGestures();
+                }}
+              >
+                Жесты…
+              </button>
+            </div>
           </div>
         </Show>
       </div>

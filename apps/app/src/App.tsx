@@ -4,6 +4,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { api, type GraphInfo, type SyncEvent } from "./api";
 import { GitScreen } from "./Git";
 import { EditorBar } from "./EditorBar";
+import { Gestures, openGestures } from "./Gestures";
 import { ContextMenu, menuOpen } from "./Menu";
 import { GraphDialog, type GraphDialogMode, GraphMenu, graphName } from "./Graphs";
 import { chordOf, type Command, type Context, dispatch, registerCommands, screenContexts, setKeymapLayers } from "./commands";
@@ -11,8 +12,8 @@ import { resetNormalMode, visual } from "./keys";
 import { Palette } from "./Palette";
 import { asking, loadPlugins, setAsking } from "./plugins";
 import { PluginsDialog } from "./PluginsDialog";
-import { isMac, shortcut } from "./platform";
-import { IconBack, IconBoard, IconCalendar, IconFolder, IconGit, IconPages, IconSearch, IconSidebar, IconSidebarRight, IconSync } from "./icons";
+import { isMac, narrow, shortcut } from "./platform";
+import { IconBack, IconBoard, IconCalendar, IconFolder, IconGit, IconHand, IconPages, IconSearch, IconSidebar, IconSidebarRight, IconSync } from "./icons";
 import { AllPages, BlockScreen, Journals, PageScreen, RightSidebar } from "./Page";
 import { BoardList, BoardScreen } from "./Board";
 import { Search } from "./Search";
@@ -48,6 +49,9 @@ import {
   setEditing,
   setRightOpen,
 } from "./state";
+
+/** The panels' slide on a phone (styles.css). */
+const SLIDE_MS = 280;
 
 export default function App() {
   const [graph, setGraph] = createSignal<GraphInfo | null>(null);
@@ -178,6 +182,18 @@ export default function App() {
     const s = selection();
     if (s) document.querySelector(`[data-block="${s.head}"]`)?.scrollIntoView({ block: "nearest" });
   });
+  // On a phone the panels are over the page: going somewhere closes them.
+  createEffect(() => {
+    route();
+    if (narrow()) (setLeftOpen(false), setRightOpen(false));
+  });
+  // The right panel leaves the page at once, but on a phone only after it has slid out.
+  const [rightShown, setRightShown] = createSignal(rightOpen());
+  createEffect(() => {
+    if (rightOpen() || !narrow()) return void setRightShown(rightOpen());
+    const t = setTimeout(() => setRightShown(false), SLIDE_MS);
+    onCleanup(() => clearTimeout(t));
+  });
   // Starting to edit leaves normal mode.
   createEffect(() => editing() && resetNormalMode());
   onMount(() => window.addEventListener("keydown", onKey));
@@ -186,6 +202,7 @@ export default function App() {
   return (
     <>
     <EditorBar />
+    <Gestures />
     <ContextMenu />
     <Show when={graphDialog()}>{(m) => <GraphDialog mode={m()} onOpen={(p) => void openGraph(p)} onClose={() => setGraphDialog(null)} />}</Show>
     <Show
@@ -209,6 +226,7 @@ export default function App() {
     >
       {(g) => (
         <div class="app" classList={{ "sidebar-closed": !leftOpen(), "right-open": rightOpen() }}>
+          <div class="drawer-backdrop" onClick={() => (setLeftOpen(false), setRightOpen(false))} />
           <nav class="sidebar">
             <div class="graph-name" title={`${g().root}\nДругие графы`} onClick={() => setGraphMenu(!graphMenu())}>
               <span class="graph-avatar">{graphName(g().root).slice(0, 1).toUpperCase()}</span>
@@ -244,6 +262,12 @@ export default function App() {
                 <span class="nav-badge">{gitStatus()!.conflicts.length}</span>
               </Show>
             </a>
+            <Show when={matchMedia("(pointer: coarse)").matches}>
+              <a class="nav-item" onClick={() => (narrow() && setLeftOpen(false), openGestures())}>
+                <IconHand />
+                Жесты
+              </a>
+            </Show>
             <Show when={recent().length > 0}>
               <div class="nav-header">Недавние</div>
               <For each={recent()}>
@@ -310,7 +334,7 @@ export default function App() {
               </Switch>
             </main>
           </div>
-          <Show when={rightOpen()}>
+          <Show when={rightShown()}>
             <RightSidebar />
           </Show>
           <Show when={palette()}>{(p) => <Palette contexts={p().contexts} onClose={() => setPalette(null)} onRun={runFromPalette} />}</Show>

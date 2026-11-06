@@ -3,6 +3,9 @@
 
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform) || /Mac OS X/.test(navigator.userAgent);
 
+/** Panels slide over the page (styles.css, the same query): a phone, also on its side. */
+export const narrow = () => matchMedia("(max-width: 720px), (pointer: coarse) and (max-height: 500px)").matches;
+
 export function mod(e: KeyboardEvent | MouseEvent): boolean {
   return isMac ? e.metaKey : e.ctrlKey;
 }
