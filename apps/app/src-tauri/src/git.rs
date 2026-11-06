@@ -164,13 +164,23 @@ pub(crate) async fn git_set_token(host: String, user: String, token: String) -> 
     git::secrets::set_token(host.trim(), user.trim(), token.trim())
 }
 
-/// Clones a graph into `path` (an empty or new folder); the UI opens it afterwards.
+/// The same repository, however its address ends.
+fn same_repo(a: &str, b: &str) -> bool {
+    let bare = |u: &str| u.trim().trim_end_matches('/').trim_end_matches(".git").to_owned();
+    bare(a) == bare(b)
+}
+
+/// Clones a graph into `path` (an empty or new folder); the UI opens it afterwards. If the
+/// repository is already there, it's opened as it is.
 #[tauri::command]
 pub(crate) async fn clone_graph(url: String, path: String) -> Res<()> {
     tauri::async_runtime::spawn_blocking(move || {
         let dest = Path::new(&path);
         if dest.exists() && dest.read_dir().map_err(err)?.next().is_some() {
-            return Err("папка не пуста".to_owned());
+            return match git::origin(dest) {
+                Some(origin) if same_repo(&origin, &url) => Ok(()),
+                _ => Err("папка не пуста".to_owned()),
+            };
         }
         git::clone(url.trim(), dest).map_err(git_err)
     })

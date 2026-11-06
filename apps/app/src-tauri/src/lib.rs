@@ -71,7 +71,7 @@ async fn open_graph(
             .or_else(|| {
                 last.as_ref()
                     .and_then(|f| std::fs::read_to_string(f).ok())
-                    .map(|s| PathBuf::from(s.trim()))
+                    .map(|s| PathBuf::from(current_path(&app, s.trim())))
             }) {
             Some(p) if p.is_dir() => p,
             // No folders to pick on a phone or tablet: the graph lives in the app's Documents
@@ -148,17 +148,39 @@ fn graphs_file(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_config_dir().ok().map(|d| d.join("graphs"))
 }
 
+/// `stored` in `docs`: the part after `Documents/` is all that holds across installs.
+fn in_documents(stored: &str, docs: &Path) -> PathBuf {
+    match stored.split_once("/Documents/") {
+        Some((_, rest)) => docs.join(rest),
+        None => PathBuf::from(stored),
+    }
+}
+
+/// A stored path as it is now. iOS gives the app a new container on every install, with
+/// Documents moved over, so paths written by the install before lead nowhere.
+fn current_path(app: &AppHandle, stored: &str) -> String {
+    if !cfg!(mobile) {
+        return stored.to_owned();
+    }
+    let Ok(docs) = app.path().document_dir() else {
+        return stored.to_owned();
+    };
+    // Resolved as graphs' roots are: /var is a link to /private/var there.
+    let docs = docs.canonicalize().unwrap_or(docs);
+    in_documents(stored, &docs).display().to_string()
+}
+
 /// Graphs opened before, most recent first (one path per line).
 fn known_graphs(app: &AppHandle) -> Vec<String> {
-    graphs_file(app)
-        .and_then(|f| std::fs::read_to_string(f).ok())
-        .map(|s| {
-            s.lines()
-                .map(str::to_owned)
-                .filter(|l| !l.is_empty())
-                .collect()
-        })
-        .unwrap_or_default()
+    let mut list: Vec<String> = Vec::new();
+    let text = graphs_file(app).and_then(|f| std::fs::read_to_string(f).ok());
+    for line in text.iter().flat_map(|s| s.lines()) {
+        let path = current_path(app, line);
+        if !line.is_empty() && !list.contains(&path) {
+            list.push(path);
+        }
+    }
+    list
 }
 
 fn save_graphs(app: &AppHandle, list: &[String]) {
@@ -491,4 +513,17 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stored_paths_follow_the_container() {
+        let docs = Path::new("/private/var/mobile/Containers/Data/Application/NEW/Documents");
+        let old = "/private/var/mobile/Containers/Data/Application/OLD/Documents/notes";
+        assert_eq!(in_documents(old, docs), docs.join("notes"));
+        assert_eq!(in_documents("/Users/me/notes", docs), Path::new("/Users/me/notes"));
+    }
 }

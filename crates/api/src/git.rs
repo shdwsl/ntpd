@@ -205,6 +205,11 @@ pub fn sync(core: &Mutex<Option<Core>>) -> Result<SyncReport> {
     Ok(report)
 }
 
+/// Where the repository in `root` syncs to, if there is one.
+pub fn origin(root: &Path) -> Option<String> {
+    Repo::open(root).ok().flatten()?.remote_url()
+}
+
 /// Clones a graph into `dest`.
 pub fn clone(url: &str, dest: &Path) -> Result<()> {
     Repo::clone(url, dest).map_err(vcs)?;
