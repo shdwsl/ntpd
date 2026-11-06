@@ -9,6 +9,8 @@
 # brew doesn't take the old one from its download cache.
 # The app is signed ad hoc and the cask lifts the quarantine brew puts on downloads: no Developer ID,
 # and Gatekeeper wouldn't open it otherwise.
+# After the install the build is removed (target/release, the archive, brew's cached download);
+# NTPD_KEEP_BUILD=1 keeps it.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$repo"
@@ -77,4 +79,15 @@ if brew list --cask "$tap/ntpd" >/dev/null 2>&1; then
   brew reinstall --cask "$tap/ntpd"
 else
   brew install --cask "$tap/ntpd"
+fi
+
+# Installed, the build isn't needed: brew keeps its own copy in the Caskroom, and uninstall doesn't
+# look at the archive. Goes: target/release (~1.5 GB; the next run builds it from scratch), target/brew
+# and brew's download cache of the archives. target/debug and node_modules are the development's, kept.
+# NTPD_KEEP_BUILD=1 keeps everything, for a faster rebuild.
+if [ -z "${NTPD_KEEP_BUILD:-}" ]; then
+  cargo clean --release
+  rm -rf "$out"
+  cache=$(brew --cache)
+  rm -f "$cache"/Cask/ntpd--*.tar.gz "$cache"/downloads/*--ntpd-*.tar.gz
 fi
