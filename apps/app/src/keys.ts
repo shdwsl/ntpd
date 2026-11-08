@@ -62,6 +62,14 @@ function step(dir: -1 | 1, extend: boolean) {
   moveTo(keys[Math.min(Math.max(i + dir, 0), keys.length - 1)], extend);
 }
 
+/** Rows gg/G jump between: in the journals, those of the selected day (today when nothing is
+ *  selected); elsewhere, the whole screen. */
+function edgeRows(): BlockKey[] {
+  const s = selection();
+  const day = s ? rowOf(s.head)?.closest<HTMLElement>("article.journal") : document.querySelector<HTMLElement>("main article.journal");
+  return (day ? [...day.querySelectorAll<HTMLElement>("[data-block]")] : visibleRows()).map(rowKey);
+}
+
 function edit(atEnd: boolean) {
   const s = selection();
   if (!s) return;
@@ -166,8 +174,8 @@ registerCommands([
   sel({ id: "selection.extend-up", title: "Расширить выделение вверх", hidden: true, run: () => step(-1, true) }),
   sel({ id: "selection.parent", title: "К родителю (или свернуть)", hidden: true, enabled: has, run: parentOrCollapse }),
   sel({ id: "selection.child", title: "К первому вложенному (или развернуть)", hidden: true, enabled: has, run: childOrExpand }),
-  sel({ id: "selection.first", title: "К первому блоку", hidden: true, run: () => moveTo(visibleRows().map(rowKey)[0], visual()) }),
-  sel({ id: "selection.last", title: "К последнему блоку", hidden: true, run: () => moveTo(visibleRows().map(rowKey).at(-1), visual()) }),
+  sel({ id: "selection.first", title: "К первому блоку", hidden: true, run: () => moveTo(edgeRows()[0], visual()) }),
+  sel({ id: "selection.last", title: "К последнему блоку", hidden: true, run: () => moveTo(edgeRows().at(-1), visual()) }),
   sel({ id: "selection.visual", title: "Визуальный режим: j/k расширяют выделение", enabled: has, run: toggleVisual }),
   sel({ id: "selection.clear", title: "Снять выделение", hidden: true, run: clear }),
   sel({ id: "block.edit-start", title: "Редактировать с начала", enabled: has, run: () => edit(false) }),

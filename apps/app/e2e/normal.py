@@ -112,4 +112,22 @@ try:
     check("zoom shows breadcrumbs", s.js("return document.querySelector('.crumbs a').innerText") == str(datetime.date.today()))
 finally:
     s.close()
+
+# In the journals gg/G stay within the selected day.
+(G / f"journals/{datetime.date.today() - datetime.timedelta(days=1)}.md").write_text("- y1\n- y2\n- y3\n")
+s = Session(str(G))
+try:
+    s.wait("[data-block]"); time.sleep(0.5)
+    s.js("document.activeElement.blur()")
+    s.keys("G"); time.sleep(0.1)
+    today_last = s.js("return [...document.querySelector('article.journal').querySelectorAll('[data-block] .rendered')].at(-1).innerText")
+    check("G with nothing selected goes to the end of today", sel() == [today_last] and today_last != "y3", sel())
+    s.keys("j"); time.sleep(0.1)
+    check("j goes on into the day before", sel() == ["y1"], sel())
+    s.keys("G"); time.sleep(0.1)
+    check("G goes to the end of the selected day", sel() == ["y3"], sel())
+    s.keys("k"); s.keys("gg"); time.sleep(0.1)
+    check("gg goes to the start of the selected day", sel() == ["y1"], sel())
+finally:
+    s.close()
 sys.exit(0 if ok else 1)
