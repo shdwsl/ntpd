@@ -48,7 +48,7 @@ try:
     # Visual selection + indent as one undo step.
     s.keys("jjjvj"); time.sleep(0.1)
     check("v extends the selection", sel() == ["b", "c"], sel())
-    s.keys(">")
+    s.chord(SHIFT, ">")  # keys go by position (shift+.), and a bare ">" comes without Shift
     check("> indents the selection", saved("- a\n  - a1\n  - a2\n  - b\n  - c\n"), day.read_text())
     s.keys("u")
     check("u undoes it in one step", saved("- a\n  - a1\n  - a2\n- b\n- c\n"), day.read_text())

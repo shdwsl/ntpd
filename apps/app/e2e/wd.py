@@ -32,7 +32,9 @@ def _screen():
         return SCREEN[1] if SCREEN else {}
     name = f"ntpd-e2e-{os.getpid()}"
     if shutil.which("kwin_wayland"):
-        cmd = ["kwin_wayland", "--virtual", "--no-lockscreen", "--socket", name, "--width", "1280", "--height", "900"]
+        # A bus of its own: on the desktop's bus it would take over KWin's global shortcuts
+        # (Alt+Tab and the rest) in kglobalaccel and leave them dead when it exits.
+        cmd = ["dbus-run-session", "--", "kwin_wayland", "--virtual", "--no-lockscreen", "--socket", name, "--width", "1280", "--height", "900"]
         sock = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), name)
         env = {"WAYLAND_DISPLAY": name, "GDK_BACKEND": "wayland", "DISPLAY": ""}
     elif shutil.which("Xvfb"):
@@ -43,7 +45,7 @@ def _screen():
     else:
         SCREEN = (None, {})
         return {}
-    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     for _ in range(50):
         if os.path.exists(sock): break
         time.sleep(0.1)
@@ -53,7 +55,10 @@ def _screen():
 @atexit.register
 def _clean():
     if SCREEN and SCREEN[0]:
-        SCREEN[0].terminate()
+        try:
+            os.killpg(SCREEN[0].pid, 15)  # the compositor and its bus with it
+        except ProcessLookupError:
+            pass
     if os.environ.get("NTPD_E2E_KEEP"):
         return print(f"kept: {HOME} {' '.join(sorted(GRAPHS))}")
     tmp = os.path.realpath(tempfile.gettempdir())
