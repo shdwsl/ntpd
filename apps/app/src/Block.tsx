@@ -547,11 +547,37 @@ function Editor(props: { block: BlockView }) {
   };
 
   // Several lines: an outline or paragraphs become blocks (the core decides); one line is text.
+  // Images without text (a screenshot) go to `assets/` and are linked where the caret is; with
+  // text (cells from a spreadsheet carry a picture of themselves too) the text wins.
   const onPaste = (e: ClipboardEvent) => {
     const t = e.clipboardData?.getData("text/plain") ?? "";
+    const images = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+    if (images.length && !t) {
+      e.preventDefault();
+      void pasteImages(images);
+      return;
+    }
     if (!t.trim().includes("\n")) return;
     e.preventDefault();
     void exec({ cmd: "paste", block: key, at: ta.selectionStart, end: ta.selectionEnd, text: t });
+  };
+
+  const pasteImages = async (images: File[]) => {
+    let links: string[];
+    try {
+      const ext = (f: File) => ({ jpeg: "jpg", "svg+xml": "svg" })[f.type.slice(6)] ?? f.type.slice(6);
+      links = await Promise.all(images.map(async (f) => `![](${await api.saveAsset(f, ext(f))})`));
+    } catch (err) {
+      return console.error("pasting an image:", err);
+    }
+    const md = links.join(" ");
+    // Saving takes a moment: the caret may have moved, or editing ended.
+    if (ta.isConnected) {
+      const [a, b] = [ta.selectionStart, ta.selectionEnd];
+      change(ta.value.slice(0, a) + md + ta.value.slice(b), a + md.length);
+    } else {
+      void exec({ cmd: "paste", block: key, at: text().length, text: md });
+    }
   };
 
   const onBlur = () => {

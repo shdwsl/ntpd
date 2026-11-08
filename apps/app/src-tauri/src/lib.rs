@@ -356,6 +356,21 @@ async fn edit(state: State<'_, App>, cmd: EditCmd) -> Res<Outcome> {
     state.with(|c| c.run(cmd))
 }
 
+/// A pasted image into the graph's `assets/`: the bytes as the body, the extension in the
+/// `ext` header. Returns the path to link it by.
+#[tauri::command]
+async fn save_asset(state: State<'_, App>, request: tauri::ipc::Request<'_>) -> Res<String> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("expected the file's bytes".to_owned());
+    };
+    let ext = request
+        .headers()
+        .get("ext")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    state.with(|c| c.save_asset(ext, data))
+}
+
 #[tauri::command]
 async fn undo(state: State<'_, App>) -> Res<Outcome> {
     state.with(|c| c.undo())
@@ -522,6 +537,7 @@ pub fn run() {
             search_boards,
             recognize_shape,
             journal_name,
+            save_asset,
             backlinks,
             schema,
             query,
@@ -564,6 +580,9 @@ mod tests {
         let docs = Path::new("/private/var/mobile/Containers/Data/Application/NEW/Documents");
         let old = "/private/var/mobile/Containers/Data/Application/OLD/Documents/notes";
         assert_eq!(in_documents(old, docs), docs.join("notes"));
-        assert_eq!(in_documents("/Users/me/notes", docs), Path::new("/Users/me/notes"));
+        assert_eq!(
+            in_documents("/Users/me/notes", docs),
+            Path::new("/Users/me/notes")
+        );
     }
 }

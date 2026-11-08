@@ -398,6 +398,9 @@ export const api = {
   /** A stroke held still at its end: `[shape, its points]` if it looks like one. */
   recognizeShape: (points: InkPoint[]) => invoke<[string, InkPoint[]] | null>("recognize_shape", { points }),
   journalName: (date: string | null = null) => invoke<string>("journal_name", { date }),
+  /** A pasted image into the graph's `assets/`; the path to link it by. */
+  saveAsset: async (file: Blob, ext: string) =>
+    invoke<string>("save_asset", new Uint8Array(await file.arrayBuffer()), { headers: { ext } }),
   schema: () => invoke<Schema>("schema"),
   previewTransform: (block: BlockKey) => invoke<TransformPreview>("preview_transform", { block }),
   applyTransform: (block: BlockKey, token: string) => invoke<Outcome>("apply_transform", { block, token }),

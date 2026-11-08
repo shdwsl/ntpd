@@ -921,6 +921,43 @@ impl Core {
 
     // --- changes ---
 
+    /// A file for the graph's `assets/` (a pasted image), named by the time with `ext` as
+    /// given if it is a plain extension. Returns its path from the graph root, as Markdown
+    /// links it: `assets/image-20261108-153012.png`.
+    pub fn save_asset(&self, ext: &str, data: &[u8]) -> Result<String> {
+        let ext = if !ext.is_empty()
+            && ext.len() <= 8
+            && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+        {
+            ext.to_ascii_lowercase()
+        } else {
+            "bin".to_owned()
+        };
+        let dir = self.root().join("assets");
+        std::fs::create_dir_all(&dir)?;
+        let stem = format!("image-{}", jiff::Zoned::now().strftime("%Y%m%d-%H%M%S"));
+        for n in 1.. {
+            let name = match n {
+                1 => format!("{stem}.{ext}"),
+                _ => format!("{stem}-{n}.{ext}"),
+            };
+            // `create_new`: another paste in the same second takes the next name.
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(dir.join(&name))
+            {
+                Ok(mut f) => {
+                    std::io::Write::write_all(&mut f, data)?;
+                    return Ok(format!("assets/{name}"));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        unreachable!()
+    }
+
     pub fn run(&mut self, cmd: EditCmd) -> Result<Outcome> {
         self.run_at(cmd, Instant::now())
     }

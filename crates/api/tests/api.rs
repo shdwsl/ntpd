@@ -712,3 +712,18 @@ fn pasted_outline_becomes_blocks() {
             .starts_with("- xFirst")
     );
 }
+
+#[test]
+fn pasted_images_go_to_assets() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (core, _) = Core::open(root).unwrap();
+    let a = core.save_asset("PNG", b"one").unwrap();
+    let b = core.save_asset("png", b"two").unwrap();
+    assert!(a.starts_with("assets/image-") && a.ends_with(".png"), "{a}");
+    assert_ne!(a, b);
+    assert_eq!(std::fs::read(root.join(&a)).unwrap(), b"one");
+    assert_eq!(std::fs::read(root.join(&b)).unwrap(), b"two");
+    // Not a plain extension: no say in the path.
+    assert!(core.save_asset("../x", b"").unwrap().ends_with(".bin"));
+}
