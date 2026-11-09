@@ -42,6 +42,11 @@ fn scan_line<'a>(line: &'a str, offset: usize, out: &mut Vec<Ref<'a>>) {
     while i < b.len() {
         match b[i] {
             b'`' => i = skip_code_span(line, i),
+            // `![[file]]` is Obsidian's embed, not a link to a page named after the file.
+            b'!' if line[i..].starts_with("![[") => match bracketed(line, i + 1, "[[", "]]") {
+                Some((_, end)) => i = end,
+                None => i += 3,
+            },
             b'[' if line[i..].starts_with("[[") => match bracketed(line, i, "[[", "]]") {
                 Some((target, end)) => {
                     out.push(Ref {
@@ -181,6 +186,8 @@ mod tests {
         assert!(targets("((not-an-id)) [[]] [[a ]b]]").is_empty());
         assert!(targets("`[[code]]` ``#x ` [[y]]``").is_empty());
         assert!(targets("```\n[[in fence]]\n```").is_empty());
+        assert!(targets("![[assets/image.png]] ![[x").is_empty());
+        assert_eq!(targets("![[a.png]] [[Dune]]"), [(RefKind::Page, "Dune")]);
     }
 
     #[test]

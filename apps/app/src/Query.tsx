@@ -58,11 +58,12 @@ export function QueryBlock(props: { block: BlockView; onEdit: () => void }) {
   );
 }
 
-/** Objects of a type, on its page. The chosen view is remembered per type on this device. */
-export function TypeObjects(props: { type: string }) {
+/** Objects of a type, on its page (or what `query` returns, e.g. the tasks on `Task`'s).
+ * The chosen view is remembered per type on this device. */
+export function TypeObjects(props: { type: string; query?: string; title?: string }) {
   const [data] = createResource(
-    () => [props.type, version()] as const,
-    ([t]) => api.runQuery(`return objects(${JSON.stringify(t)})`),
+    () => [props.query ?? `return objects(${JSON.stringify(props.type)})`, version()] as const,
+    ([q]) => api.runQuery(q),
   );
   const storageKey = () => `type-view:${props.type.toLowerCase()}`;
   const load = (): View | null => {
@@ -81,7 +82,7 @@ export function TypeObjects(props: { type: string }) {
       // Not critical.
     }
   };
-  return <Collection title="Объекты" result={data()} view={view()} onView={choose} />;
+  return <Collection title={props.title ?? "Объекты"} result={data()} view={view()} onView={choose} />;
 }
 
 /** A query result with its view switcher. */

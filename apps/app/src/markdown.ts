@@ -18,6 +18,17 @@ const marked = new Marked({
   breaks: true,
   extensions: [
     {
+      // Obsidian's `![[file]]` embed: not a page link here (crates/syntax doesn't take it either).
+      name: "embed",
+      level: "inline",
+      start: (src) => src.indexOf("![["),
+      tokenizer(src) {
+        const m = /^!\[\[[^[\]\n]+?\]\]/.exec(src);
+        if (m) return { type: "embed", raw: m[0] };
+      },
+      renderer: (t) => esc(t.raw),
+    },
+    {
       name: "pageRef",
       level: "inline",
       start: (src) => src.indexOf("[["),

@@ -75,12 +75,29 @@ fn queries() {
     assert_eq!(idx.find_pages("e", 10).unwrap(), ["Dune", "Frank Herbert"]);
     assert_eq!(idx.find_pages("2026", 10).unwrap(), ["2026-10-30"]);
     assert_eq!(idx.find_pages("%", 10).unwrap(), Vec::<String>::new());
+    // Referred to, no file yet: still a page to find.
+    assert_eq!(idx.find_pages("SF", 10).unwrap(), ["sf"]);
 
     assert_eq!(idx.find_tags("s", 10).unwrap(), ["sf"]);
     assert_eq!(
         idx.find_tags("", 10).unwrap(),
         ["sf", "Dune", "Frank Herbert"]
     );
+}
+
+#[test]
+fn finds_pages_only_referred_to() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "journals/2026-11-09.md",
+        "- поставить [[Arch Linux]]\n- снова [[arch linux]]\n",
+    );
+    let (g, _) = Graph::open(dir.path()).unwrap();
+    let mut idx = Index::in_memory().unwrap();
+    idx.sync(&g).unwrap();
+    assert_eq!(idx.find_pages("arch", 10).unwrap(), ["Arch Linux"]);
+    assert_eq!(idx.find_pages("linux", 10).unwrap(), ["Arch Linux"]);
 }
 
 #[test]

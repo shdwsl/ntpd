@@ -37,6 +37,9 @@ use std::time::{Duration, Instant};
 /// Unsaved changes are written this long after the last edit.
 pub const AUTOSAVE_DELAY: Duration = Duration::from_millis(1000);
 /// Edits of one block's text closer than this are one undo step.
+/// The built-in task type's page: it lists all tasks.
+pub const TASK_PAGE: &str = "Task";
+
 const TYPING_GROUP: Duration = Duration::from_secs(3);
 
 #[derive(Debug, thiserror::Error)]
@@ -907,8 +910,20 @@ impl Core {
             .collect())
     }
 
+    /// Pages by name, also those only referred to; `Task` is always there: its page lists
+    /// every task (§5), whether or not it has a file.
     pub fn find_pages(&self, query: &str, limit: usize) -> Result<Vec<String>> {
-        Ok(self.index.find_pages(query, limit)?)
+        let mut out = self.index.find_pages(query, limit)?;
+        let q = query.trim().to_lowercase();
+        if !q.is_empty()
+            && TASK_PAGE.to_lowercase().contains(&q)
+            && !out.iter().any(|n| n.eq_ignore_ascii_case(TASK_PAGE))
+        {
+            let at = if TASK_PAGE.to_lowercase().starts_with(&q) { 0 } else { out.len() };
+            out.insert(at, TASK_PAGE.to_owned());
+            out.truncate(limit);
+        }
+        Ok(out)
     }
 
     pub fn find_tags(&self, query: &str, limit: usize) -> Result<Vec<String>> {

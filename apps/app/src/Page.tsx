@@ -103,9 +103,23 @@ function EmptyRow(props: { page: string }) {
   );
 }
 
+/** Tasks a page lists, as Logseq's TODO page does: `Task` — all of them, a status (`TODO`,
+ * `DOING`…) — those with it. A Lua query, or null. */
+function tasksQuery(name: string): string | null {
+  const n = name.trim().toLowerCase();
+  if (n === "task") return "return tasks()";
+  const s = schema();
+  const values = [s.task, ...Object.values(s.types).flatMap((t) => t.properties), ...Object.values(s.properties)]
+    .filter((p) => p.workflow && p.task)
+    .flatMap((p) => p.values.map((v) => v.name));
+  const v = values.find((x) => x.toLowerCase() === n);
+  return v ? `return tasks():where{ status = ${JSON.stringify(v)} }` : null;
+}
+
 /** Frontmatter as properties; a type's page also shows its schema. */
 function PageProps(props: { page: PageView }) {
   const type = () => schema().types[props.page.name.toLowerCase()];
+  const tasks = () => tasksQuery(props.page.name);
   const onChange = (next: [string, string][]) => {
     const old = new Map(props.page.properties);
     const now = new Map(next);
@@ -142,7 +156,16 @@ function PageProps(props: { page: PageView }) {
             <Show when={t().properties.length} fallback={<p class="muted">Свойств пока нет: добавьте их в frontmatter (`properties:`).</p>}>
               <SchemaTable specs={t().properties} own={t().name} />
             </Show>
-            <TypeObjects type={t().name} />
+            <Show when={!tasks()}>
+              <TypeObjects type={t().name} />
+            </Show>
+          </section>
+        )}
+      </Show>
+      <Show when={tasks()}>
+        {(q) => (
+          <section class="type-schema">
+            <TypeObjects type={props.page.name} query={q()} title="Задачи" />
           </section>
         )}
       </Show>

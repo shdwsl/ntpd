@@ -11,7 +11,9 @@ use ntpd_syntax::RefKind;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 
-const SCHEMA_VERSION: i64 = 1;
+/// Also bumped when what the syntax crate finds as refs changes: pages are reindexed only
+/// when their text changes, so old refs would stay.
+const SCHEMA_VERSION: i64 = 3;
 
 const SCHEMA: &str = "
 CREATE TABLE pages (
@@ -37,11 +39,12 @@ CREATE TABLE properties (
     value TEXT NOT NULL
 );
 CREATE INDEX properties_key ON properties(key, value);
--- kind: page | tag | block; target: lowercased page name or block id.
+-- kind: page | tag | block; target: lowercased page name or block id; name: as written.
 CREATE TABLE refs (
     block INTEGER NOT NULL REFERENCES blocks(id) ON DELETE CASCADE,
     kind TEXT NOT NULL,
-    target TEXT NOT NULL
+    target TEXT NOT NULL,
+    name TEXT NOT NULL
 );
 CREATE INDEX refs_target ON refs(target, kind);
 CREATE VIRTUAL TABLE blocks_fts USING fts5(content, tokenize = 'unicode61 remove_diacritics 2');
@@ -232,7 +235,8 @@ impl Index {
     }
 
     /// Page names containing `query` (case-insensitive), names starting with it first.
-    /// For `[[` autocomplete and page search.
+    /// For `[[` autocomplete and page search. A page that is referred to but has no file
+    /// yet is found too (spelled as in a reference): it exists for the user, as in Logseq.
     pub fn find_pages(&self, query: &str, limit: usize) -> Result<Vec<String>> {
         let q = name_key(query);
         let like = format!(
@@ -242,7 +246,12 @@ impl Index {
                 .replace('_', "\\_")
         );
         let mut stmt = self.db.prepare(
-            "SELECT name FROM pages WHERE name_key LIKE ?1 ESCAPE '\\'
+            "SELECT name FROM (
+                 SELECT name, name_key FROM pages
+                 UNION ALL
+                 SELECT min(name), target FROM refs WHERE kind IN ('page', 'tag')
+                 AND target NOT IN (SELECT name_key FROM pages) GROUP BY target
+             ) WHERE name_key LIKE ?1 ESCAPE '\\'
              ORDER BY instr(name_key, ?2) != 1, length(name_key), name_key LIMIT ?3",
         )?;
         let rows = stmt.query_map(params![like, q, limit as i64], |r| r.get(0))?;
@@ -298,7 +307,7 @@ fn index_page(tx: &rusqlite::Transaction, g: &Graph, key: PageKey) -> Result<()>
     let mut insert_prop =
         tx.prepare_cached("INSERT INTO properties (block, key, value) VALUES (?, ?, ?)")?;
     let mut insert_ref =
-        tx.prepare_cached("INSERT INTO refs (block, kind, target) VALUES (?, ?, ?)")?;
+        tx.prepare_cached("INSERT INTO refs (block, kind, target, name) VALUES (?, ?, ?, ?)")?;
     for (pos, &k) in order.iter().enumerate() {
         let b = g.block(k).expect("listed");
         let parent_pos = b.parent.map(|p| pos_of[&p] as i64);
@@ -322,7 +331,7 @@ fn index_page(tx: &rusqlite::Transaction, g: &Graph, key: PageKey) -> Result<()>
                 RefKind::Tag => ("tag", name_key(r.target)),
                 RefKind::Block => ("block", r.target.to_owned()),
             };
-            insert_ref.execute(params![id, kind, target])?;
+            insert_ref.execute(params![id, kind, target, r.target.trim()])?;
         }
     }
     Ok(())
