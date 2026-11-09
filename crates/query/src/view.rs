@@ -131,7 +131,8 @@ impl Tree<'_, '_> {
             return Err(err("a view is nested too deeply"));
         }
         Ok(match v {
-            Value::Nil => serde_json::Value::Null,
+            // `cond and ui.badge(x)`: nothing when false. (A nil would end the list it's in.)
+            Value::Nil | Value::Boolean(false) => serde_json::Value::Null,
             Value::String(s) => Self::text(&s)?,
             Value::Integer(n) => n.to_string().into(),
             Value::Number(n) => n.to_string().into(),

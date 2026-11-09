@@ -2688,6 +2688,27 @@ main.board-pane {
   background: var(--bg-secondary);
 }
 
+/* A view page's line (Page.tsx). */
+.view-page-info .type-head {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.view-page-info .type-head .spacer {
+  flex: 1;
+}
+.view-page-info > .muted {
+  font-size: 0.85em;
+}
+
+/* A type's card (TypeSchema.tsx). */
+.type-card {
+  margin-top: 8px;
+}
+.type-card .prop-editor {
+  margin-top: 6px;
+}
+
 /* Built-in guides (Guide.tsx). */
 .rendered table,
 .guide-text table {

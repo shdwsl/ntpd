@@ -3,10 +3,11 @@
 // is one `set_type_property` (the type page's frontmatter), so Ctrl+Z takes it back.
 
 import { createSignal, For, Show } from "solid-js";
-import { api, type EnumValue, type PropDef, type PropSpec, type PropType, type Show as ShowWhen, type TypeDef } from "./api";
+import { api, type CardDef, type EnumValue, type PropDef, type PropSpec, type PropType, type Show as ShowWhen, type TypeDef } from "./api";
 import { Picker } from "./Menu";
 import { colorOf, TextInput } from "./Props";
-import { exec, openPage, schema } from "./state";
+import { pluginCardViews } from "./plugins";
+import { cardViewPages, collectionViewPages, exec, navigate, openPage, schema } from "./state";
 
 const TYPES: [PropType, string][] = [
   ["text", "Текст"],
@@ -156,6 +157,81 @@ export function TypeSchema(props: { type: TypeDef }) {
       >
         <div class="schema-add">
           <TextInput class="prop-key" value="" placeholder="имя свойства" suggest={(q) => api.propertyKeys(q, 8)} onDone={(k) => void add(k)} />
+        </div>
+      </Show>
+      <CardEditor type={props.type} />
+    </div>
+  );
+}
+
+/** How the type's objects look as cards (gallery, kanban, board): `card:` names a property for
+ *  each part, `views: { card }` a Lua view that draws the whole card instead. */
+function CardEditor(props: { type: TypeDef }) {
+  const [open, setOpen] = createSignal(false);
+  const card = (): CardDef => {
+    const c = props.type.card;
+    return { cover: c?.cover ?? null, title: c?.title ?? null, subtitle: c?.subtitle ?? null, badges: c?.badges ?? [], accent: c?.accent ?? null, view: props.type.views.card ?? null };
+  };
+  const set = (patch: Partial<CardDef>) => void exec({ cmd: "set_type_card", page: props.type.page, card: { ...card(), ...patch } }, null);
+  const keys = (types?: string[]) => props.type.properties.filter((p) => !p.workflow && (!types || types.includes(p.type))).map((p) => p.key);
+  const pick = (types?: string[]) => [["", "—"] as const, ...keys(types).map((k) => [k, k] as const)];
+  // Any view page can be a card's, but those already drawing a card, then plugins', come first.
+  const views = () => {
+    const pages = [...new Set([...cardViewPages(), ...collectionViewPages()])];
+    const taken = new Set(pages.map((v) => v.toLowerCase()));
+    return [["", "обычная (по полям ниже)"] as const, ...[...pages, ...pluginCardViews().filter((v) => !taken.has(v.toLowerCase()))].map((v) => [v, v] as const)];
+  };
+  const summary = () => {
+    const c = card();
+    if (c.view) return `вид ${c.view}`;
+    const parts = [c.cover && `обложка ${c.cover}`, c.title && `заголовок ${c.title}`, c.subtitle && `подзаголовок ${c.subtitle}`, c.badges.length && `значки ${c.badges.join(", ")}`, c.accent && `цвет ${c.accent}`].filter(Boolean);
+    return parts.length ? parts.join(" · ") : "название и свойства";
+  };
+  const isPage = (v: string) => Object.values(schema().views).some((p) => p.toLowerCase() === v.toLowerCase());
+  return (
+    <div class="type-card">
+      <button class="view-button type-card-toggle" classList={{ active: open() }} onClick={() => setOpen(!open())} title="Как объекты выглядят в галерее, канбане и на доске">
+        Карточка: <span class="muted">{summary()}</span>
+      </button>
+      <Show when={open()}>
+        <div class="prop-editor">
+          <div class="view-row">
+            <span class="view-label">Вид</span>
+            <Picker value={card().view ?? ""} options={views()} onChange={(v) => set({ view: v || null })} />
+            <Show when={card().view && isPage(card().view!)}>
+              <a class="inherited" onClick={() => openPage(card().view!)}>открыть</a>
+            </Show>
+            <a class="inherited" onClick={() => navigate({ kind: "guide", id: "views" })}>
+              как сделать свой
+            </a>
+          </div>
+          <Show when={!card().view}>
+            <div class="view-row">
+              <span class="view-label">Обложка</span>
+              <Picker value={card().cover ?? ""} options={pick(["image", "url", "text"])} onChange={(v) => set({ cover: v || null })} />
+              <span class="view-label">Заголовок</span>
+              <Picker value={card().title ?? ""} options={pick()} onChange={(v) => set({ title: v || null })} />
+              <span class="view-label">Подзаголовок</span>
+              <Picker value={card().subtitle ?? ""} options={pick()} onChange={(v) => set({ subtitle: v || null })} />
+            </div>
+            <div class="view-row">
+              <span class="view-label">Цвет по</span>
+              <Picker value={card().accent ?? ""} options={pick(["enum"])} onChange={(v) => set({ accent: v || null })} />
+              <span class="view-label">Значки</span>
+              <For each={keys()}>
+                {(k) => (
+                  <label class="view-label">
+                    <input
+                      type="checkbox"
+                      checked={card().badges.includes(k)}
+                      onChange={(e) => set({ badges: e.currentTarget.checked ? [...card().badges, k] : card().badges.filter((b) => b !== k) })}
+                    />{" "}
+                    {k}
+                  </label>
+                )}
+              </For>
+            </div>
+          </Show>
         </div>
       </Show>
     </div>

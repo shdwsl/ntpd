@@ -51,7 +51,10 @@ pub fn yaml(d: &PropDef) -> Value {
         .filter(|v| !v.name.trim().is_empty())
         .collect();
     let is_enum = d.ty == "enum" || (!values.is_empty() && d.ty.is_empty());
-    let show = d.show.as_deref().filter(|s| !s.is_empty() && *s != "always");
+    let show = d
+        .show
+        .as_deref()
+        .filter(|s| !s.is_empty() && *s != "always");
     let plain = show.is_none()
         && d.min.is_none()
         && d.max.is_none()
@@ -182,6 +185,86 @@ pub fn set(
     set_frontmatter(g, page, Some(Frontmatter::Map(fm)))
 }
 
+/// How a type's objects look as cards, as the type page's editor sends it: property names for
+/// `card:` and the Lua card view (`views: { card: … }`). Empty parts aren't written.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct CardDef {
+    pub cover: Option<String>,
+    pub title: Option<String>,
+    pub subtitle: Option<String>,
+    pub badges: Vec<String>,
+    pub accent: Option<String>,
+    /// A view page (`kind: view`) or a plugin's card view.
+    pub view: Option<String>,
+}
+
+/// Writes `card:` and `views.card` of the type on `page` (other `views` roles are kept); a part
+/// left empty is removed, and so is `card:` / `views:` with nothing left in it.
+pub fn set_card(g: &Graph, page: &str, def: &CardDef) -> Result<edit::Edit> {
+    let mut fm = match g
+        .page_by_name(page)
+        .and_then(|p| g.page(p))
+        .and_then(|p| p.frontmatter.clone())
+    {
+        Some(Frontmatter::Map(m)) => m,
+        Some(Frontmatter::Raw(_)) => {
+            return Err(Error::BadFrontmatter("it isn't a mapping".into()));
+        }
+        None => Mapping::new(),
+    };
+    if !fm.contains_key("kind") {
+        fm.insert(s("kind"), s("type"));
+    }
+    let given = |v: &Option<String>| v.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(s);
+    let mut card = Mapping::new();
+    for (k, v) in [
+        ("cover", &def.cover),
+        ("title", &def.title),
+        ("subtitle", &def.subtitle),
+    ] {
+        if let Some(v) = given(v) {
+            card.insert(s(k), v);
+        }
+    }
+    let badges: Vec<Value> = def
+        .badges
+        .iter()
+        .map(|b| b.trim())
+        .filter(|b| !b.is_empty())
+        .map(s)
+        .collect();
+    if !badges.is_empty() {
+        card.insert(s("badges"), Value::Sequence(badges));
+    }
+    if let Some(v) = given(&def.accent) {
+        card.insert(s("accent"), v);
+    }
+    if card.is_empty() {
+        fm.remove("card");
+    } else {
+        fm.insert(s("card"), Value::Mapping(card));
+    }
+    let mut views = match fm.get("views") {
+        Some(Value::Mapping(m)) => m.clone(),
+        _ => Mapping::new(),
+    };
+    match given(&def.view) {
+        Some(v) => {
+            views.insert(s("card"), v);
+        }
+        None => {
+            views.remove("card");
+        }
+    }
+    if views.is_empty() {
+        fm.remove("views");
+    } else {
+        fm.insert(s("views"), Value::Mapping(views));
+    }
+    set_frontmatter(g, page, Some(Frontmatter::Map(fm)))
+}
+
 fn valid_key(k: &str) -> bool {
     !k.is_empty()
         && k.chars()
@@ -242,9 +325,16 @@ mod tests {
             ..PropDef::default()
         };
         assert_eq!(text(&yaml(&n)), "type: number\nmax: 5.0\ndisplay: stars\n");
-        let h = PropDef { ty: "date".into(), show: Some("filled".into()), ..PropDef::default() };
+        let h = PropDef {
+            ty: "date".into(),
+            show: Some("filled".into()),
+            ..PropDef::default()
+        };
         assert_eq!(text(&yaml(&h)), "type: date\nshow: filled\n");
-        let a = PropDef { show: Some("always".into()), ..d("date") };
+        let a = PropDef {
+            show: Some("always".into()),
+            ..d("date")
+        };
         assert_eq!(yaml(&a), s("date"));
     }
 }

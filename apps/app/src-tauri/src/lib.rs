@@ -294,6 +294,17 @@ async fn run_query(state: State<'_, App>, source: String) -> Res<QueryResult> {
     state.with(|c| Ok(c.run_query(&source, None)))
 }
 
+/// `[views] switcher` of the graph's config: the views a query's switcher offers (`None`: not set).
+#[tauri::command]
+async fn view_switcher(state: State<'_, App>) -> Res<Option<Vec<String>>> {
+    state.with(|c| Ok(c.view_switcher()))
+}
+
+#[tauri::command]
+async fn set_view_switcher(state: State<'_, App>, views: Option<Vec<String>>) -> Res<()> {
+    state.with(|c| c.set_view_switcher(views.as_deref()))
+}
+
 /// What a ```` ```transform ```` block would change.
 #[tauri::command]
 async fn preview_transform(state: State<'_, App>, block: BlockKey) -> Res<TransformPreview> {
@@ -526,6 +537,8 @@ pub fn run() {
             git::git_init,
             git::git_set_remote,
             git::git_set_config,
+            view_switcher,
+            set_view_switcher,
             git::git_file,
             git::git_commit,
             git::git_sync,

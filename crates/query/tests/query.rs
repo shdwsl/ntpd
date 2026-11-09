@@ -465,6 +465,18 @@ fn views_build_ui_trees_and_run_handlers() {
     assert_eq!(trees[0]["children"][2]["props"]["on_click"]["handler"], 0);
     assert_eq!(trees[0]["children"][3], "card");
 
+    // `cond and ui.x()` with a false cond leaves nothing, and what follows stays.
+    let skip = r#"return function(b) return ui.card{ b.nothing and ui.badge(b.nothing), ui.text("after") } end"#;
+    let trees = render_view(
+        &env,
+        skip,
+        &ViewInput::Each(books.clone()),
+        Limits::default(),
+    )
+    .unwrap();
+    assert_eq!(trees[0]["children"].as_array().unwrap().len(), 1);
+    assert_eq!(trees[0]["children"][0]["props"]["text"], "after");
+
     let changes = view_event(
         &env,
         card,

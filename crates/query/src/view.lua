@@ -33,8 +33,17 @@ for kind, main in pairs(MAIN) do
 	ui[kind] = function(a, b)
 		local n = { __ui = kind, props = {}, children = {} }
 		local function take(t)
-			for _, c in ipairs(t) do
-				n.children[#n.children + 1] = c
+			-- In order, over holes: `cond and ui.badge(x)` is nil when cond is, and ipairs would
+			-- stop there and drop what follows.
+			local at = {}
+			for k in pairs(t) do
+				if type(k) == "number" then
+					at[#at + 1] = k
+				end
+			end
+			table.sort(at)
+			for _, k in ipairs(at) do
+				n.children[#n.children + 1] = t[k]
 			end
 			for k, v in pairs(t) do
 				if type(k) ~= "number" then

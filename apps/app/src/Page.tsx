@@ -16,6 +16,7 @@ import {
   deletePage,
   emptyRowKey,
   exec,
+  graphViews,
   navigate,
   openInSidebar,
   openPage,
@@ -170,6 +171,9 @@ function PageProps(props: { page: PageView }) {
           </section>
         )}
       </Show>
+      <Show when={props.page.properties.some(([k, v]) => k === "kind" && v.trim() === "view")}>
+        <ViewPageInfo name={props.page.name} />
+      </Show>
       <Show when={tasks()}>
         {(q) => (
           <section class="type-schema">
@@ -178,6 +182,41 @@ function PageProps(props: { page: PageView }) {
         )}
       </Show>
     </>
+  );
+}
+
+/** A view page (`kind: view`): what draws with it, and where to read how. */
+function ViewPageInfo(props: { name: string }) {
+  const same = (v: string | null | undefined) => !!v && v.toLowerCase() === props.name.toLowerCase();
+  const cardOf = () => Object.values(schema().types).filter((t) => same(t.views.card)).map((t) => t.name);
+  const inSwitcher = () => (graphViews() ?? []).some(same);
+  return (
+    <section class="type-schema view-page-info">
+      <div class="type-head">
+        Представление
+        <Show
+          when={cardOf().length}
+          fallback={<span class="muted"> · вид запросов: {inSwitcher() ? "в переключателе графа" : "view=" + props.name + " у запроса или «⋯» в его переключателе"}</span>}
+        >
+          <span class="muted"> · карточка типа </span>
+          <For each={cardOf()}>
+            {(t, i) => (
+              <>
+                {i() ? ", " : ""}
+                <a class="ref" data-page={t} onClick={() => openPage(t)}>
+                  {t}
+                </a>
+              </>
+            )}
+          </For>
+        </Show>
+        <span class="spacer" />
+        <a class="inherited" onClick={() => navigate({ kind: "guide", id: "views" })}>
+          Справка: представления
+        </a>
+      </div>
+      <div class="muted">Первый блок ```lua — код, первый ```css — стиль. Блоки создаются через /Lua-код и /CSS.</div>
+    </section>
   );
 }
 

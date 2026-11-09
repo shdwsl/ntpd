@@ -3,13 +3,13 @@
 
 import { createEffect, createMemo, createResource, createSignal, For, Match, on, Show, Switch } from "solid-js";
 import { api, type BlockKey, type BlockView, type ItemView, type QueryResult, type UiView } from "./api";
-import { Picker } from "./Menu";
+import { openMenuAt, Picker } from "./Menu";
 import { pluginViews } from "./plugins";
 import { UiRoot } from "./Ui";
 import { clickLink, Html } from "./html";
 import { markerInfo, render, splitMarker } from "./markdown";
 import { colorOf, withProperty } from "./Props";
-import { cardFor, exec, navigate, openInSidebar, openPage, specsFor, version, visibleTypes, workflowFor } from "./state";
+import { cardFor, collectionViewPages, exec, graphViews, setGraphViews, navigate, openInSidebar, openPage, specsFor, version, visibleTypes, workflowFor } from "./state";
 import {
   applySettings,
   fieldLabel,
@@ -36,16 +36,68 @@ export type View = (typeof VIEWS)[number][0];
 
 export const isQuery = (content: string) => /^```query(\s|$)/.test(content);
 
-/** The fence line with `view=` set. */
-function withView(content: string, view: View): string {
+const BUILTIN: string[] = VIEWS.map(([k]) => k);
+
+/** The fence line with option `name=` set (`null` removes it). */
+function withOption(content: string, name: string, value: string | null): string {
   const nl = content.indexOf("\n");
   const first = nl < 0 ? content : content.slice(0, nl);
   const rest = nl < 0 ? "" : content.slice(nl);
   const opts = first
     .slice("```query".length)
     .split(/\s+/)
-    .filter((o) => o && !o.startsWith("view="));
-  return ["```query", ...opts, `view=${view}`].join(" ") + rest;
+    .filter((o) => o && !o.startsWith(`${name}=`));
+  return ["```query", ...opts, ...(value === null ? [] : [`${name}=${value}`])].join(" ") + rest;
+}
+const withView = (content: string, view: View) => withOption(content, "view", view);
+
+/** The query's own switcher (`views=table,Shelf` on its fence line), null if it has none. */
+function ownViews(content: string): string[] | null {
+  const m = /\sviews=(\S*)/.exec(content.split("\n", 1)[0]);
+  return m ? m[1].split(",").filter(Boolean) : null;
+}
+
+/** Views a switcher can offer: the built-in ones, view pages, plugins' (a page wins). */
+export function availableViews(): string[] {
+  const pages = collectionViewPages();
+  const taken = new Set([...BUILTIN, ...pages].map((v) => v.toLowerCase()));
+  return [...BUILTIN, ...pages, ...pluginViews().filter((v) => !taken.has(v.toLowerCase()))];
+}
+const viewLabel = (v: string) => VIEWS.find(([k]) => k === v)?.[1] ?? v;
+const sameView = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** Picks which views the switcher offers: for this query (`views=`) or the whole graph. */
+function switcherMenu(el: HTMLElement, own: string[] | null, setOwn: ((v: string[] | null) => void) | null) {
+  const graph = graphViews() ?? BUILTIN;
+  const toggle = (list: string[], v: string) => (list.some((x) => sameView(x, v)) ? list.filter((x) => !sameView(x, v)) : [...list, v]);
+  const graphMenu = () =>
+    openMenuAt(el, [
+      ...availableViews().map((v) => ({
+        label: viewLabel(v),
+        hint: BUILTIN.includes(v) ? undefined : v,
+        checked: graph.some((x) => sameView(x, v)),
+        run: () => void setGraphViews(toggle(graph, v)).then(() => switcherMenu(el, own, null)),
+      })),
+      "separator",
+      { label: "Как было: четыре стандартных", run: () => void setGraphViews(null) },
+    ]);
+  if (!setOwn) return graphMenu();
+  const mine = own ?? graph;
+  openMenuAt(el, [
+    ...availableViews().map((v) => ({
+      label: viewLabel(v),
+      hint: BUILTIN.includes(v) ? undefined : v,
+      checked: mine.some((x) => sameView(x, v)),
+      run: () => {
+        const next = toggle(mine, v);
+        setOwn(next);
+        switcherMenu(el, next, setOwn);
+      },
+    })),
+    "separator",
+    ...(own ? [{ label: "Как у всего графа", run: () => setOwn(null) }] : []),
+    { label: "Для всех запросов графа…", run: graphMenu },
+  ]);
 }
 
 function open(item: ItemView, e: MouseEvent) {
@@ -72,6 +124,8 @@ export function QueryBlock(props: { block: BlockView; onEdit: () => void }) {
       view={(data()?.view as View | null) ?? null}
       onView={(v) => void exec({ cmd: "set_content", block: props.block.key, content: withView(props.block.content, v) }, null)}
       help={() => navigate({ kind: "guide", id: "queries" })}
+      switcher={ownViews(props.block.content)}
+      onSwitcher={(views) => void exec({ cmd: "set_content", block: props.block.key, content: withOption(props.block.content, "views", views && views.join(",")) }, null)}
     />
   );
 }
@@ -128,6 +182,10 @@ export function Collection(props: {
   baseType?: string;
   /** «?» in the head: opens the guide. */
   help?: () => void;
+  /** This query's own switcher (`views=`); null — the graph's. */
+  switcher?: string[] | null;
+  /** «⋯»: sets this query's switcher (null — back to the graph's). Without it, the graph's. */
+  onSwitcher?: (views: string[] | null) => void;
 }) {
   const [settings, setSettings] = createSignal<Settings>(loadSettings(props.settingsKey));
   createEffect(on(() => props.settingsKey, (k) => setSettings(loadSettings(k)), { defer: true }));
@@ -149,6 +207,15 @@ export function Collection(props: {
     return "list";
   };
   const collection = () => ["items", "groups"].includes(props.result?.kind ?? "");
+  /** What the switcher offers, in its order: the query's, else the graph's, else the built-in
+   *  ones; only what exists, and a custom view only where it can draw (a query block). */
+  const offered = () => {
+    const can = availableViews();
+    return (props.switcher ?? graphViews() ?? BUILTIN)
+      .map((v) => can.find((c) => sameView(c, v)))
+      .filter((v): v is string => !!v && (BUILTIN.includes(v) ? collection() : (collection() || !!props.custom) && props.block !== undefined));
+  };
+  const active = () => (props.custom ? props.custom.view : collection() ? view() : null);
   const count = () => {
     const r = shown();
     return r?.kind === "items" ? r.items.length : r?.kind === "groups" ? r.groups.reduce((n, [, xs]) => n + xs.length, 0) : null;
@@ -172,23 +239,26 @@ export function Collection(props: {
             ?
           </button>
         </Show>
-        <Show when={props.custom && !pluginViews().includes(props.custom.view)}>
-          <button class="view-button active">{props.custom!.view}</button>
+        {/* The view in use stays in sight even when the switcher doesn't offer it. */}
+        <Show when={active() && !offered().some((v) => sameView(v, active()!))}>
+          <button class="view-button active">{viewLabel(active()!)}</button>
         </Show>
-        <For each={collection() && props.block !== undefined ? pluginViews() : []}>
+        <For each={offered()}>
           {(name) => (
-            <button class="view-button" classList={{ active: props.custom?.view === name }} onClick={() => props.onView(name as View)}>
-              {name}
+            <button class="view-button" classList={{ active: !!active() && sameView(active()!, name) }} onClick={() => props.onView(name as View)}>
+              {viewLabel(name)}
             </button>
           )}
         </For>
-        <For each={collection() ? VIEWS : []}>
-          {([k, label]) => (
-            <button class="view-button" classList={{ active: !props.custom && view() === k }} onClick={() => props.onView(k)}>
-              {label}
-            </button>
-          )}
-        </For>
+        <Show when={collection() || props.custom}>
+          <button
+            class="view-button"
+            title={props.onSwitcher ? "Какие виды предлагать: для этого запроса или для всего графа" : "Какие виды предлагать в запросах графа"}
+            onClick={(e) => switcherMenu(e.currentTarget, props.switcher ?? null, props.onSwitcher ?? null)}
+          >
+            ⋯
+          </button>
+        </Show>
       </div>
       <Show
         when={!props.custom || props.result?.kind === "error"}

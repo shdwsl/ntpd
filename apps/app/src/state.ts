@@ -97,6 +97,7 @@ const v = (name: string, category: EnumValue["category"], color: string | null =
 const EMPTY_SCHEMA: Schema = {
   types: {},
   properties: {},
+  views: {},
   warnings: [],
   task: {
     key: "status",
@@ -118,12 +119,37 @@ const EMPTY_SCHEMA: Schema = {
 };
 const [schema, setSchema] = createSignal<Schema>(EMPTY_SCHEMA);
 export { schema };
+
+/** View pages (`kind: view`) a type draws its cards with: the rest are collection views. */
+export const cardViewPages = () => {
+  const s = schema();
+  const cards = new Set(Object.values(s.types).map((t) => t.views.card?.toLowerCase()).filter(Boolean));
+  return Object.values(s.views).filter((v) => cards.has(v.toLowerCase()));
+};
+/** The graph's views for a query's switcher (`[views] switcher` in `.ntpd/config.toml`); null —
+ *  not set, the built-in ones. Read with the schema, so a sync brings it too. */
+const [graphViews, setGraphViewsSignal] = createSignal<string[] | null>(null);
+export { graphViews };
+export async function setGraphViews(views: string[] | null) {
+  setGraphViewsSignal(views);
+  await api.setViewSwitcher(views).catch((e) => setError(String(e)));
+}
+/** View pages that can draw a query (`view=Name`): not those a type uses for its cards. */
+export const collectionViewPages = () => {
+  const cards = new Set(cardViewPages().map((v) => v.toLowerCase()));
+  return Object.values(schema().views)
+    .filter((v) => !cards.has(v.toLowerCase()))
+    .sort();
+};
 let schemaRequest = 0;
 async function loadSchema() {
   const req = ++schemaRequest;
   try {
-    const s = await api.schema();
-    if (req === schemaRequest) setSchema(s);
+    const [s, views] = await Promise.all([api.schema(), api.viewSwitcher().catch(() => null)]);
+    if (req === schemaRequest) {
+      setSchema(s);
+      setGraphViewsSignal(views);
+    }
   } catch {
     // No graph yet.
   }

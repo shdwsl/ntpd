@@ -864,3 +864,65 @@ fn type_properties_are_edited_from_the_type_page() {
         ["urgent", "high", "medium", "low"]
     );
 }
+
+#[test]
+fn a_types_card_is_set_from_its_page() {
+    use ntpd_api::typedef::CardDef;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "pages/Book.md",
+        "---\nkind: type\nviews:\n  row: BookRow\nproperties:\n  cover: image\n  status: [want, read]\n---\n",
+    );
+    let (mut core, _) = Core::open(root).unwrap();
+    let mut set = |card: CardDef| {
+        core.run(EditCmd::SetTypeCard {
+            page: "Book".into(),
+            card,
+        })
+        .unwrap();
+        core.save().unwrap();
+    };
+    set(CardDef {
+        cover: Some("cover".into()),
+        subtitle: Some(" ".into()),
+        badges: vec!["status".into(), "".into()],
+        accent: Some("status".into()),
+        view: Some("BookCard".into()),
+        ..CardDef::default()
+    });
+    assert_eq!(
+        read(root, "pages/Book.md"),
+        "---\nkind: type\nviews:\n  row: BookRow\n  card: BookCard\nproperties:\n  cover: image\n  status:\n  - want\n  - read\ncard:\n  cover: cover\n  badges:\n  - status\n  accent: status\n---\n"
+    );
+    // Emptied: `card:` goes, `views:` keeps its other role.
+    set(CardDef::default());
+    assert_eq!(
+        read(root, "pages/Book.md"),
+        "---\nkind: type\nviews:\n  row: BookRow\nproperties:\n  cover: image\n  status:\n  - want\n  - read\n---\n"
+    );
+}
+
+#[test]
+fn the_view_switcher_is_set_in_the_graphs_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, ".ntpd/config.toml", "[sync]\nmode = \"auto\"\n");
+    let (core, _) = Core::open(root).unwrap();
+    assert_eq!(core.view_switcher(), None);
+    core.set_view_switcher(Some(&["table".into(), "Shelf".into()]))
+        .unwrap();
+    assert_eq!(
+        core.view_switcher(),
+        Some(vec!["table".to_owned(), "Shelf".to_owned()])
+    );
+    let text = read(root, ".ntpd/config.toml");
+    assert!(
+        text.contains("mode = \"auto\"") && text.contains("[views]"),
+        "{text}"
+    );
+    core.set_view_switcher(None).unwrap();
+    assert_eq!(core.view_switcher(), None);
+    assert!(!read(root, ".ntpd/config.toml").contains("views"));
+}

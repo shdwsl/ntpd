@@ -6,6 +6,7 @@
 //! Text offsets at this boundary are UTF-16 code units, as in JS editors.
 
 mod board;
+mod config;
 mod conflict;
 pub mod git;
 pub mod ink;
@@ -63,6 +64,8 @@ pub enum Error {
     Transform(String),
     #[error("plugin: {0}")]
     Plugin(String),
+    #[error(".ntpd/config.toml: {0}")]
+    Config(String),
     #[error(transparent)]
     Git(ntpd_vcs::Error),
 }
@@ -180,6 +183,11 @@ pub enum EditCmd {
         #[serde(default)]
         from: Option<String>,
         def: Option<typedef::PropDef>,
+    },
+    /// How the type's objects look as cards (`card:` and `views: { card }` of the type `page`).
+    SetTypeCard {
+        page: String,
+        card: typedef::CardDef,
     },
     /// Keeps the version of a merge conflict that `block` belongs to (`conflict:: N side`).
     ResolveConflict {
@@ -1256,6 +1264,7 @@ impl Core {
                 from,
                 def,
             } => typedef::set(g, &page, &key, from.as_deref(), def.as_ref())?,
+            EditCmd::SetTypeCard { page, card } => typedef::set_card(g, &page, &card)?,
             EditCmd::ResolveConflict { block } => self.resolve_edit(block)?,
             EditCmd::CreateBoard { name } => board::create(g, &name)?.0,
             EditCmd::DeleteBoard { name } => edit::Edit {

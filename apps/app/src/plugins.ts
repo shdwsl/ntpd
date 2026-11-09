@@ -35,6 +35,9 @@ export const propertyRenderers = () => new Set(enabled().flatMap((p) => p.proper
 /** Collection views enabled plugins add (for the view switcher). */
 export const pluginViews = () => [...new Set(enabled().flatMap((p) => p.views.filter((v) => v.kind === "collection").map((v) => v.name)))];
 
+/** Card views enabled plugins add (`views: { card: … }` of a type). */
+export const pluginCardViews = () => [...new Set(enabled().flatMap((p) => p.views.filter((v) => v.kind === "card").map((v) => v.name)))];
+
 let unregister = () => {};
 
 function set(list: PluginInfo[]) {

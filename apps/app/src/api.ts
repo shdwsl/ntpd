@@ -82,6 +82,18 @@ export interface TypeDef {
   properties: PropSpec[];
   ancestors: string[];
   card: CardSpec | null;
+  /** Lua views by role (`card`), own over inherited: names of view pages or plugins' views. */
+  views: Record<string, string>;
+}
+
+/** A type's card as its page's editor writes it: `card:` and `views: { card }`. */
+export interface CardDef {
+  cover: string | null;
+  title: string | null;
+  subtitle: string | null;
+  badges: string[];
+  accent: string | null;
+  view: string | null;
 }
 
 /** Property names for the parts of an object's card. */
@@ -98,6 +110,8 @@ export interface Schema {
   types: Record<string, TypeDef>;
   /** Property pages by key. */
   properties: Record<string, PropSpec>;
+  /** View pages (`kind: view`) by lowercased name. */
+  views: Record<string, string>;
   /** Workflow of markers without a typed tag (the `Task` type's, or the built-in one). */
   task: PropSpec;
   warnings: string[];
@@ -293,6 +307,7 @@ export type EditCmd =
   | { cmd: "set_frontmatter"; page: string; frontmatter: string }
   | { cmd: "set_page_property"; page: string; key: string; value: string | null }
   | { cmd: "set_type_property"; page: string; key: string; from?: string | null; def: PropDef | null }
+  | { cmd: "set_type_card"; page: string; card: CardDef }
   | { cmd: "resolve_conflict"; block: BlockKey }
   | { cmd: "create_board"; name: string }
   | { cmd: "delete_board"; name: string }
@@ -449,6 +464,9 @@ export const api = {
   gitInit: () => invoke<void>("git_init"),
   gitSetRemote: (url: string | null) => invoke<void>("git_set_remote", { url }),
   gitSetConfig: (config: SyncConfig) => invoke<void>("git_set_config", { config }),
+  /** `[views] switcher` of the graph's config; `null` when not set. */
+  viewSwitcher: () => invoke<string[] | null>("view_switcher"),
+  setViewSwitcher: (views: string[] | null) => invoke<void>("set_view_switcher", { views }),
   gitFile: (path: string) => invoke<[string | null, string | null]>("git_file", { path }),
   gitCommit: (paths: string[] | null, message: string) => invoke<boolean>("git_commit", { paths, message }),
   gitSync: () => invoke<SyncReport>("git_sync"),
