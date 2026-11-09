@@ -285,6 +285,8 @@ pub enum ViewTarget {
     },
     /// A fenced code block drawn by a plugin.
     Code { block: BlockKey },
+    /// A query given as its source with a view, not a block (a type page's objects).
+    Source { source: String, view: String },
 }
 
 /// The items of a query's output (groups flattened).
@@ -468,20 +470,30 @@ impl Core {
                 custom: None,
             });
         };
-        let out = self.with_env(Some(block), |env| {
-            ntpd_query::run(env, &source, ntpd_query::Limits::default())
+        Ok(self.query_view(&source, view, Some(block)))
+    }
+
+    /// A query from its source, drawn with `view` (a view page's or a plugin's, if it names one):
+    /// what a type page shows its objects with.
+    pub fn query_source(&self, source: &str, view: Option<String>) -> QueryView {
+        self.query_view(source, view, None)
+    }
+
+    fn query_view(&self, source: &str, view: Option<String>, this: Option<BlockKey>) -> QueryView {
+        let out = self.with_env(this, |env| {
+            ntpd_query::run(env, source, ntpd_query::Limits::default())
         });
         let custom = match &view {
             Some(v) if self.schema.view_page(v).is_some() || self.plugin_view(v, "collection") => {
-                Some(self.render_collection(v, refs_of(&out), Some(block)))
+                Some(self.render_collection(v, refs_of(&out), this))
             }
             _ => None,
         };
-        Ok(QueryView {
+        QueryView {
             view,
             result: self.query_result(out),
             custom,
-        })
+        }
     }
 
     /// A Lua collection view over the query's items.
@@ -554,29 +566,35 @@ impl Core {
     ) -> Result<Outcome> {
         let limits = ntpd_query::Limits::default();
         let changes = match target {
-            ViewTarget::Query { block } => {
-                let b = self
-                    .graph
-                    .block(block)
-                    .ok_or(ntpd_model::Error::NoBlock(block))?;
-                let (source, view) = ntpd_query::parse_block(&b.content)
-                    .ok_or_else(|| Error::Transform("not a query block".into()))?;
-                let view = view.ok_or_else(|| Error::Transform("no view".into()))?;
+            ViewTarget::Query { .. } | ViewTarget::Source { .. } => {
+                let (source, view, block) = match target {
+                    ViewTarget::Query { block } => {
+                        let b = self
+                            .graph
+                            .block(block)
+                            .ok_or(ntpd_model::Error::NoBlock(block))?;
+                        let (source, view) = ntpd_query::parse_block(&b.content)
+                            .ok_or_else(|| Error::Transform("not a query block".into()))?;
+                        let view = view.ok_or_else(|| Error::Transform("no view".into()))?;
+                        (source, view, Some(block))
+                    }
+                    ViewTarget::Source { source, view } => (source, view, None),
+                    _ => unreachable!(),
+                };
                 let Some((code, _)) = self.view_source(&view) else {
-                    let refs = self.with_env(Some(block), |env| {
-                        refs_of(&ntpd_query::run(env, &source, limits))
-                    });
+                    let refs =
+                        self.with_env(block, |env| refs_of(&ntpd_query::run(env, &source, limits)));
                     let changes = self.plugin_event(
                         &ntpd_query::PluginFn::View(view),
                         &ntpd_query::ViewInput::Collection(refs),
-                        Some(block),
+                        block,
                         0,
                         handler,
                         value,
                     )?;
                     return self.apply_changes(changes);
                 };
-                self.with_env(Some(block), |env| {
+                self.with_env(block, |env| {
                     let refs = refs_of(&ntpd_query::run(env, &source, limits));
                     ntpd_query::view_event(
                         env,

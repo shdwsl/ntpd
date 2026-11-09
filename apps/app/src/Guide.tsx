@@ -125,8 +125,8 @@ function Example(props: { lang: "query" | "transform"; source: string; view: Vie
   const [run, setRun] = createSignal(false);
   const [view, setView] = createSignal(props.view);
   const [result] = createResource(
-    () => run() && ([props.source, version()] as const),
-    ([source]) => api.runQuery(source),
+    () => run() && ([props.source, view(), version()] as const),
+    ([source, v]) => api.querySource(source, v),
   );
   const [copied, setCopied] = createSignal(false);
   const copy = async () => {
@@ -157,7 +157,7 @@ function Example(props: { lang: "query" | "transform"; source: string; view: Vie
         </button>
       </div>
       <Show when={run()}>
-        <Collection title="Результат" result={result()} view={view()} onView={(v) => setView(v)} />
+        <Collection title="Результат" result={result()?.result} custom={result()?.custom ?? null} source={props.source} view={view()} onView={(v) => setView(v)} />
       </Show>
     </div>
   );

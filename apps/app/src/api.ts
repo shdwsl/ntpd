@@ -368,7 +368,9 @@ export type ViewTarget =
   | { kind: "query"; block: BlockKey }
   | { kind: "card"; item: { kind: "page" | "block"; key: number }; view: string }
   /** A fenced code block drawn by a plugin. */
-  | { kind: "code"; block: BlockKey };
+  | { kind: "code"; block: BlockKey }
+  /** A query given as its source (a type page's objects). */
+  | { kind: "source"; source: string; view: string };
 
 export interface QueryView {
   view: string | null;
@@ -443,6 +445,8 @@ export const api = {
   applyTransform: (block: BlockKey, token: string) => invoke<Outcome>("apply_transform", { block, token }),
   viewEvent: (target: ViewTarget, handler: number, value: unknown) => invoke<Outcome>("view_event", { target, handler, value }),
   runQuery: (source: string) => invoke<QueryResult>("run_query", { source }),
+  /** A query from its source, drawn with `view` when that's a view page's or a plugin's. */
+  querySource: (source: string, view: string | null) => invoke<QueryView>("query_source", { source, view }),
   backlinks: (name: string) => invoke<RefGroup[]>("backlinks", { name }),
   blockById: (id: string) => invoke<[string, BlockView] | null>("block_by_id", { id }),
   search: (query: string, limit = 30) => invoke<SearchResult[]>("search", { query, limit }),

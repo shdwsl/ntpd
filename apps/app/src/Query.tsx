@@ -2,7 +2,7 @@
 // part of the block (`view=` on the fence line), so switching it is an ordinary, undoable edit.
 
 import { createEffect, createMemo, createResource, createSignal, For, Match, on, Show, Switch } from "solid-js";
-import { api, type BlockKey, type BlockView, type ItemView, type QueryResult, type UiView } from "./api";
+import { api, type BlockKey, type BlockView, type ItemView, type QueryResult, type UiView, type ViewTarget } from "./api";
 import { openMenuAt, Picker } from "./Menu";
 import { pluginViews } from "./plugins";
 import { UiRoot } from "./Ui";
@@ -133,10 +133,7 @@ export function QueryBlock(props: { block: BlockView; onEdit: () => void }) {
 /** Objects of a type, on its page (or what `query` returns, e.g. the tasks on `Task`'s).
  * The chosen view is remembered per type on this device. */
 export function TypeObjects(props: { type: string; query?: string; title?: string; baseType?: string }) {
-  const [data] = createResource(
-    () => [props.query ?? `return objects(${JSON.stringify(props.type)})`, version()] as const,
-    ([q]) => api.runQuery(q),
-  );
+  const source = () => props.query ?? `return objects(${JSON.stringify(props.type)})`;
   const storageKey = () => `type-view:${props.type.toLowerCase()}`;
   const load = (): View | null => {
     try {
@@ -146,6 +143,10 @@ export function TypeObjects(props: { type: string; query?: string; title?: strin
     }
   };
   const [view, setView] = createSignal<View | null>(load());
+  const [data] = createResource(
+    () => [source(), view(), version()] as const,
+    ([q, v]) => api.querySource(q, v),
+  );
   const choose = (v: View) => {
     setView(v);
     try {
@@ -157,7 +158,9 @@ export function TypeObjects(props: { type: string; query?: string; title?: strin
   return (
     <Collection
       title={props.title ?? "Объекты"}
-      result={data()}
+      result={data()?.result}
+      custom={data()?.custom ?? null}
+      source={source()}
       view={view()}
       onView={choose}
       settingsKey={`type:${props.type.toLowerCase()}`}
@@ -182,6 +185,8 @@ export function Collection(props: {
   baseType?: string;
   /** «?» in the head: opens the guide. */
   help?: () => void;
+  /** Not a block's: the query's source, for a Lua view's handlers. */
+  source?: string;
   /** This query's own switcher (`views=`); null — the graph's. */
   switcher?: string[] | null;
   /** «⋯»: sets this query's switcher (null — back to the graph's). Without it, the graph's. */
@@ -213,8 +218,11 @@ export function Collection(props: {
     const can = availableViews();
     return (props.switcher ?? graphViews() ?? BUILTIN)
       .map((v) => can.find((c) => sameView(c, v)))
-      .filter((v): v is string => !!v && (BUILTIN.includes(v) ? collection() : (collection() || !!props.custom) && props.block !== undefined));
+      .filter((v): v is string => !!v && (BUILTIN.includes(v) ? collection() : (collection() || !!props.custom) && !!target()));
   };
+  /** Where a Lua view's events go: the query block, or the query's source. */
+  const target = (): ViewTarget | null =>
+    props.block !== undefined ? { kind: "query", block: props.block } : props.source !== undefined ? { kind: "source", source: props.source, view: props.custom?.view ?? "" } : null;
   const active = () => (props.custom ? props.custom.view : collection() ? view() : null);
   const count = () => {
     const r = shown();
@@ -262,7 +270,7 @@ export function Collection(props: {
       </div>
       <Show
         when={!props.custom || props.result?.kind === "error"}
-        fallback={<UiRoot nodes={props.custom!.nodes} css={props.custom!.css} error={props.custom!.error} target={{ kind: "query", block: props.block! }} />}
+        fallback={<UiRoot nodes={props.custom!.nodes} css={props.custom!.css} error={props.custom!.error} target={target()!} />}
       >
       <Show when={props.result} fallback={<div class="query-empty">…</div>}>
         {(r) => (

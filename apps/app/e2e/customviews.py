@@ -89,6 +89,22 @@ try:
     s.click(s.js(f"return {row}[0].querySelector('.picker')")); time.sleep(0.2)
     check("…«Вид» offers view pages", "Задачник" in menu(), menu())
     s.keys(ESC)
+    time.sleep(0.2)
+
+    # A view from the graph's switcher on a type page (no query block): drawn, and its handlers work.
+    s.chord("\ue009", "k"); s.wait(".search input"); s.keys("Task"); time.sleep(0.6)
+    s.click(s.js("return [...document.querySelectorAll('.result-page')].find(e => e.innerText === 'Task')")); s.wait("h1.title"); time.sleep(0.6)
+    head = "document.querySelector('.type-schema .query-head')"
+    s.click(s.js(f"return [...{head}.querySelectorAll('.view-button')].find(b => b.innerText === '⋯')")); time.sleep(0.3)
+    pick("Задачник"); time.sleep(0.6)
+    s.keys(ESC); time.sleep(0.2)
+    s.click(s.js(f"return [...{head}.querySelectorAll('.view-button')].find(b => b.innerText === 'Задачник')")); time.sleep(1.0)
+    title = s.js(SR + "return roots.map(r => r?.querySelector('.ui-title')?.innerText).find(Boolean) || ''")
+    check("a type page draws its objects with a view from the graph's switcher", "Готово 1 из 2" in title, title)
+    s.js(SR + "roots.map(r => r?.querySelectorAll('.ui-check input')).find(l => l && l.length)[0].click()")
+    got = until(lambda: "- DONE a" in day.read_text())
+    check("…and the view's handlers edit there", got, day.read_text())
+
 finally:
     s.close()
 sys.exit(0 if ok else 1)

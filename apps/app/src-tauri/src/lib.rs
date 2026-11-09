@@ -294,6 +294,16 @@ async fn run_query(state: State<'_, App>, source: String) -> Res<QueryResult> {
     state.with(|c| Ok(c.run_query(&source, None)))
 }
 
+/// A query from its source drawn with `view` (a type page's objects).
+#[tauri::command]
+async fn query_source(
+    state: State<'_, App>,
+    source: String,
+    view: Option<String>,
+) -> Res<QueryView> {
+    state.with(|c| Ok(c.query_source(&source, view)))
+}
+
 /// `[views] switcher` of the graph's config: the views a query's switcher offers (`None`: not set).
 #[tauri::command]
 async fn view_switcher(state: State<'_, App>) -> Res<Option<Vec<String>>> {
@@ -539,6 +549,7 @@ pub fn run() {
             git::git_set_config,
             view_switcher,
             set_view_switcher,
+            query_source,
             git::git_file,
             git::git_commit,
             git::git_sync,
