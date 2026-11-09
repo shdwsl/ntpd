@@ -18,6 +18,8 @@ import {
   selectedRoots,
   selection,
   setCollapsedFor,
+  arePropsShown,
+  togglePropsShown,
   setError,
   leftOpen,
   rightOpen,
@@ -109,6 +111,14 @@ function setCollapsedSel(value: boolean | "toggle") {
   }
 }
 
+/** `z p`: hidden properties and empty fields of the selected blocks («Показать все поля»); all
+ *  opened if any is closed, else all closed. */
+function toggleFieldsSel() {
+  const keys = selectedRoots();
+  const open = keys.some((k) => !arePropsShown(k));
+  for (const k of keys) if (arePropsShown(k) !== open) togglePropsShown(k);
+}
+
 const has = () => !!selection();
 
 function parentOrCollapse() {
@@ -190,6 +200,7 @@ registerCommands([
   sel({ id: "block.collapse", title: "Свернуть", enabled: has, run: () => setCollapsedSel(true) }),
   sel({ id: "block.expand", title: "Развернуть", enabled: has, run: () => setCollapsedSel(false) }),
   sel({ id: "block.toggle", title: "Свернуть или развернуть", enabled: has, run: () => setCollapsedSel("toggle") }),
+  sel({ id: "block.toggle-fields", title: "Показать или скрыть скрытые и пустые поля", enabled: has, run: toggleFieldsSel }),
   sel({ id: "block.menu", title: "Меню блока", enabled: has, run: openBlockMenu }),
   sel({ id: "block.open", title: "Открыть блок", enabled: has, run: () => bullet()?.click() }),
   sel({ id: "task.cycle", title: "Задача: TODO → DOING → DONE", enabled: has, run: cycleTasks }),

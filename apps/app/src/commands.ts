@@ -163,6 +163,7 @@ const DEFAULTS: Keymap = {
     "z o": "block.expand",
     "mod+down": "block.expand",
     "z a": "block.toggle",
+    "z p": "block.toggle-fields",
     "mod+enter": "task.cycle",
     u: "edit.undo",
     "mod+z": "edit.undo",
