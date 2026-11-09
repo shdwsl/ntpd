@@ -3,7 +3,7 @@
 
     npx tauri build --debug --no-bundle && python3 e2e/guide.py
 """
-import datetime, os, sys, tempfile, time, pathlib
+import datetime, os, re, sys, tempfile, time, pathlib
 sys.path.insert(0, os.path.dirname(__file__))
 from wd import Session
 
@@ -76,8 +76,26 @@ try:
     errs = s.js("return [...document.querySelectorAll('.guide-example .query-error')].map(e => e.innerText)")
     check("…no example fails", errs == [], errs)
 
+    shown = s.js("return [...document.querySelectorAll('.guide-example')].filter(e => !e.querySelector('.query')).map(e => e.innerText)")
+    check("…transformations are only copied, not run", len(shown) >= 4 and all("Выполнить" not in t for t in shown), shown)
+    wide = s.js("return [...document.querySelectorAll('.guide-example pre')].filter(p => p.scrollWidth > p.clientWidth + 1).length")
+    check("…code wraps, no scrollbar", wide == 0, wide)
+
     s.click(s.js("return [...document.querySelectorAll('.nav-item')].find(e => e.innerText.trim() === 'Справка')")); time.sleep(0.3)
     check("«Справка» in the left panel lists the guides", "Запросы" in s.js("return document.querySelector('.guide .page-list').innerText"))
+
+    # The guide's transformations preview without errors, on a page of their own.
+    src = (pathlib.Path(__file__).parent.parent / "src/guides.ts").read_text().replace("\\`", "`")
+    scripts = re.findall(r"^```transform\n(.*?)^```", src, re.M | re.S)
+    (G / "pages/Скрипты.md").write_text("".join("- ```transform\n" + "".join("  " + l + "\n" for l in t.splitlines()) + "  ```\n" for t in scripts))
+    time.sleep(1.5)
+    s.chord("\ue009", "k"); s.wait(".search input"); s.keys("Скрипты"); time.sleep(0.6)
+    s.click(s.js("return [...document.querySelectorAll('.result-page')].find(e => e.innerText === 'Скрипты')")); s.wait("h1.title"); time.sleep(0.5)
+    for b in s.js("return [...document.querySelectorAll('.view-button')].filter(e => e.innerText === 'Предпросмотр')"):
+        s.click(b); time.sleep(0.5)
+    errs = s.js("return [...document.querySelectorAll('.transform-preview .query-error')].map(e => e.innerText)")
+    n = s.js("return document.querySelectorAll('.transform-preview').length")
+    check(f"the guide's {len(scripts)} transformations preview without errors", n == len(scripts) >= 4 and errs == [], (n, errs))
 finally:
     s.close()
 sys.exit(0 if ok else 1)

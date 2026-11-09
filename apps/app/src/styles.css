@@ -2709,6 +2709,13 @@ main.board-pane {
 .guide-text h2 {
   margin: 22px 0 6px;
 }
+.guide-text h3 {
+  margin: 16px 0 6px;
+}
+/* A call stays whole in a table's first column. */
+.guide-text td:first-child code {
+  white-space: nowrap;
+}
 .guide-text p {
   margin: 0 0 10px;
 }
@@ -2726,6 +2733,11 @@ main.board-pane {
 }
 .guide-example {
   margin: 6px 0 14px;
+}
+/* Code wraps: a scrollbar under it would sit on the buttons. */
+.guide-example pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .guide-actions {
   display: flex;

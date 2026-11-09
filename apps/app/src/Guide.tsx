@@ -1,5 +1,6 @@
 // «Справка»: the built-in guides (guides.ts). A ```query fence in one is a live example: it runs
-// on the open graph when asked, through the same collection views as a query block.
+// on the open graph when asked, through the same collection views as a query block. A ```transform
+// one is only copied (it would change the graph; its block has the preview).
 
 import { createResource, createSignal, For, Show } from "solid-js";
 import { api } from "./api";
@@ -11,16 +12,16 @@ import { Collection, type View } from "./Query";
 import { GUIDES, guide } from "./guides";
 import { graphRoot, navigate, version } from "./state";
 
-type Part = { text: string } | { query: string; view: View | null };
+type Part = { text: string } | { lang: "query" | "transform"; source: string; view: View | null };
 
 /** Text and the live examples between it. */
 function parts(md: string): Part[] {
   const out: Part[] = [];
-  const re = /^```query([^\n]*)\n([\s\S]*?)^```[ \t]*$/gm;
+  const re = /^```(query|transform)([^\n]*)\n([\s\S]*?)^```[ \t]*$/gm;
   let last = 0;
   for (let m = re.exec(md); m; m = re.exec(md)) {
     out.push({ text: unwrap(md.slice(last, m.index)) });
-    out.push({ query: m[2].replace(/\n$/, ""), view: (/\bview=(\S+)/.exec(m[1])?.[1] as View | undefined) ?? null });
+    out.push({ lang: m[1] as "query" | "transform", source: m[3].replace(/\n$/, ""), view: (/\bview=(\S+)/.exec(m[2])?.[1] as View | undefined) ?? null });
     last = m.index + m[0].length;
   }
   out.push({ text: unwrap(md.slice(last)) });
@@ -60,7 +61,7 @@ export function GuideScreen(props: { id?: string }) {
             </div>
             <h1 class="title">{g().title}</h1>
             <For each={parts(g().md)}>
-              {(p) => ("text" in p ? <Html class="md guide-text" html={render(p.text)} onClick={clickLink} /> : <Example source={p.query} view={p.view} />)}
+              {(p) => ("text" in p ? <Html class="md guide-text" html={render(p.text)} onClick={clickLink} /> : <Example lang={p.lang} source={p.source} view={p.view} />)}
             </For>
           </>
         )}
@@ -69,7 +70,7 @@ export function GuideScreen(props: { id?: string }) {
   );
 }
 
-function Example(props: { source: string; view: View | null }) {
+function Example(props: { lang: "query" | "transform"; source: string; view: View | null }) {
   const [run, setRun] = createSignal(false);
   const [view, setView] = createSignal(props.view);
   const [result] = createResource(
@@ -79,7 +80,7 @@ function Example(props: { source: string; view: View | null }) {
   const [copied, setCopied] = createSignal(false);
   const copy = async () => {
     const opts = view() ? ` view=${view()}` : "";
-    await copyText(`\`\`\`query${opts}\n${props.source}\n\`\`\``);
+    await copyText(`\`\`\`${props.lang}${opts}\n${props.source}\n\`\`\``);
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };
@@ -91,10 +92,16 @@ function Example(props: { source: string; view: View | null }) {
         </pre>
       </div>
       <div class="guide-actions">
-        <button class="view-button" classList={{ active: run() }} onClick={() => setRun(!run())}>
-          {run() ? "Скрыть результат" : "Выполнить"}
-        </button>
-        <button class="view-button" title="Блок-запрос: вставьте его в любую страницу" onClick={() => void copy()}>
+        <Show when={props.lang === "query"}>
+          <button class="view-button" classList={{ active: run() }} onClick={() => setRun(!run())}>
+            {run() ? "Скрыть результат" : "Выполнить"}
+          </button>
+        </Show>
+        <button
+          class="view-button"
+          title={props.lang === "query" ? "Блок-запрос: вставьте его в любую страницу" : "Блок-трансформация: вставьте его в страницу, затем «Предпросмотр»"}
+          onClick={() => void copy()}
+        >
           {copied() ? "Скопировано" : "Копировать"}
         </button>
       </div>
