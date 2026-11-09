@@ -1,14 +1,30 @@
 // Query blocks and collection views (ARCHITECTURE §6): table, list, kanban, gallery. The view is
 // part of the block (`view=` on the fence line), so switching it is an ordinary, undoable edit.
 
-import { createMemo, createResource, createSignal, For, Match, Show, Switch } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, Match, on, Show, Switch } from "solid-js";
 import { api, type BlockKey, type BlockView, type ItemView, type QueryResult, type UiView } from "./api";
+import { Picker } from "./Menu";
 import { pluginViews } from "./plugins";
 import { UiRoot } from "./Ui";
 import { clickLink, Html } from "./html";
 import { markerInfo, render, splitMarker } from "./markdown";
 import { colorOf, withProperty } from "./Props";
-import { cardFor, exec, navigate, openInSidebar, openPage, specsFor, version, workflowFor } from "./state";
+import { cardFor, exec, navigate, openInSidebar, openPage, specsFor, version, visibleTypes, workflowFor } from "./state";
+import {
+  applySettings,
+  fieldLabel,
+  fieldsOf,
+  loadSettings,
+  NAME,
+  PAGE,
+  saveSettings,
+  type Settings,
+  shownByDefault,
+  STATUS,
+  TAGS,
+  toggleSort,
+  ViewControls,
+} from "./ViewSettings";
 
 const VIEWS = [
   ["table", "Таблица"],
@@ -52,6 +68,7 @@ export function QueryBlock(props: { block: BlockView; onEdit: () => void }) {
       result={data()?.result}
       custom={data()?.custom ?? null}
       block={props.block.key}
+      settingsKey={`query:${props.block.content.slice(props.block.content.indexOf("\n") + 1)}`}
       view={(data()?.view as View | null) ?? null}
       onView={(v) => void exec({ cmd: "set_content", block: props.block.key, content: withView(props.block.content, v) }, null)}
     />
@@ -60,7 +77,7 @@ export function QueryBlock(props: { block: BlockView; onEdit: () => void }) {
 
 /** Objects of a type, on its page (or what `query` returns, e.g. the tasks on `Task`'s).
  * The chosen view is remembered per type on this device. */
-export function TypeObjects(props: { type: string; query?: string; title?: string }) {
+export function TypeObjects(props: { type: string; query?: string; title?: string; baseType?: string }) {
   const [data] = createResource(
     () => [props.query ?? `return objects(${JSON.stringify(props.type)})`, version()] as const,
     ([q]) => api.runQuery(q),
@@ -82,7 +99,16 @@ export function TypeObjects(props: { type: string; query?: string; title?: strin
       // Not critical.
     }
   };
-  return <Collection title={props.title ?? "Объекты"} result={data()} view={view()} onView={choose} />;
+  return (
+    <Collection
+      title={props.title ?? "Объекты"}
+      result={data()}
+      view={view()}
+      onView={choose}
+      settingsKey={`type:${props.type.toLowerCase()}`}
+      baseType={props.baseType ?? props.type}
+    />
+  );
 }
 
 /** A query result with its view switcher. */
@@ -95,7 +121,22 @@ export function Collection(props: {
   block?: BlockKey;
   view: View | null;
   onView: (v: View) => void;
+  /** Where filter, sort and columns are remembered; without it they last while shown. */
+  settingsKey?: string;
+  /** The type whose properties are the default columns (a type's page). */
+  baseType?: string;
 }) {
+  const [settings, setSettings] = createSignal<Settings>(loadSettings(props.settingsKey));
+  createEffect(on(() => props.settingsKey, (k) => setSettings(loadSettings(k)), { defer: true }));
+  const change = (s: Settings) => {
+    setSettings(s);
+    saveSettings(props.settingsKey, s);
+  };
+  const allItems = (): ItemView[] => {
+    const r = props.result;
+    return r?.kind === "items" ? r.items : r?.kind === "groups" ? r.groups.flatMap(([, xs]) => xs) : [];
+  };
+  const shown = createMemo(() => applySettings(props.result, settings()));
   const view = (): View => {
     const v = props.view;
     if (v && VIEWS.some(([k]) => k === v)) return v;
@@ -106,7 +147,7 @@ export function Collection(props: {
   };
   const collection = () => ["items", "groups"].includes(props.result?.kind ?? "");
   const count = () => {
-    const r = props.result;
+    const r = shown();
     return r?.kind === "items" ? r.items.length : r?.kind === "groups" ? r.groups.reduce((n, [, xs]) => n + xs.length, 0) : null;
   };
 
@@ -119,6 +160,9 @@ export function Collection(props: {
             <span class="query-count">{count()}</span>
           </Show>
         </span>
+        <Show when={collection() && !props.custom}>
+          <ViewControls items={allItems()} baseType={props.baseType} settings={settings()} onChange={change} />
+        </Show>
         <span class="spacer" />
         <Show when={props.custom && !pluginViews().includes(props.custom.view)}>
           <button class="view-button active">{props.custom!.view}</button>
@@ -152,7 +196,7 @@ export function Collection(props: {
               {(t) => <pre class="query-text">{(t() as { text: string }).text}</pre>}
             </Match>
             <Match when={true}>
-              <Results result={r() as Grouped} view={view()} />
+              <Results result={(shown() ?? r()) as Grouped} view={view()} all={allItems()} baseType={props.baseType} settings={settings()} onSettings={change} />
             </Match>
           </Switch>
         )}
@@ -164,7 +208,15 @@ export function Collection(props: {
 
 type Grouped = { kind: "items"; items: ItemView[] } | { kind: "groups"; key: string; groups: [string, ItemView[]][] };
 
-function Results(props: { result: Grouped; view: View }) {
+function Results(props: {
+  result: Grouped;
+  view: View;
+  /** Before filtering: the table's columns don't come and go with the filter. */
+  all: ItemView[];
+  baseType?: string;
+  settings: Settings;
+  onSettings: (s: Settings) => void;
+}) {
   const items = () => (props.result.kind === "items" ? props.result.items : props.result.groups.flatMap(([, xs]) => xs));
   const groupKey = () => (props.result.kind === "groups" ? props.result.key : "status");
   // Kanban needs groups: by the query's group, else by status.
@@ -182,7 +234,7 @@ function Results(props: { result: Grouped; view: View }) {
     <Show when={items().length} fallback={<div class="query-empty">Ничего не найдено</div>}>
       <Switch>
         <Match when={props.view === "table"}>
-          <Table items={items()} />
+          <Table items={items()} all={props.all} baseType={props.baseType} settings={props.settings} onSettings={props.onSettings} />
         </Match>
         <Match when={props.view === "kanban"}>
           <div class="kanban">
@@ -248,10 +300,10 @@ function Cell(props: { item: ItemView; k: string; badge?: boolean }) {
 const itemData = (item: ItemView) =>
   item.kind === "page" ? { "data-item-page": item.page } : { "data-item-block": String(item.block) };
 
-function Name(props: { item: ItemView }) {
+function Name(props: { item: ItemView; noStatus?: boolean }) {
   return (
     <a class="item-name" {...itemData(props.item)} onClick={(e) => open(props.item, e)} title={props.item.kind === "block" ? props.item.page : undefined}>
-      <Show when={props.item.status}>
+      <Show when={props.item.status && !props.noStatus}>
         <span class={`item-status status-${markerInfo(props.item.status!, workflowFor(props.item.types)).category}`}>{props.item.status}</span>
       </Show>
       {props.item.name || "…"}
@@ -259,70 +311,83 @@ function Name(props: { item: ItemView }) {
   );
 }
 
-function Table(props: { items: ItemView[] }) {
-  const [sort, setSort] = createSignal<{ key: string; desc: boolean } | null>(null);
-  const columns = createMemo(() => {
-    const keys: string[] = [];
-    for (const i of props.items) for (const [k] of i.properties) if (!keys.includes(k) && k !== "tags") keys.push(k);
-    return keys;
-  });
-  const showPage = () => props.items.some((i) => i.kind === "block");
-  const rows = () => {
-    const s = sort();
-    if (!s) return props.items;
-    const get = (i: ItemView) => (s.key === "" ? i.name : s.key === "\0page" ? i.page : (i.properties.find(([k]) => k === s.key)?.[1] ?? ""));
-    return [...props.items].sort((a, b) => {
-      const [x, y] = [get(a), get(b)];
-      const c = x && y && !isNaN(+x) && !isNaN(+y) ? +x - +y : x.localeCompare(y, "ru");
-      return s.desc ? -c : c;
-    });
-  };
-  const header = (key: string, label: string) => (
-    <th
-      onClick={() => setSort(sort()?.key === key ? (sort()!.desc ? null : { key, desc: true }) : { key, desc: false })}
-      classList={{ sorted: sort()?.key === key }}
-    >
-      {label}
-      {sort()?.key === key ? (sort()!.desc ? " ↓" : " ↑") : ""}
-    </th>
+function Table(props: { items: ItemView[]; all: ItemView[]; baseType?: string; settings: Settings; onSettings: (s: Settings) => void }) {
+  const columns = createMemo(() =>
+    fieldsOf(props.all, props.baseType).filter((f) => f === NAME || (props.settings.columns[f] ?? shownByDefault(f, props.baseType))),
   );
+  const sortOf = (f: string) => (props.settings.sort[0]?.field === f ? props.settings.sort[0] : null);
   return (
     <div class="table-wrap">
       <table class="query-table">
         <thead>
           <tr>
-            {header("", "Название")}
-            <For each={columns()}>{(k) => header(k, k)}</For>
-            <Show when={showPage()}>{header("\0page", "Страница")}</Show>
+            <For each={columns()}>
+              {(f) => (
+                <th onClick={() => props.onSettings(toggleSort(props.settings, f))} classList={{ sorted: !!sortOf(f) }}>
+                  {fieldLabel(f)}
+                  {sortOf(f) ? (sortOf(f)!.desc ? " ↓" : " ↑") : ""}
+                </th>
+              )}
+            </For>
           </tr>
         </thead>
         <tbody>
-          <For each={rows()}>
+          <For each={props.items}>
             {(i) => (
               <tr>
-                <td>
-                  <Name item={i} />
-                </td>
                 <For each={columns()}>
-                  {(k) => (
+                  {(f) => (
                     <td>
-                      <Cell item={i} k={k} />
+                      <Switch fallback={<Cell item={i} k={f} />}>
+                        <Match when={f === NAME}>
+                          <Name item={i} noStatus={columns().includes(STATUS)} />
+                        </Match>
+                        <Match when={f === STATUS}>
+                          <StatusCell item={i} />
+                        </Match>
+                        <Match when={f === TAGS}>
+                          <span class="cell">
+                            <For each={visibleTypes(i)}>
+                              {(t) => (
+                                <a class="tag" data-page={t} onClick={() => openPage(t)}>
+                                  #{t}
+                                </a>
+                              )}
+                            </For>
+                          </span>
+                        </Match>
+                        <Match when={f === PAGE}>
+                          <a class="ref" onClick={() => openPage(i.page)}>
+                            {i.page}
+                          </a>
+                        </Match>
+                      </Switch>
                     </td>
                   )}
                 </For>
-                <Show when={showPage()}>
-                  <td>
-                    <a class="ref" onClick={() => openPage(i.page)}>
-                      {i.page}
-                    </a>
-                  </td>
-                </Show>
               </tr>
             )}
           </For>
         </tbody>
       </table>
     </div>
+  );
+}
+
+/** A task's status, changed in place (the block's marker); not a task — empty. */
+function StatusCell(props: { item: ItemView }) {
+  const wf = () => workflowFor(props.item.types);
+  const cat = () => (props.item.status ? markerInfo(props.item.status, wf()).category : "none");
+  return (
+    <Show when={props.item.kind === "block" && (props.item.status || wf().workflow)}>
+      <Picker
+        class={`status-select status-${cat()}`}
+        value={props.item.status ?? ""}
+        options={[...wf().values.map((v) => [v.name, v.name] as const), ["", "Без статуса"] as const]}
+        label={props.item.status ?? "—"}
+        onChange={(v) => void setGroupValue(props.item, wf().key, v)}
+      />
+    </Show>
   );
 }
 

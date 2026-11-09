@@ -7,6 +7,7 @@ import type { PropSpec } from "./api";
 import { clickLink, Html } from "./html";
 import { render } from "./markdown";
 import { propertyRenderers } from "./plugins";
+import { openMenuAt } from "./Menu";
 import { setError, specsFor } from "./state";
 import { PluginProp } from "./Ui";
 
@@ -55,6 +56,8 @@ export function PropsBox(props: {
   hide?: string[];
   /** Only these keys (one property drawn by a Lua view). */
   only?: string[];
+  /** Types whose properties are shown only once set (an implicit `Task`'s priority, deadline…). */
+  quiet?: string[];
   onChange: (next: [string, string][]) => void;
 }) {
   const [editing, setEditing] = createSignal<{ key: string; field: "key" | "value" } | null>(null);
@@ -66,7 +69,11 @@ export function PropsBox(props: {
       .filter((r) => !hidden.has(r.key));
     const unset: Row[] = props.readonly
       ? []
-      : specs.filter((s) => !props.entries.some(([k]) => k === s.key) && !hidden.has(s.key)).map((spec) => ({ key: spec.key, value: "", at: -1, spec }));
+      : specs
+          // A workflow's value is the block's marker, not a property line.
+          .filter((s) => !s.workflow && !props.entries.some(([k]) => k === s.key) && !hidden.has(s.key))
+          .filter((s) => !props.quiet?.some((t) => t.toLowerCase() === s.source.toLowerCase()))
+          .map((spec) => ({ key: spec.key, value: "", at: -1, spec }));
     const all = [...set, ...unset];
     return props.only ? all.filter((r) => props.only!.includes(r.key)) : all;
   };
@@ -215,41 +222,30 @@ function Value(props: {
         </span>
       </Match>
       <Match when={type() === "enum"}>
-        <Show
-          when={props.editing}
-          fallback={
-            <span class="prop-enum" onClick={props.onEdit}>
-              <Show when={v()} fallback={<span class="empty">пусто</span>}>
-                <For each={spec()?.many ? v().split(",").map((x) => x.trim()) : [v()]}>
-                  {(x) => (
-                    <span class="badge" style={{ "--badge": color(spec()?.values.find((e) => e.name === x)?.color) }}>
-                      {x}
-                    </span>
-                  )}
-                </For>
-              </Show>
-            </span>
-          }
+        {/* The app's menu, not <select> (see Picker in Menu.tsx). */}
+        <span
+          class="prop-enum"
+          onClick={(e) => {
+            if (props.readonly) return;
+            e.stopPropagation();
+            const names = [...(spec()?.values.map((x) => x.name) ?? []), ...(v() && !spec()?.values.some((x) => x.name === v()) ? [v()] : [])];
+            openMenuAt(e.currentTarget, [
+              ...names.map((name) => ({ label: name, checked: name === v(), run: () => props.onSet(name) })),
+              "separator" as const,
+              { label: "Очистить", run: () => props.onSet("") },
+            ]);
+          }}
         >
-          <select
-            class="prop-input prop-select"
-            ref={(el) => queueMicrotask(() => el.focus())}
-            onChange={(e) => props.onSet(e.currentTarget.value)}
-            onBlur={() => props.onCancel()}
-            onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), props.onCancel())}
-          >
-            <option value="" selected={!v()}>
-              —
-            </option>
-            <For each={[...(spec()?.values.map((e) => e.name) ?? []), ...(v() && !spec()?.values.some((e) => e.name === v()) ? [v()] : [])]}>
-              {(name) => (
-                <option value={name} selected={name === v()}>
-                  {name}
-                </option>
+          <Show when={v()} fallback={<span class="empty">пусто</span>}>
+            <For each={spec()?.many ? v().split(",").map((x) => x.trim()) : [v()]}>
+              {(x) => (
+                <span class="badge" style={{ "--badge": color(spec()?.values.find((e) => e.name === x)?.color) }}>
+                  {x}
+                </span>
               )}
             </For>
-          </select>
-        </Show>
+          </Show>
+        </span>
       </Match>
       <Match when={type() === "date" && props.editing}>
         <TextInput class="prop-value" type="date" value={/^\d{4}-\d{2}-\d{2}$/.test(v()) ? v() : ""} onDone={(x) => done(x === null ? null : x ? `[[${x}]]` : "")} />

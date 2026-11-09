@@ -44,8 +44,9 @@ try:
 
     unset = s.js("return [...document.querySelectorAll('.prop.unset .prop-name')].map(e => e.innerText)")
     check("unset schema properties are offered", unset == ["status", "read-it"], unset)
-    s.click(s.find(".prop.unset .prop-enum")[0]); s.wait("select.prop-select")
-    s.js("const el = document.querySelector('select.prop-select'); el.value = 'reading'; el.dispatchEvent(new Event('change', {bubbles: true}))")
+    # The app's own menu, not a native <select> (Picker in Menu.tsx).
+    s.click(s.find(".prop.unset .prop-enum")[0]); s.wait(".context-menu .item")
+    s.click(list(s.js("return [...document.querySelectorAll('.context-menu .item')].find(e => e.innerText.startsWith('reading'))").values())[0])
     check("enum picker sets the value", saved(day, "status:: reading"), day.read_text())
     time.sleep(0.5)
     badge = s.js("return document.querySelector('.prop-enum .badge')?.innerText")

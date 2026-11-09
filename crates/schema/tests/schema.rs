@@ -197,3 +197,47 @@ fn cards_are_inherited() {
         (Some("cover"), Some("author"))
     );
 }
+
+#[test]
+fn a_marker_makes_a_task_without_the_tag() {
+    let (_d, g) = graph(&[
+        ("pages/Book.md", BOOK),
+        ("pages/Media.md", MEDIA),
+        ("pages/ISBN.md", ISBN),
+        ("pages/Bug.md", "---\nkind: type\nextends: Task\n---\n"),
+        (
+            "journals/2026-11-09.md",
+            "- TODO купить #home\n- WANT Дюна #Book\n- просто текст\n- DONE починить #Bug\n",
+        ),
+    ]);
+    let s = Schema::build(&g);
+    assert!(s.warnings.is_empty(), "Task can be extended: {:?}", s.warnings);
+    assert_eq!(s.block_types("TODO купить #home", &[]), ["home", "Task"]);
+    assert_eq!(s.block_types("TODO купить", &[]), ["Task"]);
+    // A type with its own workflow isn't made a Task; nor is text without a marker.
+    assert_eq!(s.block_types("WANT Дюна #Book", &[]), ["Book"]);
+    assert!(s.block_types("TODOs are words", &[]).is_empty());
+    // Bug extends Task: not Task twice.
+    assert_eq!(s.block_types("DONE починить #Bug", &[]), ["Bug"]);
+    assert_eq!(s.objects(&g, "Task", false).len(), 2);
+
+    let task = s.get("Task").unwrap();
+    let keys: Vec<&str> = task.properties.iter().map(|p| p.key.as_str()).collect();
+    assert_eq!(keys, ["status", "priority", "deadline", "scheduled"]);
+    assert_eq!(task.properties[2].ty, PropType::Date);
+    let bug = s.get("Bug").unwrap();
+    assert!(bug.properties.iter().any(|p| p.key == "priority"));
+}
+
+#[test]
+fn a_task_page_adds_to_the_builtins() {
+    let (_d, g) = graph(&[(
+        "pages/Task.md",
+        "---\nkind: type\nproperties:\n  priority: { values: [A, B, C] }\n  estimate: number\n---\n",
+    )]);
+    let s = Schema::build(&g);
+    let task = s.get("Task").unwrap();
+    let keys: Vec<&str> = task.properties.iter().map(|p| p.key.as_str()).collect();
+    assert_eq!(keys, ["status", "priority", "estimate", "deadline", "scheduled"]);
+    assert_eq!(task.properties[1].values[0].name, "A", "the page's definition wins");
+}

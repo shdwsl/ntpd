@@ -32,6 +32,7 @@ import {
   startEmptyRow,
   typed,
   typeIcon,
+  visibleTypes,
   workflowFor,
 } from "./state";
 
@@ -105,6 +106,7 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
           <PropsBox
             entries={props.block.properties.filter(([k]) => k !== "conflict")}
             types={props.block.types}
+            quiet={implicitTask(props.block) ? ["Task"] : []}
             readonly={props.readonly}
             onChange={(properties) =>
               void exec({ cmd: "set_properties", block: key(), properties: [...properties, ...props.block.properties.filter(([k]) => k === "conflict")] }, null)
@@ -276,9 +278,9 @@ function Rendered(props: { block: BlockView; readonly?: boolean }) {
         </Switch>
       </Show>
       {/* Types on the right, as in Logseq: their tags are left out of the text above. */}
-      <Show when={props.block.types.length}>
+      <Show when={shownTypes(props.block).length}>
         <span class="type-chips">
-          <For each={props.block.types}>
+          <For each={shownTypes(props.block)}>
             {(t) => (
               <a
                 class="type-chip"
@@ -428,6 +430,13 @@ function Editor(props: { block: BlockView }) {
       const v = ta.value;
       const r = item.command!.apply(v.slice(0, a.start) + v.slice(caret), a.start);
       change(r.text, r.caret, r.selEnd);
+      const p = item.command!.property;
+      if (p) {
+        // As typing, so a refetch in between can't bring the `/command` back.
+        typed(key, r.text);
+        const at = props.block.properties.findIndex(([k]) => k === p[0]);
+        void exec({ cmd: "set_properties", block: key, properties: withProperty(props.block.properties, at, p[0], p[1]) }, { block: key, caret: r.caret });
+      }
       return;
     }
     const v = ta.value;
@@ -628,3 +637,8 @@ function Editor(props: { block: BlockView }) {
     </div>
   );
 }
+
+/** A task by its marker alone, not tagged `#Task`: the type is there, its chip isn't (as in
+ * Logseq), and its properties show once set. */
+const implicitTask = (b: BlockView) => visibleTypes(b).length < b.types.length;
+const shownTypes = (b: BlockView) => visibleTypes(b);

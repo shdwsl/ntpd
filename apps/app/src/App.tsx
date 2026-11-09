@@ -171,7 +171,7 @@ export default function App() {
   const onKey = (e: KeyboardEvent) => {
     if (e.isComposing || e.defaultPrevented || searching() || palette() || menuOpen()) return;
     // In a text field, only global chords with a modifier: letters are typing.
-    if ((e.target as HTMLElement).closest("input, textarea, [contenteditable]")) {
+    if ((e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) {
       if (/^(mod|ctrl|alt)\+/.test(chordOf(e) ?? "") && dispatch(e, ["global"])) e.preventDefault();
       return;
     }
@@ -319,8 +319,11 @@ export default function App() {
                 <Match when={(() => { const r = route(); return r.kind === "page" ? r.name : null; })()}>
                   {(name) => <PageScreen name={name()} />}
                 </Match>
-                <Match when={(() => { const r = route(); return r.kind === "block" ? r : null; })()}>
-                  {(r) => <BlockScreen page={r().page} block={r().block} />}
+                {/* Keyed: the screen gets the route as a value. Read through an accessor, a getter
+                    left over in its effects threw "Stale read from <Match>" on leaving the block,
+                    and the throw stopped the route change: back, panels and search went dead. */}
+                <Match when={(() => { const r = route(); return r.kind === "block" ? r : null; })()} keyed>
+                  {(r) => <BlockScreen page={r.page} block={r.block} />}
                 </Match>
                 <Match when={route().kind === "git"}>
                   <GitScreen />

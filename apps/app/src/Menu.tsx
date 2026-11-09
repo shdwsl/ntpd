@@ -22,6 +22,39 @@ export function openMenu(e: MouseEvent, items: MenuEntry[]) {
   setMenu({ x: e.clientX, y: e.clientY, items });
 }
 
+/** The menu under `el` (a picker's button), not at the pointer. */
+export function openMenuAt(el: HTMLElement, items: MenuEntry[]) {
+  const r = el.getBoundingClientRect();
+  setMenu({ x: r.left, y: r.bottom + 2, items });
+}
+
+/** A choice from a list, in the app's own menu. Not `<select>`: WebKitGTK opens that as a native
+ * GTK popup, and on Wayland the webview could stop taking clicks, or draw shifted, after it. */
+export function Picker<T extends string>(props: {
+  value: T;
+  options: readonly (readonly [T, string])[];
+  onChange: (v: T) => void;
+  class?: string;
+  label?: string;
+}) {
+  const label = () => props.label ?? props.options.find(([v]) => v === props.value)?.[1] ?? props.value;
+  return (
+    <button
+      type="button"
+      class={`picker ${props.class ?? ""}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        openMenuAt(
+          e.currentTarget,
+          props.options.map(([v, l]) => ({ label: l, checked: v === props.value, run: () => v !== props.value && props.onChange(v) })),
+        );
+      }}
+    >
+      {label()}
+    </button>
+  );
+}
+
 export const closeMenu = () => setMenu(null);
 export const menuOpen = () => !!menu();
 

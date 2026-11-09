@@ -165,7 +165,7 @@ function PageProps(props: { page: PageView }) {
       <Show when={tasks()}>
         {(q) => (
           <section class="type-schema">
-            <TypeObjects type={props.page.name} query={q()} title="Задачи" />
+            <TypeObjects type={props.page.name} query={q()} title="Задачи" baseType="Task" />
           </section>
         )}
       </Show>

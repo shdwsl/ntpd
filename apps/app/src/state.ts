@@ -147,6 +147,16 @@ export function typesInText(text: string): string[] {
   return [...new Set(names.map((n) => s.types[n.toLowerCase()]?.name).filter((n): n is string => !!n))];
 }
 
+/** An object's types as shown: without `Task` when only its marker makes it one (the core adds
+ * that type, the text doesn't say `#Task`). */
+export function visibleTypes(o: { types: string[]; content: string; properties: [string, string][] }): string[] {
+  const isTask = (t: string) => t.toLowerCase() === "task";
+  if (!o.types.some(isTask)) return o.types;
+  const tags = o.properties.filter(([k]) => k === "tags").map(([, v]) => `tags:: ${v}`);
+  if (typesInText([o.content, ...tags].join("\n")).some(isTask)) return o.types;
+  return o.types.filter((t) => !isTask(t));
+}
+
 /** Card layout of an object with these types: the first type that has one. */
 export function cardFor(types: string[]): CardSpec | null {
   for (const t of types) {

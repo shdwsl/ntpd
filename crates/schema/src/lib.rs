@@ -187,6 +187,43 @@ fn builtin_task() -> PropSpec {
     }
 }
 
+/// The built-in `Task` type's other properties, as Logseq's: priority (the values its import
+/// writes), deadline, scheduled. A `Task` page may redefine or add to them.
+fn builtin_task_props(properties: &BTreeMap<String, PropSpec>) -> Vec<PropSpec> {
+    let v = |name: &str, color: &str| EnumValue {
+        name: name.to_owned(),
+        color: Some(color.to_owned()),
+        category: None,
+    };
+    let spec = |key: &str, ty, values| {
+        // A property page for the key wins.
+        properties.get(key).cloned().unwrap_or(PropSpec {
+            key: key.to_owned(),
+            ty,
+            values,
+            source: TASK.to_owned(),
+            ..PropSpec::default()
+        })
+    };
+    vec![
+        spec(
+            "priority",
+            PropType::Enum,
+            vec![
+                v("urgent", "red"),
+                v("high", "orange"),
+                v("medium", "yellow"),
+                v("low", "gray"),
+            ],
+        ),
+        spec("deadline", PropType::Date, vec![]),
+        spec("scheduled", PropType::Date, vec![]),
+    ]
+}
+
+/// The built-in type of tasks (§5).
+pub const TASK: &str = "Task";
+
 struct RawType {
     name: String,
     extends: Vec<String>,
@@ -256,10 +293,31 @@ impl Schema {
                 _ => {}
             }
         }
+        // `Task` is a type without a page too: every task is one (see `block_types`).
+        if !raw.iter().any(|t| t.name.eq_ignore_ascii_case(TASK)) {
+            raw.push(RawType {
+                name: TASK.to_owned(),
+                extends: vec![],
+                icon: None,
+                props: vec![],
+                card: None,
+                views: BTreeMap::new(),
+            });
+        }
         // Own properties first, then inheritance.
         let mut own: HashMap<String, Vec<PropSpec>> = HashMap::new();
         for t in &raw {
-            let specs = t.props.iter().map(|(k, v)| s.spec(k, v, &t.name)).collect();
+            let mut specs: Vec<PropSpec> = t.props.iter().map(|(k, v)| s.spec(k, v, &t.name)).collect();
+            if t.name.eq_ignore_ascii_case(TASK) {
+                if !specs.iter().any(|p| p.workflow) {
+                    specs.insert(0, builtin_task());
+                }
+                for p in builtin_task_props(&s.properties) {
+                    if !specs.iter().any(|q| q.key == p.key) {
+                        specs.push(p);
+                    }
+                }
+            }
             own.insert(t.name.to_lowercase(), specs);
         }
         let parents: HashMap<String, Vec<String>> = raw
@@ -517,8 +575,26 @@ impl Schema {
         })
     }
 
-    /// Types of a block: its tags (and `tags::`), in order.
+    /// Types of a block: its tags (and `tags::`), in order; a block starting with a marker of
+    /// `Task`'s workflow, which none of its types replaces, is a `Task` too, as in Logseq —
+    /// without `#Task` in the file.
     pub fn block_types(&self, content: &str, properties: &[(String, String)]) -> Vec<String> {
+        let mut types = self.tagged_types(content, properties);
+        let own_workflow = types
+            .iter()
+            .filter_map(|t| self.get(t))
+            .any(|t| t.properties.iter().any(|p| p.workflow));
+        if !own_workflow && !types.iter().any(|t| t.eq_ignore_ascii_case(TASK)) {
+            let word = content.split([' ', '\n']).next().unwrap_or("");
+            if self.task.values.iter().any(|v| v.name == word) {
+                types.push(self.get(TASK).map_or(TASK.to_owned(), |t| t.name.clone()));
+            }
+        }
+        types
+    }
+
+    /// Types a block is tagged with (`#Book`, `tags:: Book`).
+    pub fn tagged_types(&self, content: &str, properties: &[(String, String)]) -> Vec<String> {
         let mut names: Vec<String> = ntpd_syntax::refs(content)
             .into_iter()
             .filter(|r| r.kind == RefKind::Tag)

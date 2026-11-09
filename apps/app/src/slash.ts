@@ -20,6 +20,8 @@ export interface SlashCommand {
   keywords: string;
   /** `text` is the block text with the `/query` already removed; `at` is where it was. */
   apply(text: string, at: number): TextEdit;
+  /** Also set this property on the block (its value is then picked in the block's properties). */
+  property?: [string, string];
 }
 
 const insert = (text: string, at: number, s: string, caretOffset = s.length, selLen = 0): TextEdit => ({
@@ -62,6 +64,12 @@ const fence = (lang: string) => (text: string, at: number) => {
   return insert(text, at, `${before}\`\`\`${lang}\n\n\`\`\``, before.length + 4 + lang.length);
 };
 
+/** Sets a property of the block; the text only loses the `/command`. */
+const property = (key: string, value: string): Pick<SlashCommand, "apply" | "property"> => ({
+  apply: (text, at) => ({ text, caret: at }),
+  property: [key, value],
+});
+
 const TASK_HINTS = ["TODO", "DOING", "DONE", "CANCELED"];
 
 export const COMMANDS: SlashCommand[] = [
@@ -102,6 +110,9 @@ export const COMMANDS: SlashCommand[] = [
       return insert(t, a, `${before}ключ:: `, before.length, 4);
     },
   },
+  { label: "Приоритет", hint: "priority::", keywords: "priority приоритет важность", ...property("priority", "high") },
+  { label: "Срок", hint: "deadline::", keywords: "deadline срок дедлайн", ...property("deadline", `[[${day(1)}]]`) },
+  { label: "Запланировано", hint: "scheduled::", keywords: "scheduled запланировать дата", ...property("scheduled", `[[${day(0)}]]`) },
   { label: "Запрос", hint: "```query", keywords: "query lua запрос таблица", apply: fence("query") },
   { label: "Диаграмма", hint: "```mermaid", keywords: "mermaid diagram схема", apply: fence("mermaid") },
   { label: "Lua-код", hint: "```lua", keywords: "lua view представление код", apply: fence("lua") },
