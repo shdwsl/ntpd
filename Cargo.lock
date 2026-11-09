@@ -2706,7 +2706,7 @@ dependencies = [
 
 [[package]]
 name = "ntpd-api"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "jiff",
  "notify-debouncer-mini",
@@ -2729,7 +2729,7 @@ dependencies = [
 
 [[package]]
 name = "ntpd-app"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "block2",
  "ntpd-api",
@@ -2749,7 +2749,7 @@ dependencies = [
 
 [[package]]
 name = "ntpd-board"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "fastrand",
  "serde",
@@ -2758,7 +2758,7 @@ dependencies = [
 
 [[package]]
 name = "ntpd-cli"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "clap",
  "clap_complete",
@@ -2774,7 +2774,7 @@ dependencies = [
 
 [[package]]
 name = "ntpd-index"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "ntpd-model",
  "ntpd-syntax",
@@ -2785,14 +2785,14 @@ dependencies = [
 
 [[package]]
 name = "ntpd-ink"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "ntpd-logseq"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "ntpd-model",
  "ntpd-syntax",
@@ -2805,7 +2805,7 @@ dependencies = [
 
 [[package]]
 name = "ntpd-model"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "fastrand",
  "ntpd-board",
@@ -2819,7 +2819,7 @@ dependencies = [
 
 [[package]]
 name = "ntpd-query"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "mlua",
  "ntpd-model",
@@ -2833,7 +2833,7 @@ dependencies = [
 
 [[package]]
 name = "ntpd-schema"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "ntpd-model",
  "ntpd-syntax",
@@ -2844,7 +2844,7 @@ dependencies = [
 
 [[package]]
 name = "ntpd-syntax"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "proptest",
  "serde",
@@ -2853,7 +2853,7 @@ dependencies = [
 
 [[package]]
 name = "ntpd-vcs"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "git2",
  "jiff",
@@ -4730,7 +4730,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-ink"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "tauri",
  "tauri-plugin",
