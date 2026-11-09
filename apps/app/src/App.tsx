@@ -13,8 +13,9 @@ import { Palette } from "./Palette";
 import { asking, loadPlugins, setAsking } from "./plugins";
 import { PluginsDialog } from "./PluginsDialog";
 import { isMac, narrow, shortcut } from "./platform";
-import { IconBack, IconBoard, IconCalendar, IconFolder, IconGit, IconHand, IconPages, IconSearch, IconSidebar, IconSidebarRight, IconSync } from "./icons";
+import { IconBack, IconBoard, IconCalendar, IconFolder, IconGit, IconHand, IconHelp, IconPages, IconSearch, IconSidebar, IconSidebarRight, IconSync } from "./icons";
 import { AllPages, BlockScreen, Journals, PageScreen, RightSidebar } from "./Page";
+import { GuideScreen } from "./Guide";
 import { BoardList, BoardScreen } from "./Board";
 import { Search } from "./Search";
 import {
@@ -262,6 +263,10 @@ export default function App() {
                 <span class="nav-badge">{gitStatus()!.conflicts.length}</span>
               </Show>
             </a>
+            <a class="nav-item" classList={{ active: route().kind === "guide" }} onClick={() => navigate({ kind: "guide" })}>
+              <IconHelp />
+              Справка
+            </a>
             <Show when={matchMedia("(pointer: coarse)").matches}>
               <a class="nav-item" onClick={() => (narrow() && setLeftOpen(false), openGestures())}>
                 <IconHand />
@@ -330,6 +335,9 @@ export default function App() {
                 </Match>
                 <Match when={route().kind === "boards"}>
                   <BoardList />
+                </Match>
+                <Match when={(() => { const r = route(); return r.kind === "guide" ? r : null; })()} keyed>
+                  {(r) => <GuideScreen id={r.id} />}
                 </Match>
                 <Match when={(() => { const r = route(); return r.kind === "board" ? r.name : null; })()}>
                   {(name) => <BoardScreen name={name()} focus={(() => { const r = route(); return r.kind === "board" ? r.focus : undefined; })()} />}

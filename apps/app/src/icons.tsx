@@ -77,6 +77,14 @@ export const IconSync = () => (
 );
 
 /** Tabler "git-branch". */
+export const IconHelp = () => (
+  <Svg>
+    <path d="M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0" />
+    <path d="M12 17l0 .01" />
+    <path d="M12 13.5a1.5 1.5 0 0 1 1 -1.5a2.6 2.6 0 1 0 -3 -4" />
+  </Svg>
+);
+
 export const IconGit = () => (
   <Svg>
     <path d="M7 18m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0" />

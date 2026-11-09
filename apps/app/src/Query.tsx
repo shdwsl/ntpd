@@ -32,7 +32,7 @@ const VIEWS = [
   ["kanban", "Канбан"],
   ["gallery", "Галерея"],
 ] as const;
-type View = (typeof VIEWS)[number][0];
+export type View = (typeof VIEWS)[number][0];
 
 export const isQuery = (content: string) => /^```query(\s|$)/.test(content);
 
@@ -71,6 +71,7 @@ export function QueryBlock(props: { block: BlockView; onEdit: () => void }) {
       settingsKey={`query:${props.block.content.slice(props.block.content.indexOf("\n") + 1)}`}
       view={(data()?.view as View | null) ?? null}
       onView={(v) => void exec({ cmd: "set_content", block: props.block.key, content: withView(props.block.content, v) }, null)}
+      help={() => navigate({ kind: "guide", id: "queries" })}
     />
   );
 }
@@ -125,6 +126,8 @@ export function Collection(props: {
   settingsKey?: string;
   /** The type whose properties are the default columns (a type's page). */
   baseType?: string;
+  /** «?» in the head: opens the guide. */
+  help?: () => void;
 }) {
   const [settings, setSettings] = createSignal<Settings>(loadSettings(props.settingsKey));
   createEffect(on(() => props.settingsKey, (k) => setSettings(loadSettings(k)), { defer: true }));
@@ -164,6 +167,11 @@ export function Collection(props: {
           <ViewControls items={allItems()} baseType={props.baseType} settings={settings()} onChange={change} />
         </Show>
         <span class="spacer" />
+        <Show when={props.help}>
+          <button class="view-button" title="Справка по запросам" onClick={() => props.help!()}>
+            ?
+          </button>
+        </Show>
         <Show when={props.custom && !pluginViews().includes(props.custom.view)}>
           <button class="view-button active">{props.custom!.view}</button>
         </Show>

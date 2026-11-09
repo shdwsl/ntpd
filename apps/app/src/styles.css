@@ -2688,6 +2688,52 @@ main.board-pane {
   background: var(--bg-secondary);
 }
 
+/* Built-in guides (Guide.tsx). */
+.rendered table,
+.guide-text table {
+  border-collapse: collapse;
+  margin: 4px 0;
+}
+.guide-text th,
+.guide-text td {
+  border: 1px solid var(--line);
+  padding: 4px 10px;
+  text-align: left;
+}
+.guide-text th {
+  background: var(--bg-secondary);
+}
+.guide-text {
+  line-height: 1.55;
+}
+.guide-text h2 {
+  margin: 22px 0 6px;
+}
+.guide-text p {
+  margin: 0 0 10px;
+}
+.guide-crumbs {
+  font-size: 0.85em;
+  color: var(--fg-muted);
+}
+.guide-crumbs a,
+.guide .page-list a {
+  cursor: pointer;
+  color: var(--link);
+}
+.guide .page-list {
+  columns: 1;
+}
+.guide-example {
+  margin: 6px 0 14px;
+}
+.guide-actions {
+  display: flex;
+  gap: 4px;
+  margin: 2px 0 6px;
+  font-size: 0.85em;
+}
+
 /* Paper: the page alone, in the light theme whatever the system's, flowing over sheets. */
 @media print {
   :root,

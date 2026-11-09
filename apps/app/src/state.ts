@@ -32,7 +32,9 @@ export type Route =
   | { kind: "git" }
   | { kind: "boards" }
   /** `focus`: element to select and show. */
-  | { kind: "board"; name: string; focus?: string };
+  | { kind: "board"; name: string; focus?: string }
+  /** Built-in guides (guides.ts); without `id`, their list. */
+  | { kind: "guide"; id?: string };
 
 const [route, setRouteSignal] = createSignal<Route>({ kind: "journals" });
 const backStack: Route[] = [];

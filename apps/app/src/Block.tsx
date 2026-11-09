@@ -9,6 +9,7 @@ import { clickLink, Html } from "./html";
 import { colorOf, emptyFields, hiddenCount, PROPERTY_LINE, PropsBox, withProperty } from "./Props";
 import { mod as modKey, shortcut } from "./platform";
 import { isQuery, QueryBlock } from "./Query";
+import { luaComplete, type LuaSuggestion } from "./queryComplete";
 import { isTransform, TransformBlock } from "./Transform";
 import { codeLangs } from "./plugins";
 import { fenceLang, PluginCode } from "./Ui";
@@ -329,11 +330,13 @@ interface Suggestion {
   /** Block for `((`; absent for page names. */
   block?: BlockKey;
   command?: SlashCommand;
+  /** In a query's code. */
+  lua?: LuaSuggestion;
 }
 
 interface Autocomplete {
   /** `propkey`: a line `::query` (as Logseq's `::`); `propvalue`: a line `key:: query`. */
-  kind: "page" | "block" | "tag" | "slash" | "propkey" | "propvalue";
+  kind: "page" | "block" | "tag" | "slash" | "propkey" | "propvalue" | "lua";
   /** Offset of `[[`, `((`, `#` or `/`. */
   start: number;
   items: Suggestion[];
@@ -407,6 +410,13 @@ function Editor(props: { block: BlockView }) {
 
   const suggest = async () => {
     const before = ta.value.slice(0, ta.selectionStart);
+    // A query's code: the API, types, keys and values (queryComplete.ts); nothing else there.
+    if (/^```(query|transform)\b/.test(ta.value)) {
+      const req = ++acRequest;
+      const c = await luaComplete(before);
+      if (req !== acRequest) return;
+      return setAc(c ? { kind: "lua", start: c.start, items: c.items.map((lua) => ({ label: lua.label, detail: lua.detail, lua })), sel: c.eager ? 0 : -1 } : null);
+    }
     // `/` at the start or after a space opens the command menu.
     const slash = /(?:^|\s)\/([^\s/]*)$/.exec(before);
     if (slash) {
@@ -482,6 +492,17 @@ function Editor(props: { block: BlockView }) {
       return;
     }
     const v = ta.value;
+    if (a.kind === "lua") {
+      // The rest of the word goes too.
+      const l = item.lua!;
+      const rest = /^[\p{L}\p{N}_-]*/u.exec(v.slice(caret))![0].length;
+      const after = v.slice(caret + rest);
+      const ins = l.quote && !after.startsWith(l.quote) ? l.insert + l.quote : l.insert;
+      // After a value, past its closing quote.
+      const at = l.caret ?? (l.quote ? l.insert.length + 1 : ins.length);
+      change(v.slice(0, a.start) + ins + after, a.start + at);
+      return;
+    }
     if (a.kind === "propkey" || a.kind === "propvalue") {
       // The rest of the line goes: a value is replaced whole.
       const end = v.indexOf("\n", caret) < 0 ? v.length : v.indexOf("\n", caret);
@@ -570,6 +591,12 @@ function Editor(props: { block: BlockView }) {
       if ((e.key === "Enter" || e.key === "Tab") && a.sel >= 0) {
         e.preventDefault();
         void choose(a.items[a.sel]);
+        return;
+      }
+      // In code Tab takes the first suggestion even when Enter wouldn't (a new line stays Enter's).
+      if (e.key === "Tab" && !e.shiftKey && a.kind === "lua") {
+        e.preventDefault();
+        void choose(a.items[0]);
         return;
       }
       if (e.key === "Enter") setAc(null);
