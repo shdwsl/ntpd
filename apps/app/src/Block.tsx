@@ -6,7 +6,7 @@ import { copyText, type MenuEntry, openMenu } from "./Menu";
 import { dispatch } from "./commands";
 import { findCommands, type SlashCommand } from "./slash";
 import { clickLink, Html } from "./html";
-import { colorOf, hiddenCount, PROPERTY_LINE, PropsBox, withProperty } from "./Props";
+import { colorOf, emptyFields, hiddenCount, PROPERTY_LINE, PropsBox, withProperty } from "./Props";
 import { mod as modKey, shortcut } from "./platform";
 import { isQuery, QueryBlock } from "./Query";
 import { isTransform, TransformBlock } from "./Transform";
@@ -109,21 +109,22 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
             entries={props.block.properties.filter(([k]) => k !== "conflict")}
             types={props.block.types}
             reveal={isEditing() || arePropsShown(key())}
+            revealEmpty={arePropsShown(key())}
             readonly={props.readonly}
             onChange={(properties) =>
               void exec({ cmd: "set_properties", block: key(), properties: [...properties, ...props.block.properties.filter(([k]) => k === "conflict")] }, null)
             }
           />
-          <Show when={hiddenCount(props.block.properties, props.block.types)}>
-            {(n) => (
-              <button
-                class="props-toggle"
-                title={arePropsShown(key()) ? "Скрыть свойства, которые скрыты по умолчанию" : "Показать скрытые свойства"}
-                onClick={(e) => (e.stopPropagation(), togglePropsShown(key()))}
-              >
-                {arePropsShown(key()) ? "скрыть" : `${n()} ${plural(n(), "скрытое свойство", "скрытых свойства", "скрытых свойств")}`}
-              </button>
-            )}
+          {/* Filled hidden properties always have a mark; empty fields only open from the bullet's
+              menu (a mark under every TODO for Task's empty fields would be noise). */}
+          <Show when={!props.readonly && (arePropsShown(key()) || hiddenCount(props.block.properties, props.block.types))}>
+            <button
+              class="props-toggle"
+              title={arePropsShown(key()) ? "Скрыть свойства и пустые поля, которые скрыты по умолчанию" : "Показать скрытые свойства и пустые поля"}
+              onClick={(e) => (e.stopPropagation(), togglePropsShown(key()))}
+            >
+              {arePropsShown(key()) ? "скрыть" : `${hiddenCount(props.block.properties, props.block.types)} ${plural(hiddenCount(props.block.properties, props.block.types), "скрытое свойство", "скрытых свойства", "скрытых свойств")}`}
+            </button>
           </Show>
         </div>
       </div>
@@ -184,6 +185,13 @@ function bulletMenu(b: BlockView, page: string, readonly: boolean): MenuEntry[] 
   items.push("separator");
   if (!splitMarker(b.content, wf)[0] && wf.cycle[0])
     items.push({ label: "Сделать задачей", hint: wf.cycle[0], run: () => exec({ cmd: "set_content", block: b.key, content: `${wf.cycle[0]} ${b.content}`.trimEnd() }, null) });
+  const empty = emptyFields(b.properties, b.types).length;
+  if (empty || hiddenCount(b.properties, b.types) || arePropsShown(b.key))
+    items.push(
+      arePropsShown(b.key)
+        ? { label: "Скрыть поля", run: () => togglePropsShown(b.key) }
+        : { label: "Показать все поля", hint: empty ? `${empty} пуст.` : undefined, run: () => togglePropsShown(b.key) },
+    );
   if (b.children.length)
     items.push(
       { label: "Развернуть всё", run: () => setFoldedTree(b, false) },
@@ -413,7 +421,12 @@ function Editor(props: { block: BlockView }) {
     if (propKey || propValue) {
       const req = ++acRequest;
       const q = (propKey ?? propValue)![propKey ? 1 : 2];
-      const found = propKey ? await api.propertyKeys(q, 8) : await api.propertyValues(propValue![1], q, 8);
+      let found = propKey ? await api.propertyKeys(q, 8) : await api.propertyValues(propValue![1], q, 8);
+      if (propKey) {
+        // The block's own empty fields (its types') first.
+        const own = emptyFields(props.block.properties, props.block.types).filter((k) => k.toLowerCase().includes(q.toLowerCase()));
+        found = [...own, ...found.filter((k) => !own.includes(k) && !props.block.properties.some(([p]) => p === k))].slice(0, 8);
+      }
       if (req !== acRequest) return;
       const items = found.filter((x) => x !== q).map((label) => ({ label }));
       // `start`: where the replaced part begins — the line for a key, the value for a value.

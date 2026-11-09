@@ -162,7 +162,7 @@ try:
     s.js("const t = document.querySelector('textarea'); t.setSelectionRange(5, 5)")
     s.keys(" /свойство"); time.sleep(0.4); s.keys(ENTER); time.sleep(0.6)
     items = s.js("return [...document.querySelectorAll('.popup .item')].map(e => e.innerText)")
-    check("/Свойство lists keys", "genre" in items or "author" in items, items)
+    check("/Свойство lists keys, not those the block has", "жанр" in items and "genre" not in items and "author" not in items, items)
     s.keys(ESC); s.keys(ESC)
 finally:
     s.close()

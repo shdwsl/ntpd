@@ -58,6 +58,26 @@ try:
     s.keys(ESC); time.sleep(1.8)
     check("…and sets priority:: on the block", "- TODO купить молоко\n  priority:: high\n" in (G / f"journals/{TODAY}.md").read_text(), (G / f"journals/{TODAY}.md").read_text())
 
+    # Task's empty fields: from the bullet's menu, filled in place, hidden again.
+    second = "[...document.querySelectorAll('.journal:first-child .block')].find(b => b.innerText.includes('Arch Linux'))"
+    rows_of = lambda: s.js(f"return [...{second}.querySelectorAll(':scope > .row .prop-name')].map(e => e.innerText)")
+    s.js(f"const b = {second}.querySelector('.bullet'), r = b.getBoundingClientRect();"
+         "b.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 2, clientY: r.top + 2 }))")
+    time.sleep(0.2)
+    s.click(s.js("return [...document.querySelectorAll('.context-menu .item')].find(e => e.innerText.startsWith('Показать все поля'))")); time.sleep(0.4)
+    check("«Показать все поля» shows Task's empty fields", rows_of() == ["priority", "deadline", "scheduled"], rows_of())
+    s.click(s.js(f"return {second}.querySelector(':scope > .row .prop-enum')")); time.sleep(0.2)
+    s.click(s.js("return [...document.querySelectorAll('.context-menu .item')].find(e => e.innerText.startsWith('urgent'))")); time.sleep(1.8)
+    check("…filled in place", "  priority:: urgent\n" in (G / f"journals/{TODAY}.md").read_text(), (G / f"journals/{TODAY}.md").read_text())
+    s.click(s.js(f"return {second}.querySelector(':scope > .row .props-toggle')")); time.sleep(0.3)
+    check("…«скрыть» leaves the filled one", rows_of() == ["priority"], rows_of())
+    s.click(s.js(f"return {second}.querySelector('.rendered')")); s.wait("textarea")
+    s.js("const t = document.querySelector('textarea'); t.setSelectionRange(t.value.length, t.value.length)")
+    s.chord("\ue008", ENTER); s.keys("::"); time.sleep(0.6)
+    items = s.js("return [...document.querySelectorAll('.popup .item')].map(e => e.innerText)")
+    check(":: offers the block's empty fields first", items[:2] == ["deadline", "scheduled"], items)
+    s.keys(ESC); s.keys(ESC); time.sleep(0.3)
+
     found = search(s, "task")
     check("Task is found though it has no file", found[:1] == ["Task"], found)
     s.keys(ENTER); s.wait("h1.title")

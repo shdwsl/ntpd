@@ -59,6 +59,8 @@ export function PropsBox(props: {
   /** Types whose properties are shown only once set (an implicit `Task`'s priority, deadline…). */
   /** Also the properties shown only when asked (`show: hidden`): the block is opened up or edited. */
   reveal?: boolean;
+  /** Also the empty ones that wait to be filled (`show: filled` / `hidden`): «Показать все поля». */
+  revealEmpty?: boolean;
   /** «+ свойство» (a page's; a block adds them with `::` in its editor). */
   addable?: boolean;
   /** Ask for a key now (the page title's «Добавить свойство»); `onAdded` when that's over. */
@@ -88,8 +90,8 @@ export function PropsBox(props: {
       : specs
           // A workflow's value is the block's marker, not a property line.
           .filter((s) => !s.workflow && !props.entries.some(([k]) => k === s.key) && !hidden.has(s.key))
-          // Empty, only those to be filled in (`show: always`, the default).
-          .filter((s) => s.show === "always")
+          // Empty, only those to be filled in (`show: always`, the default), or all when asked.
+          .filter((s) => s.show === "always" || props.revealEmpty)
           .map((spec) => ({ key: spec.key, value: "", at: -1, spec }));
     const all = [...set, ...unset];
     const a = adding();
@@ -181,6 +183,13 @@ export function PropsBox(props: {
 export function hiddenCount(entries: [string, string][], types: string[]): number {
   const specs = specsFor(types, entries.map(([k]) => k));
   return entries.filter(([k]) => specs.find((s) => s.key === k)?.show === "hidden").length;
+}
+
+/** Fields of the types that are empty and not shown (`show: filled` / `hidden`). */
+export function emptyFields(entries: [string, string][], types: string[]): string[] {
+  return specsFor(types, [])
+    .filter((s) => !s.workflow && s.show !== "always" && !entries.some(([k]) => k === s.key))
+    .map((s) => s.key);
 }
 
 /** Why a value doesn't fit its spec (a warning: files are edited by hand too, nothing is refused). */
