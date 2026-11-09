@@ -211,7 +211,11 @@ fn a_marker_makes_a_task_without_the_tag() {
         ),
     ]);
     let s = Schema::build(&g);
-    assert!(s.warnings.is_empty(), "Task can be extended: {:?}", s.warnings);
+    assert!(
+        s.warnings.is_empty(),
+        "Task can be extended: {:?}",
+        s.warnings
+    );
     assert_eq!(s.block_types("TODO купить #home", &[]), ["home", "Task"]);
     assert_eq!(s.block_types("TODO купить", &[]), ["Task"]);
     // A type with its own workflow isn't made a Task; nor is text without a marker.
@@ -238,6 +242,30 @@ fn a_task_page_adds_to_the_builtins() {
     let s = Schema::build(&g);
     let task = s.get("Task").unwrap();
     let keys: Vec<&str> = task.properties.iter().map(|p| p.key.as_str()).collect();
-    assert_eq!(keys, ["status", "priority", "estimate", "deadline", "scheduled"]);
-    assert_eq!(task.properties[1].values[0].name, "A", "the page's definition wins");
+    assert_eq!(
+        keys,
+        ["status", "priority", "estimate", "deadline", "scheduled"]
+    );
+    assert_eq!(
+        task.properties[1].values[0].name, "A",
+        "the page's definition wins"
+    );
+}
+
+#[test]
+fn properties_say_when_they_show() {
+    let (_d, g) = graph(&[(
+        "pages/Book.md",
+        "---\nkind: type\nproperties:\n  author: text\n  isbn: { type: text, show: hidden }\n  due: { type: date, show: filled }\n  odd: { show: sometimes }\n---\n",
+    )]);
+    let s = Schema::build(&g);
+    let show = |k: &str| s.get("Book").unwrap().properties.iter().find(|p| p.key == k).unwrap().show;
+    use ntpd_schema::Show;
+    assert_eq!(show("author"), Show::Always);
+    assert_eq!(show("isbn"), Show::Hidden);
+    assert_eq!(show("due"), Show::Filled);
+    assert_eq!(show("odd"), Show::Always);
+    assert_eq!(s.warnings.len(), 1, "{:?}", s.warnings);
+    let task = s.get("Task").unwrap();
+    assert!(task.properties.iter().filter(|p| p.key != "status").all(|p| p.show == Show::Filled));
 }

@@ -2743,3 +2743,134 @@ main.board-pane {
     break-after: avoid;
   }
 }
+
+/* --- suggestions under a text field (Props.tsx TextInput) --- */
+.suggest-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: 1;
+  min-width: 0;
+}
+.suggest-wrap .prop-input {
+  flex: 1;
+}
+.suggest-list {
+  top: calc(100% + 2px);
+  min-width: 180px;
+}
+.suggest-item {
+  padding: 4px 10px;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.suggest-item.sel {
+  background: var(--accent-soft);
+  color: var(--link);
+}
+
+/* --- «+ свойство» --- */
+.prop-add {
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  color: var(--fg-faint);
+  padding: 2px 0;
+  cursor: pointer;
+}
+.prop-add:hover {
+  color: var(--link);
+}
+/* A page's: only while the pointer is over its properties (or they're empty: then the title). */
+.page-props .prop-add {
+  opacity: 0;
+  transition: opacity 0.1s;
+}
+.page:hover .page-props .prop-add,
+.journal:hover .page-props .prop-add,
+.page-props .prop-add:focus-visible {
+  opacity: 1;
+}
+/* A block's hidden properties, opened up by this. */
+.props-toggle {
+  display: block;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--fg-faint);
+  padding: 0;
+  margin: 1px 0 2px;
+  cursor: pointer;
+}
+.props-toggle:hover {
+  color: var(--link);
+}
+
+/* --- a type's properties, edited on its page (TypeSchema.tsx) --- */
+.schema-row.editable {
+  cursor: pointer;
+}
+.schema-row.editable:hover td,
+.schema-row.open td {
+  background: var(--bg-hover);
+}
+.schema-edit-row > td {
+  border-top: none;
+  padding: 0 0 8px;
+}
+.prop-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  font-size: 13px;
+}
+.prop-editor .spacer {
+  flex: 1;
+}
+.prop-editor .suggest-wrap {
+  flex: 0 1 220px;
+}
+.prop-editor .prop-desc {
+  min-width: 260px;
+}
+.prop-editor .prop-num {
+  width: 6em;
+}
+.prop-values {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 8px;
+  border-left: 2px solid var(--line);
+}
+.prop-values .badge {
+  min-width: 4em;
+  text-align: center;
+}
+.prop-many {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.view-button.danger {
+  color: var(--danger);
+}
+.prop-add-type {
+  margin-top: 6px;
+}
+.schema-add {
+  margin-top: 6px;
+  max-width: 280px;
+  display: flex;
+}
+a.inherited {
+  cursor: pointer;
+}
+

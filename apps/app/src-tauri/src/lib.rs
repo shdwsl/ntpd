@@ -352,6 +352,16 @@ async fn find_tags(state: State<'_, App>, query: String, limit: usize) -> Res<Ve
 }
 
 #[tauri::command]
+async fn property_keys(state: State<'_, App>, query: String, limit: usize) -> Res<Vec<String>> {
+    state.with(|c| c.property_keys(&query, limit))
+}
+
+#[tauri::command]
+async fn property_values(state: State<'_, App>, key: String, query: String, limit: usize) -> Res<Vec<String>> {
+    state.with(|c| c.property_values(&key, &query, limit))
+}
+
+#[tauri::command]
 async fn edit(state: State<'_, App>, cmd: EditCmd) -> Res<Outcome> {
     state.with(|c| c.run(cmd))
 }
@@ -549,6 +559,8 @@ pub fn run() {
             search,
             find_pages,
             find_tags,
+            property_keys,
+            property_values,
             edit,
             undo,
             redo,

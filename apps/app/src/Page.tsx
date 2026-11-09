@@ -2,12 +2,15 @@ import { createEffect, createResource, createSignal, For, on, Show, useContext }
 import { createStore, reconcile } from "solid-js/store";
 import { api, type BlockKey, type BlockView, type EditCmd, type PageView } from "./api";
 import { Block } from "./Block";
-import { PropsBox, SchemaTable } from "./Props";
+import { PropsBox } from "./Props";
+import { TypeSchema } from "./TypeSchema";
+import { metaSpecs } from "./meta";
 import { splitMarker } from "./markdown";
 import { TypeObjects } from "./Query";
 import { copyText, openMenu } from "./Menu";
 import { shortcut } from "./platform";
 import {
+  addingPageProp,
   closeSideItem,
   collapsed,
   deletePage,
@@ -23,6 +26,7 @@ import {
   schema,
   saveCollapsed,
   setError,
+  setAddingPageProp,
   setSidePath,
   startEmptyRow,
   typeIcon,
@@ -131,7 +135,13 @@ function PageProps(props: { page: PageView }) {
   return (
     <>
       <div class="page-props">
-        <PropsBox entries={props.page.properties} types={props.page.types} hide={["properties", "values"]} onChange={onChange} />
+        <PropsBox entries={props.page.properties} types={props.page.types} hide={["properties", "values"]}
+          addable
+          extra={metaSpecs(props.page.properties)}
+          startAdding={addingPageProp()?.toLowerCase() === props.page.name.toLowerCase()}
+          onAdded={() => setAddingPageProp(null)}
+          onChange={onChange}
+        />
       </div>
       <Show when={type()}>
         {(t) => (
@@ -153,9 +163,7 @@ function PageProps(props: { page: PageView }) {
                 </For>
               </Show>
             </div>
-            <Show when={t().properties.length} fallback={<p class="muted">Свойств пока нет: добавьте их в frontmatter (`properties:`).</p>}>
-              <SchemaTable specs={t().properties} own={t().name} />
-            </Show>
+            <TypeSchema type={t()} />
             <Show when={!tasks()}>
               <TypeObjects type={t().name} />
             </Show>
@@ -232,6 +240,7 @@ export function PageScreen(props: { name: string }) {
             onContextMenu={(e) =>
               openMenu(e, [
                 { label: "Переименовать", run: () => setRenaming(true) },
+                { label: "Добавить свойство", run: () => setAddingPageProp(props.name) },
                 { label: "Открыть справа", run: () => openInSidebar({ kind: "page", name: props.name }) },
                 { label: "Скопировать ссылку", run: () => copyText(`[[${props.name}]]`) },
                 { label: "Напечатать", run: () => void api.print().catch((e) => setError(String(e))) },

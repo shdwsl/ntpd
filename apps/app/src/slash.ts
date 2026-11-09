@@ -103,11 +103,13 @@ export const COMMANDS: SlashCommand[] = [
   { label: "Картинка", hint: "![](url)", keywords: "image picture изображение", apply: (t, a) => insert(t, a, "![](https://)", 4, 8) },
   {
     label: "Свойство",
-    hint: "ключ:: значение",
+    hint: "::",
     keywords: "property свойства",
+    // A line `::` opens the list of keys, as typing it does (Block.tsx); never the first line,
+    // which is the block's text.
     apply: (t, a) => {
-      const before = a > 0 && t[a - 1] !== "\n" ? "\n" : "";
-      return insert(t, a, `${before}ключ:: `, before.length, 4);
+      const before = a === 0 || t[a - 1] !== "\n" ? "\n" : "";
+      return insert(t, a, `${before}::`);
     },
   },
   { label: "Приоритет", hint: "priority::", keywords: "priority приоритет важность", ...property("priority", "high") },

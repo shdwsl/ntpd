@@ -258,6 +258,30 @@ impl Index {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Property keys of blocks containing `query` (any case), keys starting with it first,
+    /// then the most used. For `key::` autocomplete.
+    pub fn property_keys(&self, query: &str, limit: usize) -> Result<Vec<(String, usize)>> {
+        let mut stmt = self.db.prepare(
+            "SELECT key, count(*) AS n FROM properties GROUP BY key ORDER BY n DESC, key",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize))
+        })?;
+        let all: Vec<(String, usize)> = rows.collect::<Result<_, _>>()?;
+        Ok(ranked(all, query, |(k, _)| k, limit))
+    }
+
+    /// Values the key has on blocks, containing `query` (any case), the most used first.
+    pub fn property_values(&self, key: &str, query: &str, limit: usize) -> Result<Vec<String>> {
+        let mut stmt = self.db.prepare(
+            "SELECT value FROM properties WHERE key = ? AND value != ''
+             GROUP BY value ORDER BY count(*) DESC, value",
+        )?;
+        let rows = stmt.query_map([key], |r| r.get::<_, String>(0))?;
+        let all: Vec<String> = rows.collect::<Result<_, _>>()?;
+        Ok(ranked(all, query, |v| v, limit))
+    }
+
     /// For `#` autocomplete: as [`Self::find_pages`], without journals, plus names that are
     /// only referenced (a tag needn't have a page), lowercased as the refs keep them.
     pub fn find_tags(&self, query: &str, limit: usize) -> Result<Vec<String>> {
@@ -357,6 +381,19 @@ fn page_hash(g: &Graph, key: PageKey) -> Result<u64> {
         (h ^ b as u64).wrapping_mul(0x100000001b3)
     });
     Ok(h >> 1)
+}
+
+/// Those containing `query` (any case, Unicode — SQLite's `lower` is ASCII only), the ones
+/// starting with it first, otherwise in the given order.
+fn ranked<T>(all: Vec<T>, query: &str, text: impl Fn(&T) -> &String, limit: usize) -> Vec<T> {
+    let q = query.trim().to_lowercase();
+    let (mut first, rest): (Vec<T>, Vec<T>) = all
+        .into_iter()
+        .filter(|x| text(x).to_lowercase().contains(&q))
+        .partition(|x| text(x).to_lowercase().starts_with(&q));
+    first.extend(rest);
+    first.truncate(limit);
+    first
 }
 
 fn name_key(name: &str) -> String {

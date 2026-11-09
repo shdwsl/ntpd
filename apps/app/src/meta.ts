@@ -1,0 +1,54 @@
+// The fields a definition page has in its frontmatter (§5) as properties with specs of their own,
+// so its properties box offers them: `show` and `type` are picked from a list, empty ones are
+// there to fill in, and adding a key suggests them first.
+
+import type { PropSpec, PropType } from "./api";
+
+const spec = (key: string, ty: PropType, description: string, values: string[] = [], show: PropSpec["show"] = "always"): PropSpec => ({
+  key,
+  type: ty,
+  values: values.map((name) => ({ name, color: null, category: null })),
+  min: null,
+  max: null,
+  display: null,
+  to: null,
+  many: false,
+  workflow: false,
+  cycle: [],
+  task: true,
+  description,
+  source: "ntpd",
+  builtin: true,
+  show,
+});
+
+const TYPES = ["text", "number", "enum", "date", "ref", "image", "url", "bool"];
+
+/** A property page (`kind: property`): its definition, field by field. */
+const PROPERTY: PropSpec[] = [
+  spec("type", "enum", "Тип значения", TYPES),
+  spec(
+    "show",
+    "enum",
+    "Когда показывать у объектов: always — всегда, даже пустое; filled — только заполненное; hidden — скрыто, пока не раскрыть на блоке",
+    ["always", "filled", "hidden"],
+  ),
+  spec("description", "text", "Подсказка у свойства"),
+  spec("many", "bool", "Несколько значений через запятую", [], "filled"),
+  spec("key", "text", "Ключ в блоках (`ключ::`), если отличается от имени страницы", [], "filled"),
+  spec("display", "enum", "Вид числа", ["stars", "progress"], "filled"),
+  spec("min", "number", "Наименьшее число", [], "filled"),
+  spec("max", "number", "Наибольшее число", [], "filled"),
+  spec("to", "text", "Для ref: тип объектов, на которые ссылается", [], "filled"),
+];
+
+/** Any page: what `kind` makes it. */
+const KIND = spec("kind", "enum", "type — тип объектов, property — определение свойства, view — представление", ["type", "property", "view"], "filled");
+
+/** Specs of a page's own frontmatter fields, by its `kind`. */
+export function metaSpecs(frontmatter: [string, string][]): PropSpec[] {
+  const kind = frontmatter.find(([k]) => k === "kind")?.[1]?.trim();
+  if (kind === "property") return [KIND, ...PROPERTY];
+  // `kind` is only offered where there is one: on other pages it'd be the first suggestion always.
+  return kind ? [KIND] : [];
+}

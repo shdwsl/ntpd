@@ -44,6 +44,29 @@ impl PropType {
     }
 }
 
+/// When an object shows the property (`show:`, as Logseq's "hide by default" / "hide empty"):
+/// `always` — even empty, to fill in; `filled` — once it has a value; `hidden` — only when the
+/// block is opened up (or edited).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Show {
+    #[default]
+    Always,
+    Filled,
+    Hidden,
+}
+
+impl Show {
+    fn parse(s: &str) -> Option<Self> {
+        Some(match s.trim().to_lowercase().as_str() {
+            "always" | "yes" | "true" => Self::Always,
+            "filled" | "set" | "nonempty" | "hide-empty" | "hide_empty" => Self::Filled,
+            "hidden" | "hide" | "never" | "no" | "false" => Self::Hidden,
+            _ => return None,
+        })
+    }
+}
+
 /// Workflow category of an enum value (§5: todo / active / done / canceled).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -86,6 +109,10 @@ pub struct PropSpec {
     pub description: Option<String>,
     /// The type or property page that defined it.
     pub source: String,
+    /// Built into `Task` (its status, priority, deadline, scheduled) and not redefined by a
+    /// page: there is nothing to remove, only to override.
+    pub builtin: bool,
+    pub show: Show,
 }
 
 impl Default for PropSpec {
@@ -104,6 +131,8 @@ impl Default for PropSpec {
             task: true,
             description: None,
             source: String::new(),
+            builtin: false,
+            show: Show::Always,
         }
     }
 }
@@ -183,6 +212,7 @@ fn builtin_task() -> PropSpec {
         workflow: true,
         cycle: vec!["TODO".into(), "DOING".into(), "DONE".into()],
         source: "Task".to_owned(),
+        builtin: true,
         ..PropSpec::default()
     }
 }
@@ -202,6 +232,9 @@ fn builtin_task_props(properties: &BTreeMap<String, PropSpec>) -> Vec<PropSpec> 
             ty,
             values,
             source: TASK.to_owned(),
+            builtin: true,
+            // A task's own fields don't wait to be filled under every TODO.
+            show: Show::Filled,
             ..PropSpec::default()
         })
     };
@@ -307,7 +340,8 @@ impl Schema {
         // Own properties first, then inheritance.
         let mut own: HashMap<String, Vec<PropSpec>> = HashMap::new();
         for t in &raw {
-            let mut specs: Vec<PropSpec> = t.props.iter().map(|(k, v)| s.spec(k, v, &t.name)).collect();
+            let mut specs: Vec<PropSpec> =
+                t.props.iter().map(|(k, v)| s.spec(k, v, &t.name)).collect();
             if t.name.eq_ignore_ascii_case(TASK) {
                 if !specs.iter().any(|p| p.workflow) {
                     specs.insert(0, builtin_task());
@@ -474,6 +508,14 @@ impl Schema {
         p.display = str_of(m, "display").or(p.display);
         p.to = names_of(m.get("to")).into_iter().next().or(p.to);
         p.description = str_of(m, "description").or(p.description);
+        if let Some(v) = str_of(m, "show") {
+            match Show::parse(&v) {
+                Some(x) => p.show = x,
+                None => self.warnings.push(format!(
+                    "{source}: property {key}: show: {v:?} isn't always, filled or hidden"
+                )),
+            }
+        }
         if let Some(Value::Bool(b)) = m.get("many") {
             p.many = *b;
         }

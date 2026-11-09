@@ -6,13 +6,14 @@ import { copyText, type MenuEntry, openMenu } from "./Menu";
 import { dispatch } from "./commands";
 import { findCommands, type SlashCommand } from "./slash";
 import { clickLink, Html } from "./html";
-import { colorOf, PROPERTY_LINE, PropsBox, withProperty } from "./Props";
+import { colorOf, hiddenCount, PROPERTY_LINE, PropsBox, withProperty } from "./Props";
 import { mod as modKey, shortcut } from "./platform";
 import { isQuery, QueryBlock } from "./Query";
 import { isTransform, TransformBlock } from "./Transform";
 import { codeLangs } from "./plugins";
 import { fenceLang, PluginCode } from "./Ui";
 import {
+  arePropsShown,
   contentOf,
   editing,
   exec,
@@ -30,6 +31,7 @@ import {
   setCollapsedFor,
   setEditing,
   startEmptyRow,
+  togglePropsShown,
   typed,
   typeIcon,
   visibleTypes,
@@ -106,12 +108,23 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
           <PropsBox
             entries={props.block.properties.filter(([k]) => k !== "conflict")}
             types={props.block.types}
-            quiet={implicitTask(props.block) ? ["Task"] : []}
+            reveal={isEditing() || arePropsShown(key())}
             readonly={props.readonly}
             onChange={(properties) =>
               void exec({ cmd: "set_properties", block: key(), properties: [...properties, ...props.block.properties.filter(([k]) => k === "conflict")] }, null)
             }
           />
+          <Show when={hiddenCount(props.block.properties, props.block.types)}>
+            {(n) => (
+              <button
+                class="props-toggle"
+                title={arePropsShown(key()) ? "Скрыть свойства, которые скрыты по умолчанию" : "Показать скрытые свойства"}
+                onClick={(e) => (e.stopPropagation(), togglePropsShown(key()))}
+              >
+                {arePropsShown(key()) ? "скрыть" : `${n()} ${plural(n(), "скрытое свойство", "скрытых свойства", "скрытых свойств")}`}
+              </button>
+            )}
+          </Show>
         </div>
       </div>
       <Show when={hasChildren() && !folded()}>
@@ -311,7 +324,8 @@ interface Suggestion {
 }
 
 interface Autocomplete {
-  kind: "page" | "block" | "tag" | "slash";
+  /** `propkey`: a line `::query` (as Logseq's `::`); `propvalue`: a line `key:: query`. */
+  kind: "page" | "block" | "tag" | "slash" | "propkey" | "propvalue";
   /** Offset of `[[`, `((`, `#` or `/`. */
   start: number;
   items: Suggestion[];
@@ -393,6 +407,21 @@ function Editor(props: { block: BlockView }) {
       const start = before.length - slash[1].length - 1;
       return setAc(items.length ? { kind: "slash", start, items, sel: 0 } : null);
     }
+    // Properties: not on the first line, which is the block's text.
+    const propKey = /\n::([\p{L}\p{N}_-]*)$/u.exec(before);
+    const propValue = propKey ? null : /\n([\p{L}\p{N}_-]+):: ([^\n]*)$/u.exec(before);
+    if (propKey || propValue) {
+      const req = ++acRequest;
+      const q = (propKey ?? propValue)![propKey ? 1 : 2];
+      const found = propKey ? await api.propertyKeys(q, 8) : await api.propertyValues(propValue![1], q, 8);
+      if (req !== acRequest) return;
+      const items = found.filter((x) => x !== q).map((label) => ({ label }));
+      // `start`: where the replaced part begins — the line for a key, the value for a value.
+      const start = propKey ? propKey.index + 1 : before.length - q.length;
+      // A value being typed stays what Enter takes until ↓ picks a suggestion.
+      const sel = propValue && q ? -1 : 0;
+      return setAc(items.length ? { kind: propKey ? "propkey" : "propvalue", start, items, sel } : null);
+    }
     const page = /\[\[([^[\]\n]*)$/.exec(before);
     const block = /\(\(([^()\n]*)$/.exec(before);
     const tag = page || block ? null : TAG_TYPED.exec(before);
@@ -440,6 +469,15 @@ function Editor(props: { block: BlockView }) {
       return;
     }
     const v = ta.value;
+    if (a.kind === "propkey" || a.kind === "propvalue") {
+      // The rest of the line goes: a value is replaced whole.
+      const end = v.indexOf("\n", caret) < 0 ? v.length : v.indexOf("\n", caret);
+      const ins = a.kind === "propkey" ? `${item.label}:: ` : item.label;
+      change(v.slice(0, a.start) + ins + v.slice(end), a.start + ins.length);
+      // A value picked: the line is a property now, as Enter at its end makes it.
+      if (a.kind === "propvalue") lineToProperty(a.start + ins.length);
+      return;
+    }
     if (a.kind === "tag") {
       // The rest of the word goes; a space follows, as typing would go on after it.
       const after = v.slice(caret).replace(TAG_REST, "");
@@ -512,14 +550,16 @@ function Editor(props: { block: BlockView }) {
       const n = a.items.length;
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
-        setAc({ ...a, sel: (a.sel + (e.key === "ArrowDown" ? 1 : n - 1)) % n });
+        const from = a.sel < 0 ? (e.key === "ArrowDown" ? n - 1 : 0) : a.sel;
+        setAc({ ...a, sel: (from + (e.key === "ArrowDown" ? 1 : n - 1)) % n });
         return;
       }
-      if (e.key === "Enter" || e.key === "Tab") {
+      if ((e.key === "Enter" || e.key === "Tab") && a.sel >= 0) {
         e.preventDefault();
         void choose(a.items[a.sel]);
         return;
       }
+      if (e.key === "Enter") setAc(null);
       if (e.key === "Escape") {
         e.preventDefault();
         setAc(null);
@@ -639,6 +679,11 @@ function Editor(props: { block: BlockView }) {
 }
 
 /** A task by its marker alone, not tagged `#Task`: the type is there, its chip isn't (as in
- * Logseq), and its properties show once set. */
-const implicitTask = (b: BlockView) => visibleTypes(b).length < b.types.length;
+ * Logseq). */
 const shownTypes = (b: BlockView) => visibleTypes(b);
+
+/** 1 свойство, 2 свойства, 5 свойств. */
+const plural = (n: number, one: string, few: string, many: string) => {
+  const m10 = n % 10, m100 = n % 100;
+  return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many;
+};

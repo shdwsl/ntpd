@@ -51,6 +51,27 @@ export interface PropSpec {
   task: boolean;
   description: string | null;
   source: string;
+  /** Built into `Task` and not redefined by a page: overridden, never removed. */
+  builtin: boolean;
+  /** On objects: even empty / once filled / only when the block is opened up. */
+  show: Show;
+}
+
+export type Show = "always" | "filled" | "hidden";
+
+/** A property of a type as its page's editor writes it (crates/api typedef.rs). */
+export interface PropDef {
+  type: PropType;
+  values: { name: string; color: string | null; category: EnumValue["category"] }[];
+  many: boolean;
+  min: number | null;
+  max: number | null;
+  display: string | null;
+  to: string | null;
+  description: string | null;
+  show?: Show | null;
+  /** The key's property page defines it. */
+  inherit?: boolean;
 }
 
 export interface TypeDef {
@@ -271,6 +292,7 @@ export type EditCmd =
   | { cmd: "rename_page"; from: string; to: string }
   | { cmd: "set_frontmatter"; page: string; frontmatter: string }
   | { cmd: "set_page_property"; page: string; key: string; value: string | null }
+  | { cmd: "set_type_property"; page: string; key: string; from?: string | null; def: PropDef | null }
   | { cmd: "resolve_conflict"; block: BlockKey }
   | { cmd: "create_board"; name: string }
   | { cmd: "delete_board"; name: string }
@@ -411,6 +433,10 @@ export const api = {
   search: (query: string, limit = 30) => invoke<SearchResult[]>("search", { query, limit }),
   findPages: (query: string, limit = 10) => invoke<string[]>("find_pages", { query, limit }),
   findTags: (query: string, limit = 10) => invoke<string[]>("find_tags", { query, limit }),
+  /** Keys for `key::`: used on blocks, of property pages and types. */
+  propertyKeys: (query: string, limit = 10) => invoke<string[]>("property_keys", { query, limit }),
+  /** Values for a key: an enum's own first, then those used. */
+  propertyValues: (key: string, query: string, limit = 10) => invoke<string[]>("property_values", { key, query, limit }),
   edit: (cmd: EditCmd) => invoke<Outcome>("edit", { cmd }),
   undo: () => invoke<Outcome>("undo"),
   redo: () => invoke<Outcome>("redo"),

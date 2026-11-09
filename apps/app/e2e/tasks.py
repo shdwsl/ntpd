@@ -73,7 +73,7 @@ try:
     check("Task's columns: its properties, tags, page — not another type's", heads() == ["Название", "Статус", "priority", "deadline", "scheduled", "Теги", "Страница"], heads())
     tags = s.js("return [...document.querySelectorAll('.type-schema .query-table tbody tr')].map(r => [...r.querySelectorAll('.tag')].map(t => t.innerText).join(' '))")
     check("…the implicit Task isn't among the tags", all("Task" not in t for t in tags) and "#Saber" in tags, tags)
-    schema_keys = s.js("return [...document.querySelectorAll('.type-schema .schema-table td:first-child, .type-schema table:not(.query-table) td:first-child')].map(e => e.innerText.trim())")
+    schema_keys = s.js("return [...document.querySelectorAll('.type-schema .schema-table td:first-child, .type-schema table:not(.query-table) td:first-child')].map(e => e.innerText.split(' ')[0].trim())")
     check("Task's page shows its schema", {"priority", "deadline", "scheduled"} <= set(schema_keys), schema_keys)
     s.click(btn("Колонки")); time.sleep(0.2)
     chip = s.js("return [...document.querySelectorAll('.view-panel .view-chip')].find(b => b.innerText === 'jira-task')")

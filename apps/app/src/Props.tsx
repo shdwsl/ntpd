@@ -2,8 +2,8 @@
 // stars and progress for numbers, badges and a picker for enums, checkboxes, dates, links,
 // images. Objects also show their types' properties that aren't set yet, ready to fill.
 
-import { createSignal, For, Match, Show, Switch } from "solid-js";
-import type { PropSpec } from "./api";
+import { createEffect, createSignal, For, Match, Show, Switch } from "solid-js";
+import { api, type PropSpec } from "./api";
 import { clickLink, Html } from "./html";
 import { render } from "./markdown";
 import { propertyRenderers } from "./plugins";
@@ -57,29 +57,49 @@ export function PropsBox(props: {
   /** Only these keys (one property drawn by a Lua view). */
   only?: string[];
   /** Types whose properties are shown only once set (an implicit `Task`'s priority, deadline…). */
-  quiet?: string[];
+  /** Also the properties shown only when asked (`show: hidden`): the block is opened up or edited. */
+  reveal?: boolean;
+  /** «+ свойство» (a page's; a block adds them with `::` in its editor). */
+  addable?: boolean;
+  /** Ask for a key now (the page title's «Добавить свойство»); `onAdded` when that's over. */
+  startAdding?: boolean;
+  onAdded?: () => void;
+  /** Specs beyond the types' (a definition page's own fields, meta.ts): they win, and their keys
+   * are suggested first. */
+  extra?: PropSpec[];
   onChange: (next: [string, string][]) => void;
 }) {
   const [editing, setEditing] = createSignal<{ key: string; field: "key" | "value" } | null>(null);
+  /** Being added: «+ свойство» asks the key, then the value. */
+  const [adding, setAddingRaw] = createSignal<"key" | string | null>(null);
+  const setAdding = (v: "key" | string | null) => {
+    setAddingRaw(v);
+    if (v === null) props.onAdded?.();
+  };
+  createEffect(() => props.startAdding && setAddingRaw("key"));
   const rows = (): Row[] => {
     const hidden = new Set(props.hide ?? []);
-    const specs = specsFor(props.types, props.entries.map(([k]) => k));
+    const specs = [...(props.extra ?? []), ...specsFor(props.types, props.entries.map(([k]) => k)).filter((s) => !props.extra?.some((x) => x.key === s.key))];
     const set: Row[] = props.entries
       .map(([key, value], at) => ({ key, value, at, spec: specs.find((s) => s.key === key) }))
-      .filter((r) => !hidden.has(r.key));
+      .filter((r) => !hidden.has(r.key) && (props.reveal || r.spec?.show !== "hidden"));
     const unset: Row[] = props.readonly
       ? []
       : specs
           // A workflow's value is the block's marker, not a property line.
           .filter((s) => !s.workflow && !props.entries.some(([k]) => k === s.key) && !hidden.has(s.key))
-          .filter((s) => !props.quiet?.some((t) => t.toLowerCase() === s.source.toLowerCase()))
+          // Empty, only those to be filled in (`show: always`, the default).
+          .filter((s) => s.show === "always")
           .map((spec) => ({ key: spec.key, value: "", at: -1, spec }));
     const all = [...set, ...unset];
+    const a = adding();
+    if (a && a !== "key" && !all.some((r) => r.key === a)) all.push({ key: a, value: "", at: -1, spec: specsFor(props.types, [a]).find((x) => x.key === a) });
     return props.only ? all.filter((r) => props.only!.includes(r.key)) : all;
   };
 
   const setValue = (row: Row, value: string) => {
     setEditing(null);
+    if (adding() === row.key) setAdding(null);
     if (row.at < 0) {
       if (value.trim()) props.onChange([...props.entries, [row.key, value.trim()]]);
       return;
@@ -99,9 +119,28 @@ export function PropsBox(props: {
   const isEditing = (row: Row, field: "key" | "value") => editing()?.key === row.key && editing()?.field === field;
   const edit = (row: Row, field: "key" | "value") => !props.readonly && setEditing({ key: row.key, field });
 
+  const added = (key: string | null) => {
+    key = key?.trim() ?? "";
+    if (!key) return setAdding(null);
+    if (!PROPERTY_KEY.test(key)) {
+      setAdding(null);
+      return setError(`Недопустимое имя свойства: «${key}» (буквы, цифры, _ и -)`);
+    }
+    setAdding(key);
+    const row = rows().find((r) => r.key === key);
+    // An enum is picked from its menu; anything else is typed.
+    if (row?.spec?.type === "bool") props.onChange([...props.entries, [key, "true"]]);
+    else setEditing({ key, field: "value" });
+  };
+  const suggestKeys = async (q: string) => {
+    const own = (props.extra ?? []).map((s) => s.key).filter((k) => k.includes(q.trim().toLowerCase()) && !props.entries.some(([e]) => e === k));
+    const found = await api.propertyKeys(q, 8);
+    return [...own, ...found.filter((k) => !own.includes(k))].slice(0, 10);
+  };
+  const canAdd = () => !props.readonly && !props.only && !!props.addable;
   return (
-    <Show when={rows().length > 0}>
-      <div class="props">
+    <Show when={rows().length > 0 || adding()}>
+      <div class="props" classList={{ "props-addable": canAdd() }}>
         <For each={rows()}>
           {(row) => (
             <div class="prop" classList={{ unset: row.at < 0, invalid: !!problem(row) }} title={problem(row) ?? row.spec?.description ?? undefined}>
@@ -113,15 +152,35 @@ export function PropsBox(props: {
                   </span>
                 }
               >
-                <TextInput class="prop-key" value={row.key} onDone={(v) => (v === null ? setEditing(null) : setKey(row, v))} />
+                <TextInput class="prop-key" value={row.key} suggest={(q) => api.propertyKeys(q, 8)} onDone={(v) => (v === null ? setEditing(null) : setKey(row, v))} />
               </Show>
-              <Value row={row} readonly={props.readonly} editing={isEditing(row, "value")} onEdit={() => edit(row, "value")} onSet={(v) => setValue(row, v)} onCancel={() => setEditing(null)} />
+              <Value row={row} readonly={props.readonly} editing={isEditing(row, "value")} onEdit={() => edit(row, "value")} onSet={(v) => setValue(row, v)} onCancel={() => (setEditing(null), adding() === row.key && setAdding(null))} />
             </div>
           )}
         </For>
+        <Show when={canAdd()}>
+          <Show
+            when={adding() === "key"}
+            fallback={
+              <button class="prop-add" onClick={() => setAdding("key")}>
+                + свойство
+              </button>
+            }
+          >
+            <div class="prop">
+              <TextInput class="prop-key" value="" placeholder="ключ" suggest={suggestKeys} onDone={added} />
+            </div>
+          </Show>
+        </Show>
       </div>
     </Show>
   );
+}
+
+/** How many set properties are hidden until asked (`show: hidden`). */
+export function hiddenCount(entries: [string, string][], types: string[]): number {
+  const specs = specsFor(types, entries.map(([k]) => k));
+  return entries.filter(([k]) => specs.find((s) => s.key === k)?.show === "hidden").length;
 }
 
 /** Why a value doesn't fit its spec (a warning: files are edited by hand too, nothing is refused). */
@@ -144,32 +203,81 @@ export function problem(row: { value: string; spec?: PropSpec }): string | null 
   return null;
 }
 
-/** Text input that commits on Enter or blur and cancels on Escape (`null`). */
-function TextInput(props: { class: string; value: string; type?: string; onDone: (v: string | null) => void }) {
+/** Text input that commits on Enter or blur and cancels on Escape (`null`). With `suggest`, a
+ * list under it (the app's own, not `<datalist>`, a native popup in WebKitGTK): ↑/↓ pick,
+ * Enter or a click takes one. */
+export function TextInput(props: {
+  class: string;
+  value: string;
+  type?: string;
+  placeholder?: string;
+  /** Focus on mount (default): an editor opened by a click. */
+  autofocus?: boolean;
+  suggest?: (query: string) => Promise<string[]>;
+  onDone: (v: string | null) => void;
+}) {
   let done = false;
+  let req = 0;
+  const [items, setItems] = createSignal<string[]>([]);
+  const [sel, setSel] = createSignal(-1);
   const finish = (v: string | null) => {
     if (done) return;
     done = true;
+    setItems([]);
     props.onDone(v);
   };
+  const load = async (q: string) => {
+    if (!props.suggest) return;
+    const n = ++req;
+    const found = await props.suggest(q).catch(() => [] as string[]);
+    if (n !== req || done) return;
+    setItems(found.filter((x) => x !== q || found.length > 1).slice(0, 8));
+    setSel(-1);
+  };
   return (
-    <input
-      class={`prop-input ${props.class}`}
-      type={props.type ?? "text"}
-      value={props.value}
-      ref={(el) => queueMicrotask(() => el.focus())}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          finish(e.currentTarget.value);
-        } else if (e.key === "Escape") {
-          e.preventDefault();
-          e.stopPropagation();
-          finish(null);
-        }
-      }}
-      onBlur={(e) => finish(e.currentTarget.value)}
-    />
+    <span class="suggest-wrap">
+      <input
+        class={`prop-input ${props.class}`}
+        type={props.type ?? "text"}
+        value={props.value}
+        placeholder={props.placeholder}
+        ref={(el) => props.autofocus !== false && queueMicrotask(() => (el.focus(), void load(el.value)))}
+        onFocus={(e) => (done = false, void load(e.currentTarget.value))}
+        onInput={(e) => void load(e.currentTarget.value)}
+        onKeyDown={(e) => {
+          const list = items();
+          if ((e.key === "ArrowDown" || e.key === "ArrowUp") && list.length) {
+            e.preventDefault();
+            setSel((i) => (e.key === "ArrowDown" ? (i + 1) % list.length : (i <= 0 ? list.length : i) - 1));
+          } else if (e.key === "Enter") {
+            e.preventDefault();
+            finish(sel() >= 0 && list[sel()] !== undefined ? list[sel()] : e.currentTarget.value);
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            finish(null);
+          }
+        }}
+        onBlur={(e) => finish(e.currentTarget.value)}
+      />
+      <Show when={items().length}>
+        <div class="suggest-list popup">
+          <For each={items()}>
+            {(x, i) => (
+              <div
+                class="suggest-item"
+                classList={{ sel: i() === sel() }}
+                // Before the input's blur, which would commit what's typed.
+                onMouseDown={(e) => (e.preventDefault(), finish(x))}
+                onMouseEnter={() => setSel(i())}
+              >
+                {x}
+              </div>
+            )}
+          </For>
+        </div>
+      </Show>
+    </span>
   );
 }
 
@@ -194,7 +302,13 @@ function Value(props: {
           when={props.editing}
           fallback={<Html class="prop-text" html={v() ? render(display(v(), type(), spec()?.many)) : '<span class="empty">пусто</span>'} onClick={textClick} />}
         >
-          <TextInput class="prop-value" type={type() === "number" ? "number" : "text"} value={v()} onDone={done} />
+          <TextInput
+            class="prop-value"
+            type={type() === "number" ? "number" : "text"}
+            value={v()}
+            suggest={type() === "number" ? undefined : (q) => api.propertyValues(props.row.key, q, 8)}
+            onDone={done}
+          />
         </Show>
       }
     >
@@ -292,46 +406,3 @@ function Stars(props: { value: number; max: number; readonly?: boolean; onSet: (
   );
 }
 
-/** Properties of a type, for its page (read-only summary of the schema). */
-export function SchemaTable(props: { specs: PropSpec[]; own: string }) {
-  const details = (p: PropSpec) =>
-    [
-      p.values.length ? p.values.map((v) => v.name).join(" · ") : "",
-      p.min !== null || p.max !== null ? `${p.min ?? ""}…${p.max ?? ""}` : "",
-      p.display ?? "",
-      p.to ? `→ ${p.to}` : "",
-      p.many ? "несколько" : "",
-    ]
-      .filter(Boolean)
-      .join(", ");
-  return (
-    <table class="schema">
-      <thead>
-        <tr>
-          <th>Свойство</th>
-          <th>Тип</th>
-          <th>Детали</th>
-        </tr>
-      </thead>
-      <tbody>
-        <For each={props.specs}>
-          {(p) => (
-            <tr>
-              <td>
-                {p.key}
-                <Show when={p.source !== props.own}>
-                  <span class="inherited" title="унаследовано">
-                    {" "}
-                    ← {p.source}
-                  </span>
-                </Show>
-              </td>
-              <td>{p.type}</td>
-              <td class="muted">{details(p)}</td>
-            </tr>
-          )}
-        </For>
-      </tbody>
-    </table>
-  );
-}

@@ -11,6 +11,7 @@ pub mod git;
 pub mod ink;
 mod plugins;
 mod rename;
+pub mod typedef;
 mod views;
 mod watch;
 
@@ -170,6 +171,15 @@ pub enum EditCmd {
         page: String,
         key: String,
         value: Option<String>,
+    },
+    /// Sets, renames (`from`) or removes (`def: None`) one property of the type whose page is
+    /// `page` (`properties:` in its frontmatter); creates the page as `kind: type` if needed.
+    SetTypeProperty {
+        page: String,
+        key: String,
+        #[serde(default)]
+        from: Option<String>,
+        def: Option<typedef::PropDef>,
     },
     /// Keeps the version of a merge conflict that `block` belongs to (`conflict:: N side`).
     ResolveConflict {
@@ -919,7 +929,11 @@ impl Core {
             && TASK_PAGE.to_lowercase().contains(&q)
             && !out.iter().any(|n| n.eq_ignore_ascii_case(TASK_PAGE))
         {
-            let at = if TASK_PAGE.to_lowercase().starts_with(&q) { 0 } else { out.len() };
+            let at = if TASK_PAGE.to_lowercase().starts_with(&q) {
+                0
+            } else {
+                out.len()
+            };
             out.insert(at, TASK_PAGE.to_owned());
             out.truncate(limit);
         }
@@ -928,6 +942,60 @@ impl Core {
 
     pub fn find_tags(&self, query: &str, limit: usize) -> Result<Vec<String>> {
         Ok(self.index.find_tags(query, limit)?)
+    }
+
+    /// Property keys for `key::` autocomplete: those used on blocks, of property pages and of
+    /// types, containing `query`; the ones starting with it first, then the most used.
+    pub fn property_keys(&self, query: &str, limit: usize) -> Result<Vec<String>> {
+        let q = query.trim().to_lowercase();
+        let mut out: Vec<String> = self
+            .index
+            .property_keys(query, usize::MAX)?
+            .into_iter()
+            .map(|(k, _)| k)
+            .filter(|k| k != "id" && k != "conflict")
+            .collect();
+        let schema_keys = self.schema.properties().map(|p| p.key.clone()).chain(
+            self.schema
+                .types()
+                .flat_map(|t| t.properties.iter().map(|p| p.key.clone())),
+        );
+        for k in schema_keys {
+            if k.to_lowercase().contains(&q) && !out.contains(&k) {
+                out.push(k);
+            }
+        }
+        // Starting with the query first; stable, so use order stays within each group.
+        out.sort_by_key(|k| !k.to_lowercase().starts_with(&q));
+        out.truncate(limit);
+        Ok(out)
+    }
+
+    /// Values for `key`: an enum's own (any type's or the property page's) first, then those
+    /// used on blocks; containing `query`.
+    pub fn property_values(&self, key: &str, query: &str, limit: usize) -> Result<Vec<String>> {
+        let q = query.trim().to_lowercase();
+        let mut out: Vec<String> = Vec::new();
+        let specs = self.schema.property(key).into_iter().chain(
+            self.schema
+                .types()
+                .flat_map(|t| t.properties.iter())
+                .filter(|p| p.key == key),
+        );
+        for p in specs {
+            for v in &p.values {
+                if v.name.to_lowercase().contains(&q) && !out.contains(&v.name) {
+                    out.push(v.name.clone());
+                }
+            }
+        }
+        for v in self.index.property_values(key, query, limit)? {
+            if !out.contains(&v) {
+                out.push(v);
+            }
+        }
+        out.truncate(limit);
+        Ok(out)
     }
 
     pub fn missing_pages(&self) -> Result<Vec<String>> {
@@ -1182,6 +1250,12 @@ impl Core {
                 }
                 set_frontmatter(g, &page, (!m.is_empty()).then_some(Frontmatter::Map(m)))?
             }
+            EditCmd::SetTypeProperty {
+                page,
+                key,
+                from,
+                def,
+            } => typedef::set(g, &page, &key, from.as_deref(), def.as_ref())?,
             EditCmd::ResolveConflict { block } => self.resolve_edit(block)?,
             EditCmd::CreateBoard { name } => board::create(g, &name)?.0,
             EditCmd::DeleteBoard { name } => edit::Edit {
@@ -1399,7 +1473,11 @@ impl Core {
 }
 
 /// Sets the frontmatter of a page, creating the page (in the same step) if it doesn't exist.
-fn set_frontmatter(g: &Graph, name: &str, fm: Option<Frontmatter>) -> Result<edit::Edit> {
+pub(crate) fn set_frontmatter(
+    g: &Graph,
+    name: &str,
+    fm: Option<Frontmatter>,
+) -> Result<edit::Edit> {
     if let Some(page) = g.page_by_name(name) {
         return Ok(edit::Edit {
             ops: vec![Op::SetFrontmatter {

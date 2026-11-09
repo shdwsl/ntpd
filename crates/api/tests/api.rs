@@ -727,3 +727,140 @@ fn pasted_images_go_to_assets() {
     // Not a plain extension: no say in the path.
     assert!(core.save_asset("../x", b"").unwrap().ends_with(".bin"));
 }
+
+#[test]
+fn type_properties_are_edited_from_the_type_page() {
+    use ntpd_api::typedef::{PropDef, ValueDef};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "pages/Book.md",
+        "---\nkind: type\nicon: book\nproperties:\n  author: text\n  rating: number\n---\n",
+    );
+    write(
+        root,
+        "journals/2026-11-09.md",
+        "- Дюна #Book\n  genre:: Фантастика\n- Солярис #Book\n  genre:: фантастика\n- Война и мир #Book\n  genre:: Роман\n  genre-note:: x\n- TODO x\n  priority:: high\n",
+    );
+    let (mut core, _) = Core::open(root).unwrap();
+    let set = |core: &mut Core, page: &str, key: &str, from: Option<&str>, def: Option<PropDef>| {
+        core.run(EditCmd::SetTypeProperty {
+            page: page.into(),
+            key: key.into(),
+            from: from.map(Into::into),
+            def,
+        })
+        .unwrap();
+        core.save().unwrap();
+    };
+    let enum_of = |names: &[&str]| PropDef {
+        ty: "enum".into(),
+        values: names
+            .iter()
+            .map(|n| ValueDef {
+                name: (*n).into(),
+                ..Default::default()
+            })
+            .collect(),
+        ..PropDef::default()
+    };
+    set(
+        &mut core,
+        "Book",
+        "genre",
+        None,
+        Some(enum_of(&["sf", "drama"])),
+    );
+    assert_eq!(
+        read(root, "pages/Book.md"),
+        "---\nkind: type\nicon: book\nproperties:\n  author: text\n  rating: number\n  genre:\n    values:\n    - sf\n    - drama\n---\n"
+    );
+    let book = core.schema().get("Book").unwrap();
+    assert_eq!(book.properties[2].values.len(), 2);
+
+    // Renamed in place, then removed.
+    set(
+        &mut core,
+        "Book",
+        "writer",
+        Some("author"),
+        Some(PropDef {
+            ty: "ref".into(),
+            to: Some("Person".into()),
+            ..PropDef::default()
+        }),
+    );
+    let keys: Vec<String> = core
+        .schema()
+        .get("Book")
+        .unwrap()
+        .properties
+        .iter()
+        .map(|p| p.key.clone())
+        .collect();
+    assert_eq!(keys, ["writer", "rating", "genre"]);
+    set(&mut core, "Book", "rating", None, None);
+    assert!(!read(root, "pages/Book.md").contains("rating"));
+    assert!(
+        core.run(EditCmd::SetTypeProperty {
+            page: "Book".into(),
+            key: "bad key".into(),
+            from: None,
+            def: Some(PropDef::default())
+        })
+        .is_err()
+    );
+
+    // Task has no page: one is made, the built-ins stay.
+    set(
+        &mut core,
+        "Task",
+        "estimate",
+        None,
+        Some(PropDef {
+            ty: "number".into(),
+            ..PropDef::default()
+        }),
+    );
+    assert_eq!(
+        read(root, "pages/Task.md"),
+        "---\nkind: type\nproperties:\n  estimate: number\n---\n"
+    );
+    let keys: Vec<String> = core
+        .schema()
+        .get("Task")
+        .unwrap()
+        .properties
+        .iter()
+        .map(|p| p.key.clone())
+        .collect();
+    assert_eq!(
+        keys,
+        ["status", "estimate", "priority", "deadline", "scheduled"]
+    );
+
+    // Suggestions: keys by prefix first, values from the enum, then used ones (any case).
+    assert_eq!(
+        core.property_keys("gen", 10).unwrap(),
+        ["genre", "genre-note"]
+    );
+    assert!(
+        core.property_keys("", 50)
+            .unwrap()
+            .contains(&"priority".to_owned())
+    );
+    assert!(core.property_keys("ити", 10).unwrap().is_empty());
+    assert_eq!(
+        core.property_values("genre", "", 10).unwrap(),
+        ["sf", "drama", "Роман", "Фантастика", "фантастика"]
+    );
+    assert_eq!(
+        core.property_values("genre", "ФАН", 10).unwrap(),
+        ["Фантастика", "фантастика"]
+    );
+    assert_eq!(
+        core.property_values("priority", "", 10).unwrap(),
+        ["urgent", "high", "medium", "low"]
+    );
+}

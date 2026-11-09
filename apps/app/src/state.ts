@@ -110,6 +110,8 @@ const EMPTY_SCHEMA: Schema = {
     task: true,
     description: null,
     source: "Task",
+    builtin: true,
+    show: "filled",
   },
 };
 const [schema, setSchema] = createSignal<Schema>(EMPTY_SCHEMA);
@@ -363,28 +365,49 @@ export function setCollapsedFor(k: BlockKey, value: boolean) {
   setCollapsed(next);
 }
 
-/** Keys don't survive restarts, so pages remember collapsed blocks by position in the page. */
-const storageKey = (page: string) => `collapsed:${graphRoot()}:${page.toLowerCase()}`;
+/** The page whose properties ask for a new key (its title's «Добавить свойство»). */
+export const [addingPageProp, setAddingPageProp] = createSignal<string | null>(null);
 
+/** Blocks whose hidden properties (`show: hidden`) are opened up, remembered as collapsed ones are. */
+const [propsShown, setPropsShown] = createSignal<ReadonlySet<BlockKey>>(new Set());
+export const arePropsShown = (k: BlockKey) => propsShown().has(k);
+export function togglePropsShown(k: BlockKey) {
+  const next = new Set(propsShown());
+  if (!next.delete(k)) next.add(k);
+  setPropsShown(next);
+}
+
+/** Keys don't survive restarts, so pages remember collapsed blocks by position in the page. */
+const storageKey = (what: string, page: string) => `${what}:${graphRoot()}:${page.toLowerCase()}`;
+const SETS = [
+  ["collapsed", collapsed, setCollapsed],
+  ["props-shown", propsShown, setPropsShown],
+] as const;
+
+/** Collapsed blocks and opened-up properties of a page, back from storage. */
 export function restoreCollapsed(page: string, order: BlockKey[]) {
-  try {
-    const positions: number[] = JSON.parse(localStorage.getItem(storageKey(page)) ?? "[]");
-    const next = new Set(collapsed());
-    for (const p of positions) if (order[p] !== undefined) next.add(order[p]);
-    setCollapsed(next);
-  } catch {
-    // Unavailable or corrupt storage: start expanded.
+  for (const [what, get, set] of SETS) {
+    try {
+      const positions: number[] = JSON.parse(localStorage.getItem(storageKey(what, page)) ?? "[]");
+      const next = new Set(get());
+      for (const p of positions) if (order[p] !== undefined) next.add(order[p]);
+      set(next);
+    } catch {
+      // Unavailable or corrupt storage: start expanded.
+    }
   }
 }
 
 export function saveCollapsed(page: string, order: BlockKey[]) {
-  const c = collapsed();
-  const positions = order.flatMap((k, i) => (c.has(k) ? [i] : []));
-  try {
-    if (positions.length) localStorage.setItem(storageKey(page), JSON.stringify(positions));
-    else localStorage.removeItem(storageKey(page));
-  } catch {
-    // Not critical.
+  for (const [what, get] of SETS) {
+    const c = get();
+    const positions = order.flatMap((k, i) => (c.has(k) ? [i] : []));
+    try {
+      if (positions.length) localStorage.setItem(storageKey(what, page), JSON.stringify(positions));
+      else localStorage.removeItem(storageKey(what, page));
+    } catch {
+      // Not critical.
+    }
   }
 }
 
