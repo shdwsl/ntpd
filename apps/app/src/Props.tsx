@@ -69,6 +69,8 @@ export function PropsBox(props: {
   /** Specs beyond the types' (a definition page's own fields, meta.ts): they win, and their keys
    * are suggested first. */
   extra?: PropSpec[];
+  /** Keys of `extra` suggested only once something is typed (a page's `kind`). */
+  quiet?: string[];
   onChange: (next: [string, string][]) => void;
 }) {
   const [editing, setEditing] = createSignal<{ key: string; field: "key" | "value" } | null>(null);
@@ -95,7 +97,8 @@ export function PropsBox(props: {
           .map((spec) => ({ key: spec.key, value: "", at: -1, spec }));
     const all = [...set, ...unset];
     const a = adding();
-    if (a && a !== "key" && !all.some((r) => r.key === a)) all.push({ key: a, value: "", at: -1, spec: specsFor(props.types, [a]).find((x) => x.key === a) });
+    if (a && a !== "key" && !all.some((r) => r.key === a))
+      all.push({ key: a, value: "", at: -1, spec: specs.find((x) => x.key === a) ?? specsFor(props.types, [a]).find((x) => x.key === a) });
     return props.only ? all.filter((r) => props.only!.includes(r.key)) : all;
   };
 
@@ -135,7 +138,11 @@ export function PropsBox(props: {
     else setEditing({ key, field: "value" });
   };
   const suggestKeys = async (q: string) => {
-    const own = (props.extra ?? []).map((s) => s.key).filter((k) => k.includes(q.trim().toLowerCase()) && !props.entries.some(([e]) => e === k));
+    const typed = q.trim().toLowerCase();
+    const own = (props.extra ?? [])
+      .map((s) => s.key)
+      .filter((k) => k.includes(typed) && !props.entries.some(([e]) => e === k))
+      .filter((k) => !props.quiet?.includes(k) || (typed && k.startsWith(typed)));
     const found = await api.propertyKeys(q, 8);
     return [...own, ...found.filter((k) => !own.includes(k))].slice(0, 10);
   };

@@ -4,7 +4,7 @@ import { api, type BlockKey, type BlockView, type EditCmd, type PageView } from 
 import { Block } from "./Block";
 import { PropsBox } from "./Props";
 import { TypeSchema } from "./TypeSchema";
-import { metaSpecs } from "./meta";
+import { metaQuietKeys, metaSpecs } from "./meta";
 import { splitMarker } from "./markdown";
 import { TypeObjects } from "./Query";
 import { copyText, openMenu } from "./Menu";
@@ -139,6 +139,7 @@ function PageProps(props: { page: PageView }) {
         <PropsBox entries={props.page.properties} types={props.page.types} hide={["properties", "values"]}
           addable
           extra={metaSpecs(props.page.properties)}
+          quiet={metaQuietKeys(props.page.properties)}
           startAdding={addingPageProp()?.toLowerCase() === props.page.name.toLowerCase()}
           onAdded={() => setAddingPageProp(null)}
           onChange={onChange}

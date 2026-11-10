@@ -164,6 +164,19 @@ try:
     items = s.js("return [...document.querySelectorAll('.popup .item')].map(e => e.innerText)")
     check("/Свойство lists keys, not those the block has", "жанр" in items and "genre" not in items and "author" not in items, items)
     s.keys(ESC); s.keys(ESC)
+
+    # `kind` on a page without one: offered once typed, its values picked from the list.
+    go("Dune")
+    s.js("document.querySelector('.page-props .prop-add').click()"); time.sleep(0.5)
+    check("`kind` isn't the first suggestion of every page", suggestions()[:1] != ["kind"], suggestions())
+    s.keys("ki"); time.sleep(0.5)
+    check("…but is offered for «ki»", suggestions()[:1] == ["kind"], suggestions())
+    s.keys(DOWN + ENTER); time.sleep(0.6)
+    s.js("document.querySelector('.page-props .prop-enum').click()"); time.sleep(0.3)
+    opts = s.js("return [...document.querySelectorAll('.context-menu .item')].map(e => e.innerText.trim())")
+    check("…its values are type / property / view", all(x in opts for x in ["type", "property", "view"]), opts)
+    menu("type"); time.sleep(1)
+    check("…and `kind: type` is saved", saved(dune, "kind: type"), dune.read_text())
 finally:
     s.close()
 sys.exit(0 if ok else 1)

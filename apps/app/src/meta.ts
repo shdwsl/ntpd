@@ -49,6 +49,12 @@ const KIND = spec("kind", "enum", "type — тип объектов, property �
 export function metaSpecs(frontmatter: [string, string][]): PropSpec[] {
   const kind = frontmatter.find(([k]) => k === "kind")?.[1]?.trim();
   if (kind === "property") return [KIND, ...PROPERTY];
-  // `kind` is only offered where there is one: on other pages it'd be the first suggestion always.
-  return kind ? [KIND] : [];
+  // Every page may get a `kind` (that's how a tag becomes a type): its values are picked from the list.
+  return [KIND];
+}
+
+/** Keys of `metaSpecs` suggested only once typed: a page without `kind` gets it offered for `k…`,
+ * not as the first suggestion on every page. */
+export function metaQuietKeys(frontmatter: [string, string][]): string[] {
+  return frontmatter.some(([k]) => k === "kind") ? [] : ["kind"];
 }
