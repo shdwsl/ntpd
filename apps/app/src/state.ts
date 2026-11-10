@@ -38,10 +38,13 @@ export type Route =
 
 const [route, setRouteSignal] = createSignal<Route>({ kind: "journals" });
 const backStack: Route[] = [];
+/** Where «Назад» came from, for «Вперёд»; going somewhere new forgets it, as in a browser. */
+const forwardStack: Route[] = [];
 export { route };
 
 export function navigate(r: Route) {
   backStack.push(route());
+  forwardStack.length = 0;
   if (r.kind === "page") remember(r.name);
   setEditing(null);
   select(null);
@@ -55,7 +58,16 @@ export function openPage(name: string) {
 
 export function back() {
   const r = backStack.pop();
-  if (r) setRouteSignal(r);
+  if (!r) return;
+  forwardStack.push(route());
+  setRouteSignal(r);
+}
+
+export function forward() {
+  const r = forwardStack.pop();
+  if (!r) return;
+  backStack.push(route());
+  setRouteSignal(r);
 }
 
 // --- recent pages (sidebar), per graph ---

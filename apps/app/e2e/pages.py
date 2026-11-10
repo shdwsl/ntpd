@@ -42,6 +42,25 @@ try:
     s.keys("hello"); s.keys(ESC); time.sleep(1.6)
     check("i on the empty row starts the day", today.exists() and today.read_text() == "- hello\n", today.exists() and today.read_text())
 
+    # Back and forward: the mouse's side buttons (DOM 3 and 4) and Alt+← / Alt+→.
+    ALT, LEFT, RIGHT = "", "", ""
+    where = lambda: "journals" if s.js("return !!document.querySelector('.journals')") else s.js("return document.querySelector('h1.title')?.innerText")
+    side = lambda b: s.js("for (const t of ['mousedown', 'mouseup']) document.body.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, button: arguments[0] }))", b)
+    search_open(s, "Dune"); s.keys(ENTER); s.wait("h1.title"); time.sleep(0.3)
+    side(3); time.sleep(0.3)
+    check("the mouse's back button goes back", where() == "journals", where())
+    side(4); time.sleep(0.3)
+    check("…its forward button goes forward again", where() == "Dune", where())
+    s.js("document.activeElement.blur()")
+    s.chord(ALT, LEFT); time.sleep(0.3)
+    check("Alt+← goes back", where() == "journals", where())
+    s.chord(ALT, RIGHT); time.sleep(0.3)
+    check("Alt+→ goes forward", where() == "Dune", where())
+    side(3); time.sleep(0.3)
+    s.js("document.querySelector('.nav-item').click()"); time.sleep(0.3)
+    side(4); time.sleep(0.3)
+    check("going somewhere new forgets forward", where() == "journals", where())
+
     # Search: Ctrl+Backspace on a page found, twice.
     search_open(s, "Dune")
     s.chord(CTRL, BS); time.sleep(0.2)

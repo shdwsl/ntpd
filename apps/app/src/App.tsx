@@ -20,6 +20,7 @@ import { BoardList, BoardScreen } from "./Board";
 import { Search } from "./Search";
 import {
   back,
+  forward,
   editing,
   type Editing,
   notice,
@@ -154,6 +155,7 @@ export default function App() {
           { id: "search.open", title: "Поиск", run: () => setSearching(true) },
           { id: "palette.open", title: "Команды", hidden: true, run: () => setPalette({ contexts: contexts(), editing: editing() }) },
           { id: "nav.back", title: "Назад", run: back },
+          { id: "nav.forward", title: "Вперёд", run: forward },
           { id: "keymap.reload", title: "Перечитать раскладку клавиш", run: () => void loadKeymap() },
           { id: "graph.save", title: "Сохранить (и синхронизировать, если она автоматическая)", enabled: () => !!graph(), run: () => void saveNow() },
           { id: "plugins.manage", title: "Плагины графа…", enabled: () => !!graph(), run: () => setManaging(true) },
@@ -199,6 +201,14 @@ export default function App() {
   createEffect(() => editing() && resetNormalMode());
   onMount(() => window.addEventListener("keydown", onKey));
   onCleanup(() => window.removeEventListener("keydown", onKey));
+  // The mouse's side buttons (DOM buttons 3 and 4): back and forward, as in a browser.
+  const onMouseNav = (e: MouseEvent) => {
+    if (e.button !== 3 && e.button !== 4) return;
+    e.preventDefault();
+    if (e.type === "mouseup") (e.button === 3 ? back : forward)();
+  };
+  onMount(() => (window.addEventListener("mousedown", onMouseNav), window.addEventListener("mouseup", onMouseNav)));
+  onCleanup(() => (window.removeEventListener("mousedown", onMouseNav), window.removeEventListener("mouseup", onMouseNav)));
 
   return (
     <>

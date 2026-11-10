@@ -112,6 +112,7 @@ const DEFAULTS: Keymap = {
     "mod+shift+p": "palette.open",
     "mod+s": "graph.save",
     [isMac ? "mod+[" : "alt+left"]: "nav.back",
+    [isMac ? "mod+]" : "alt+right"]: "nav.forward",
     "g j": "nav.journals",
     "g a": "nav.pages",
     "g b": "nav.boards",
