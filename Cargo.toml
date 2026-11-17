@@ -5,7 +5,7 @@ members = ["crates/*", "apps/cli", "apps/app/src-tauri", "apps/app/plugins/*"]
 exclude = ["spikes"]
 
 [workspace.package]
-version = "0.10.3"
+version = "0.10.4"
 edition = "2024"
 license = "MIT"
 
