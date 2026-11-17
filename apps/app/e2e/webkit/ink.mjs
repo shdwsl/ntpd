@@ -152,7 +152,7 @@ const worldAt = async (wx, wy) => {
 };
 const w0 = (await camera());
 const wp = [(390 - w0.x) / w0.z, (623.5 - w0.y) / w0.z];
-for (const k of ["Meta+Minus", "Meta+Minus", "Meta+Minus"]) await page.keyboard.press(k);
+for (let i = 0; i < 6; i++) await page.keyboard.press("Meta+Minus");
 await page.waitForTimeout(200);
 const zOut = (await camera()).z;
 check(zOut < 0.6 && (await worldAt(...wp))[3] > 100, `the ink is there zoomed out (×${zOut.toFixed(2)})`);

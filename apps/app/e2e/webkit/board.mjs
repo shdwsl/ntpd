@@ -110,7 +110,7 @@ check(all.length === 2, "card and ref remain");
 const t0 = await page.locator(".board-world").getAttribute("style");
 await page.keyboard.press("Meta+Equal");
 const t1 = await page.locator(".board-world").getAttribute("style");
-check(t0 !== t1 && t1.includes("scale(1.25)"), "⌘= zooms in");
+check(t0 !== t1 && t1.includes("scale(1.1)"), "⌘= zooms in by 10%");
 await page.mouse.move(...at(600, 400));
 await page.mouse.wheel(0, 100);
 await page.waitForTimeout(50);

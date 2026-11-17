@@ -43,6 +43,9 @@ import { shortcut } from "./platform";
 import { exec, graphRoot, navigate, refresh, setError, version } from "./state";
 import { dark } from "./theme";
 
+const ZOOM_IN = 1.1;
+const ZOOM_OUT = 1 / ZOOM_IN;
+
 export type Tool = "select" | "hand" | "pen" | "marker" | "eraser" | "lasso" | "card" | "sticky" | "text" | "rect" | "ellipse" | "diamond" | "arrow" | "line" | "frame" | "query" | "page";
 
 /** Keys: `board.tool.<tool>` commands (commands.ts). */
@@ -972,7 +975,13 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     const wheel = (e: WheelEvent) => {
       if ((e.target as HTMLElement).closest(".board-ui, .board-live")) return;
       e.preventDefault();
-      if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.01)), e.clientX, e.clientY);
+      if (e.ctrlKey || e.metaKey) {
+        const delta = -e.deltaY * (e.deltaMode ? 0.05 : 0.01) / 3;
+        // Mouse wheels commonly send 100–120 pixels per notch: cap their step,
+        // while retaining smaller, continuous trackpad deltas.
+        const step = Math.log(ZOOM_IN);
+        zoomAt(Math.exp(Math.max(-step, Math.min(step, delta))), e.clientX, e.clientY);
+      }
       else {
         const c = cam();
         setCam({ ...c, x: c.x - e.deltaX, y: c.y - e.deltaY });
@@ -1134,8 +1143,8 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       bc("board.cut", "Вырезать", () => (copy(), void removeSelection()), { enabled: () => hasSel() || inkSel().size > 0, nativeKey: "mod+x" }),
       bc("board.paste", "Вставить", paste, { nativeKey: "mod+v" }),
       bc("board.duplicate", "Дублировать", () => (copy(false), pasteElements()), { enabled: hasSel }),
-      bc("board.zoom-in", "Приблизить", () => zoomAt(1.25)),
-      bc("board.zoom-out", "Отдалить", () => zoomAt(0.8)),
+      bc("board.zoom-in", "Приблизить", () => zoomAt(ZOOM_IN)),
+      bc("board.zoom-out", "Отдалить", () => zoomAt(ZOOM_OUT)),
       bc("board.zoom-reset", "Масштаб 100%", () => setCam({ ...cam(), z: 1 })),
       bc("board.fit", "Показать всё", () => fit()),
       bc("board.to-front", "На передний план", () => setZ(true), { enabled: hasSel }),
@@ -1498,13 +1507,13 @@ export function BoardScreen(props: { name: string; focus?: string }) {
         </div>
       </Show>
       <div class="board-ui board-zoom">
-        <button class="icon-button" title={`Уменьшить (${shortcut("−")})`} onClick={() => zoomAt(0.8)}>
+        <button class="icon-button" title={`Уменьшить (${shortcut("−")})`} onClick={() => zoomAt(ZOOM_OUT)}>
           −
         </button>
         <button class="text-button" title={`Всё на экране (${shortcut("1")}); 100% — ${shortcut("0")}`} onClick={() => fit()}>
           {Math.round(cam().z * 100)}%
         </button>
-        <button class="icon-button" title={`Увеличить (${shortcut("+")})`} onClick={() => zoomAt(1.25)}>
+        <button class="icon-button" title={`Увеличить (${shortcut("+")})`} onClick={() => zoomAt(ZOOM_IN)}>
           +
         </button>
       </div>
@@ -1614,13 +1623,13 @@ export function BoardList() {
         onInput={(e) => setFilter(e.currentTarget.value)}
         onKeyDown={(e) => e.key === "Enter" && shown().length === 0 && void create()}
       />
-      <ul class="page-list">
+      <ul class="board-grid">
         <For each={shown()}>
           {(b) => (
-            <li class="board-row">
-              <a onClick={() => navigate({ kind: "board", name: b.name })}>{b.name}</a>
-              <span class="muted">{b.elements}</span>
-              <button class="text-button danger" title={`Удалить доску (отменить — ${shortcut("Z")})`} onClick={() => void del(b.name)}>
+            <li class="board-row" data-board={b.name}>
+              <button class="board-open" onClick={() => navigate({ kind: "board", name: b.name })}>{b.name}</button>
+              <span class="muted board-count">Элементов: {b.elements}</span>
+              <button class="text-button danger board-delete" aria-label={`Удалить доску ${b.name}`} title={`Удалить доску (отменить — ${shortcut("Z")})`} onClick={(e) => { e.stopPropagation(); void del(b.name); }}>
                 {deleting() === b.name ? "Удалить?" : "×"}
               </button>
             </li>
