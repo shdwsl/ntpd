@@ -19,6 +19,8 @@ export interface Command {
   enabled?: () => boolean;
   /** Not in the palette (motions like j/k). */
   hidden?: boolean;
+  /** Let this native chord produce its clipboard event instead of running on keydown. */
+  nativeKey?: string;
   run: () => unknown;
 }
 
@@ -315,6 +317,7 @@ export function dispatch(e: KeyboardEvent, contexts: Context[]): boolean {
       const id = km.get(ctx)?.get(key);
       const c = id && command(ctx, id);
       if (c && (c.enabled?.() ?? true)) {
+        if (c.nativeKey === chord) return false;
         c.run();
         return true;
       }

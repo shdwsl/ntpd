@@ -1008,17 +1008,81 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     void put(els.map((o) => ({ ...o, x: n(o.x) + dx, y: n(o.y) + dy })));
   }
 
-  function copy() {
+  function copy(writeClipboard = true) {
     clipboard = elements().filter((e) => selected().has(e.id)).map((e) => ({ ...e }));
+    // Also replace any old system image and ensure a subsequent native paste event fires.
+    if (writeClipboard) void navigator.clipboard?.writeText("ntpd:board-elements").catch(() => {});
   }
 
-  function paste() {
+  function pasteElements() {
     if (!clipboard.length) return;
     const z = maxZ();
     void add(clipboard.map((e, i) => ({ ...e, x: n(e.x) + 24, y: n(e.y) + 24, z: e.type === "frame" ? n(e.z) : z + 1 + i })));
     // Pasting again goes further down.
     clipboard = clipboard.map((e) => ({ ...e, x: n(e.x) + 24, y: n(e.y) + 24 }));
   }
+
+  let disposed = false;
+  onCleanup(() => (disposed = true));
+
+  async function pasteImages(images: Blob[]) {
+    const name = board();
+    const root = graphRoot();
+    const r = container.getBoundingClientRect();
+    const centre = toWorld(r.left + r.width / 2, r.top + r.height / 2);
+    try {
+      const cards = await Promise.all(images.map(async (image, i) => {
+        const mime = image.type.slice(6);
+        const ext = ({ jpeg: "jpg", "svg+xml": "svg" })[mime] ?? mime;
+        const path = await api.saveAsset(image, ext);
+        return { ...newElement("card", { x: centre.x + i * 24, y: centre.y + i * 24, w: 0, h: 0 }), text: `![](${path})` };
+      }));
+      // Do not insert into a different board/graph if navigation happened while saving.
+      if (!disposed && board() === name && graphRoot() === root) await add(cards);
+    } catch (err) {
+      if (!disposed) setError(`Не удалось вставить изображение: ${err}`);
+    }
+  }
+
+  // Palette / remapped keys have no native paste event. Ctrl/Cmd+V uses onPaste below,
+  // which also works in webviews without navigator.clipboard.read permissions.
+  async function paste() {
+    const name = board();
+    const root = graphRoot();
+    let images: Blob[] = [];
+    try {
+      const items = await navigator.clipboard.read();
+      images = await Promise.all(items.flatMap((item) => {
+        const type = item.types.find((t) => t.startsWith("image/"));
+        return type ? [item.getType(type)] : [];
+      }));
+    } catch {
+      // Clipboard API unavailable or access denied: the internal board buffer still works.
+    }
+    if (disposed || board() !== name || graphRoot() !== root) return;
+    if (images.length) await pasteImages(images);
+    else pasteElements();
+  }
+
+  const onPaste = (e: ClipboardEvent) => {
+    if (e.defaultPrevented || picking() || (e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) return;
+    const images = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+    if (images.length) {
+      e.preventDefault();
+      void pasteImages(images);
+    } else if (clipboard.length) {
+      e.preventDefault();
+      pasteElements();
+    }
+  };
+
+  const onCopy = (e: ClipboardEvent) => {
+    if (e.defaultPrevented || picking() || !(selected().size || (e.type === "cut" && inkSel().size)) || !e.clipboardData || (e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) return;
+    e.preventDefault();
+    copy(false);
+    e.clipboardData.setData("text/plain", "ntpd:board-elements");
+    if (e.type === "cut") void removeSelection();
+  };
 
   function setZ(front: boolean) {
     const els = elements().filter((e) => selected().has(e.id) && e.type !== "frame");
@@ -1046,10 +1110,10 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       bc("edit.undo", "Отменить", () => void exec("undo")),
       bc("edit.redo", "Повторить", () => void exec("redo")),
       bc("board.select-all", "Выделить всё", () => (setSelected(new Set(elements().map((x) => x.id))), setInkSel(new Set(strokes().map((x) => x.id))))),
-      bc("board.copy", "Копировать", copy, { enabled: hasSel }),
-      bc("board.cut", "Вырезать", () => (copy(), void removeSelection()), { enabled: () => hasSel() || inkSel().size > 0 }),
-      bc("board.paste", "Вставить", paste),
-      bc("board.duplicate", "Дублировать", () => (copy(), paste()), { enabled: hasSel }),
+      bc("board.copy", "Копировать", copy, { enabled: hasSel, nativeKey: "mod+c" }),
+      bc("board.cut", "Вырезать", () => (copy(), void removeSelection()), { enabled: () => hasSel() || inkSel().size > 0, nativeKey: "mod+x" }),
+      bc("board.paste", "Вставить", paste, { nativeKey: "mod+v" }),
+      bc("board.duplicate", "Дублировать", () => (copy(false), pasteElements()), { enabled: hasSel }),
       bc("board.zoom-in", "Приблизить", () => zoomAt(1.25)),
       bc("board.zoom-out", "Отдалить", () => zoomAt(0.8)),
       bc("board.zoom-reset", "Масштаб 100%", () => setCam({ ...cam(), z: 1 })),
@@ -1082,10 +1146,16 @@ export function BoardScreen(props: { name: string; focus?: string }) {
   onMount(() => {
     window.addEventListener("keydown", onKey);
     window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("paste", onPaste);
+    window.addEventListener("copy", onCopy);
+    window.addEventListener("cut", onCopy);
   });
   onCleanup(() => {
     window.removeEventListener("keydown", onKey);
     window.removeEventListener("keyup", onKeyUp);
+    window.removeEventListener("paste", onPaste);
+    window.removeEventListener("copy", onCopy);
+    window.removeEventListener("cut", onCopy);
   });
 
   // --- editing text (a query card's source) ---
