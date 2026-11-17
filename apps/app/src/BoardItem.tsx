@@ -1,6 +1,6 @@
 // One box on a board, drawn by its kind; text-bearing ones edit in place.
 
-import { For, Match, onCleanup, onMount, Show, Switch } from "solid-js";
+import { createMemo, For, Match, onCleanup, onMount, Show, Switch } from "solid-js";
 import type { BlockView, BoardElement, BoardView } from "./api";
 import { colorVar, n } from "./Board";
 import { Html } from "./html";
@@ -21,6 +21,9 @@ export function BoardItem(props: {
   onView: (view: string) => void;
 }) {
   const e = () => props.el;
+  const html = createMemo(() => render(e().text ?? ""));
+  // Only a standalone image fills its box; Markdown with text keeps normal layout.
+  const imageOnly = () => /^(card|sticky|text)$/.test(e().type) && /^<p>\s*<img [^>]*>\s*<\/p>\s*$/.test(html());
   const style = () => ({
     left: `${n(e().x)}px`,
     top: `${n(e().y)}px`,
@@ -32,7 +35,7 @@ export function BoardItem(props: {
   return (
     <div
       class={`board-el board-${known() ? e().type : "unknown"}`}
-      classList={{ selected: props.selected, colored: !!e().color, editing: props.editing }}
+      classList={{ selected: props.selected, colored: !!e().color, editing: props.editing, "board-image": imageOnly() }}
       data-el={e().id}
       style={style()}
     >
@@ -42,7 +45,7 @@ export function BoardItem(props: {
         </Match>
         <Match when={e().type === "card" || e().type === "sticky" || e().type === "text"}>
           <Show when={e().text} fallback={<span class="board-empty">{e().type === "text" ? "Текст" : ""}</span>}>
-            <Html class="board-md" html={render(e().text!)} onClick={() => {}} />
+            <Html class="board-md" html={html()} onClick={() => {}} />
           </Show>
         </Match>
         <Match when={e().type === "shape"}>

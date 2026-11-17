@@ -2134,6 +2134,23 @@ main.board-pane {
 .board-md p {
   margin: 0;
 }
+.board-image {
+  padding: 0;
+  overflow: hidden;
+}
+.board-image .board-md,
+.board-image .board-md > p {
+  width: 100%;
+  height: 100%;
+}
+.board-image .board-md img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  object-fit: contain;
+}
 .board-query pre {
   margin: 0 12px 10px;
   font: 12px/1.4 var(--mono);
@@ -2952,4 +2969,3 @@ main.board-pane {
 a.inherited {
   cursor: pointer;
 }
-

@@ -1025,17 +1025,37 @@ export function BoardScreen(props: { name: string; focus?: string }) {
   let disposed = false;
   onCleanup(() => (disposed = true));
 
+  function imageSize(blob: Blob): Promise<[number, number]> {
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(blob);
+      const image = new Image();
+      const done = (size: [number, number]) => {
+        URL.revokeObjectURL(url);
+        resolve(size);
+      };
+      image.onload = () => done([image.naturalWidth || 480, image.naturalHeight || 320]);
+      image.onerror = () => done([480, 320]);
+      image.src = url;
+    });
+  }
+
   async function pasteImages(images: Blob[]) {
     const name = board();
     const root = graphRoot();
     const r = container.getBoundingClientRect();
     const centre = toWorld(r.left + r.width / 2, r.top + r.height / 2);
+    const maxWidth = Math.max(20, Math.min(640, r.width * 0.75 / cam().z));
+    const maxHeight = Math.max(20, Math.min(480, r.height * 0.75 / cam().z));
     try {
       const cards = await Promise.all(images.map(async (image, i) => {
         const mime = image.type.slice(6);
         const ext = ({ jpeg: "jpg", "svg+xml": "svg" })[mime] ?? mime;
         const path = await api.saveAsset(image, ext);
-        return { ...newElement("card", { x: centre.x + i * 24, y: centre.y + i * 24, w: 0, h: 0 }), text: `![](${path})` };
+        const [iw, ih] = await imageSize(image);
+        const scale = Math.min(1, maxWidth / iw, maxHeight / ih);
+        const w = Math.max(20, Math.round(iw * scale));
+        const h = Math.max(20, Math.round(ih * scale));
+        return { ...newElement("card", { x: centre.x - w / 2 + i * 24, y: centre.y - h / 2 + i * 24, w, h }), text: `![](${path})` };
       }));
       // Do not insert into a different board/graph if navigation happened while saving.
       if (!disposed && board() === name && graphRoot() === root) await add(cards);
