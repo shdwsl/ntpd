@@ -2134,6 +2134,10 @@ main.board-pane {
 .board-md p {
   margin: 0;
 }
+.board-md img {
+  -webkit-user-drag: none;
+  user-select: none;
+}
 .board-image {
   padding: 0;
   overflow: hidden;

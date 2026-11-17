@@ -78,6 +78,29 @@ try {
     return getComputedStyle(img).objectFit === "contain" && Math.abs(b.width - c.width) < 1 && Math.abs(b.height - c.height) < 1;
   });
   assert.ok(await fits(), "image fills the card with contain, without cropping");
+  // Grab the image itself, not its card's padding: native image dragging must not
+  // steal the pointer and show a translucent ghost instead of moving the card.
+  await page.evaluate(() => {
+    window.__nativeImageDrags = 0;
+    document.addEventListener("dragstart", (e) => {
+      if (e.target instanceof HTMLImageElement && !e.defaultPrevented) window.__nativeImageDrags++;
+    });
+  });
+  await page.keyboard.press("Escape");
+  const imgBox = await page.locator(".board-card img").boundingBox();
+  await page.mouse.move(imgBox.x + imgBox.width / 2, imgBox.y + imgBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(imgBox.x + imgBox.width / 2 + 60, imgBox.y + imgBox.height / 2 + 40, { steps: 8 });
+  const movingBox = await page.locator(".board-card").boundingBox();
+  assert.ok(Math.abs(movingBox.x - cardBox.x - 60) < 2 && Math.abs(movingBox.y - cardBox.y - 40) < 2, "card follows the pointer while held down on the image");
+  await page.mouse.up();
+  await page.waitForFunction(([x, y]) => {
+    const e = window.__boards.paste.elements[0];
+    return e.x === x + 60 && e.y === y + 40;
+  }, [els[0].x, els[0].y]);
+  assert.equal(await page.evaluate(() => window.__nativeImageDrags), 0, "no native translucent image drag");
+  assert.equal(await page.evaluate(() => window.__cmds.filter((c) => c.cmd === "put_elements").length), 1, "image drag commits one board move");
+  assert.equal(await page.locator(".board-card img").evaluate((img) => img.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true }))), false, "board also cancels native image drag as a fallback");
   const handle = await page.locator(".board-handle.se[data-handle]").boundingBox();
   await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
   await page.mouse.down();
@@ -136,7 +159,7 @@ try {
   await page.waitForFunction(() => document.querySelectorAll(".board-image").length === 6);
   assert.equal(await page.locator(`.board-el[data-el="${image.id}"]`).evaluate((el) => el.classList.contains("board-image")), false, "mixed text/image cards keep normal Markdown layout");
   assert.deepEqual(errors, []);
-  console.log("ok   board paste: clipboard, natural sizes, portrait/small images, resize fitting, mixed Markdown, internal copy and errors");
+  console.log("ok   board paste: clipboard, image dragging without ghost, natural sizes, resize fitting, mixed Markdown, internal copy and errors");
 } finally {
   await browser.close();
 }

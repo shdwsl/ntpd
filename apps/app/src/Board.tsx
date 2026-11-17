@@ -1248,6 +1248,10 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       onPointerUp={(e) => void onPointerUp(e)}
       onPointerCancel={(e) => void onPointerUp(e)}
       onDblClick={onDblClick}
+      onDragStart={(e) => {
+        // Images belong to the board's pointer gestures, not the browser's native DnD.
+        if ((e.target as HTMLElement).closest(".board-md img")) e.preventDefault();
+      }}
     >
       <div class="board-world" style={{ transform: `translate(${cam().x}px, ${cam().y}px) scale(${cam().z})` }}>
         <For each={frames()}>{(id) => <Item id={id} />}</For>
