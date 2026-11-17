@@ -4,7 +4,7 @@ import { createEffect } from "solid-js";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type BlockView } from "./api";
 import { splitMarker } from "./markdown";
-import { openInSidebar, openPage, setError } from "./state";
+import { navigate, openInSidebar, openPage, setError } from "./state";
 import { dark } from "./theme";
 
 export function Html(props: { html: string; class: string; onClick: (e: MouseEvent) => void }) {
@@ -71,6 +71,13 @@ function drawDiagrams(el: HTMLElement, dark: boolean) {
 /** Follows refs and links; returns true if the click was on one. */
 export function clickLink(e: MouseEvent): boolean {
   const t = e.target as HTMLElement;
+  const board = t.closest<HTMLElement>("[data-board]");
+  if (board) {
+    e.preventDefault();
+    e.stopPropagation();
+    navigate({ kind: "board", name: board.dataset.board! });
+    return true;
+  }
   const ref = t.closest<HTMLElement>("[data-page]");
   if (ref) {
     e.preventDefault();
@@ -89,4 +96,3 @@ export function clickLink(e: MouseEvent): boolean {
   }
   return false;
 }
-

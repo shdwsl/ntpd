@@ -59,7 +59,7 @@ pub(crate) fn rewrite(text: &str, from: &str, to: &str) -> String {
             RefKind::Page => format!("[[{to}]]"),
             RefKind::Tag if is_plain_tag(to) => format!("#{to}"),
             RefKind::Tag => format!("#[[{to}]]"),
-            RefKind::Block => continue,
+            RefKind::Block | RefKind::Board => continue,
         };
         out.replace_range(r.range, &new);
     }
@@ -87,5 +87,9 @@ mod tests {
             "see [[Dune Messiah]], #[[Dune Messiah]] and #[[Dune Messiah]] but not `[[Dune]]` or [[Dune 2]]"
         );
         assert_eq!(rewrite("#old.", "old", "new"), "#new.");
+        assert_eq!(
+            rewrite("[[board:Dune]] [[Dune]]", "Dune", "New"),
+            "[[board:Dune]] [[New]]"
+        );
     }
 }

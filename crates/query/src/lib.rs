@@ -388,6 +388,7 @@ fn outgoing(env: &Env, r: ItemRef) -> Vec<ItemRef> {
         for text in block_texts(b) {
             for x in ntpd_syntax::refs(text) {
                 let found = match x.kind {
+                    ntpd_syntax::RefKind::Board => None,
                     ntpd_syntax::RefKind::Block => ntpd_model::BlockId::new(x.target)
                         .and_then(|id| env.graph.block_by_id(&id))
                         .map(ItemRef::Block),
@@ -428,6 +429,7 @@ fn backlink_map(env: &Env) -> HashMap<String, Vec<BlockKey>> {
         for text in block_texts(b) {
             for x in ntpd_syntax::refs(text) {
                 keys.push(match x.kind {
+                    ntpd_syntax::RefKind::Board => continue,
                     ntpd_syntax::RefKind::Block => format!("b:{}", x.target),
                     _ => format!("p:{}", x.target.to_lowercase()),
                 });

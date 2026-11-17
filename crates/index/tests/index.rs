@@ -86,6 +86,24 @@ fn queries() {
 }
 
 #[test]
+fn board_refs_are_not_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "pages/Note.md",
+        "- [[board:Plan]]\n- link\n  board:: [[board:Other]]\n",
+    );
+    let (g, _) = Graph::open(dir.path()).unwrap();
+    let mut idx = Index::in_memory().unwrap();
+    idx.sync(&g).unwrap();
+    assert!(idx.missing_pages().unwrap().is_empty());
+    assert!(idx.find_pages("plan", 10).unwrap().is_empty());
+    assert!(idx.backlinks("Plan").unwrap().is_empty());
+    assert!(idx.backlinks("board:Plan").unwrap().is_empty());
+    assert!(idx.backlinks("Other").unwrap().is_empty());
+}
+
+#[test]
 fn finds_pages_only_referred_to() {
     let dir = tempfile::tempdir().unwrap();
     write(

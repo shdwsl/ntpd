@@ -13,7 +13,7 @@ use std::path::Path;
 
 /// Also bumped when what the syntax crate finds as refs changes: pages are reindexed only
 /// when their text changes, so old refs would stay.
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 const SCHEMA: &str = "
 CREATE TABLE pages (
@@ -39,7 +39,7 @@ CREATE TABLE properties (
     value TEXT NOT NULL
 );
 CREATE INDEX properties_key ON properties(key, value);
--- kind: page | tag | block; target: lowercased page name or block id; name: as written.
+-- kind: page | board | tag | block; target: lowercased page/board name or block id; name: as written.
 CREATE TABLE refs (
     block INTEGER NOT NULL REFERENCES blocks(id) ON DELETE CASCADE,
     kind TEXT NOT NULL,
@@ -352,6 +352,7 @@ fn index_page(tx: &rusqlite::Transaction, g: &Graph, key: PageKey) -> Result<()>
         for r in texts.flat_map(ntpd_syntax::refs) {
             let (kind, target) = match r.kind {
                 RefKind::Page => ("page", name_key(r.target)),
+                RefKind::Board => ("board", name_key(r.target)),
                 RefKind::Tag => ("tag", name_key(r.target)),
                 RefKind::Block => ("block", r.target.to_owned()),
             };

@@ -1,4 +1,4 @@
-//! References inside block text: `[[page]]`, `#tag`, `#[[multi word tag]]`, `((blockid))`.
+//! References inside block text: `[[page]]`, `[[board:name]]`, `#tag`, `#[[multi word tag]]`, `((blockid))`.
 //! Code spans and fenced code are skipped.
 
 use crate::BlockId;
@@ -8,6 +8,7 @@ use std::ops::Range;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RefKind {
     Page,
+    Board,
     Tag,
     Block,
 }
@@ -15,7 +16,7 @@ pub enum RefKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ref<'a> {
     pub kind: RefKind,
-    /// Page name (trimmed) or block id.
+    /// Page/board name (trimmed, without the board prefix) or block id.
     pub target: &'a str,
     /// Byte range of the whole reference in the text, brackets included.
     pub range: Range<usize>,
@@ -49,8 +50,16 @@ fn scan_line<'a>(line: &'a str, offset: usize, out: &mut Vec<Ref<'a>>) {
             },
             b'[' if line[i..].starts_with("[[") => match bracketed(line, i, "[[", "]]") {
                 Some((target, end)) => {
+                    let (kind, target) = match target.strip_prefix("board:") {
+                        Some(name) => (RefKind::Board, name.trim()),
+                        None => (RefKind::Page, target),
+                    };
+                    if target.is_empty() {
+                        i = end;
+                        continue;
+                    }
                     out.push(Ref {
-                        kind: RefKind::Page,
+                        kind,
                         target,
                         range: offset + i..offset + end,
                     });
@@ -180,6 +189,7 @@ mod tests {
 
     #[test]
     fn not_refs() {
+        assert!(targets("[[board: ]] `[[board:Code]]` ![[board:Embed]]").is_empty());
         assert!(targets("# Heading").is_empty());
         assert!(targets("C# and a#b").is_empty());
         assert!(targets("[link](#anchor) http://x/#y").is_empty());
@@ -197,5 +207,19 @@ mod tests {
         assert_eq!(&t[r.range.clone()], "[[Dune]]");
         assert_eq!(targets("`unclosed [[x]]"), [(RefKind::Page, "x")]);
         assert_eq!(targets("```\nx\n```\n#after"), [(RefKind::Tag, "after")]);
+    }
+
+    #[test]
+    fn board_refs() {
+        let text = "см. [[board: План/2026 ]] и [[План/2026]] #[[board:tag]]";
+        assert_eq!(
+            targets(text),
+            [
+                (RefKind::Board, "План/2026"),
+                (RefKind::Page, "План/2026"),
+                (RefKind::Tag, "board:tag")
+            ]
+        );
+        assert_eq!(&text[refs(text)[0].range.clone()], "[[board: План/2026 ]]");
     }
 }

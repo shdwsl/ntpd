@@ -232,8 +232,10 @@ impl Core {
                                 .and_then(|id| g.block_by_id(&id))
                                 .is_some_and(|k| g.block(k).is_some_and(|b| b.page == pk))
                             || ntpd_syntax::refs(&e.searchable_text()).iter().any(|r| {
-                                r.kind != ntpd_syntax::RefKind::Block
-                                    && r.target.to_lowercase() == name
+                                matches!(
+                                    r.kind,
+                                    ntpd_syntax::RefKind::Page | ntpd_syntax::RefKind::Tag
+                                ) && r.target.to_lowercase() == name
                             })
                     })
                     .map(|e| e.id.clone())

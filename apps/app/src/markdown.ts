@@ -36,7 +36,12 @@ const marked = new Marked({
         const m = /^\[\[([^[\]\n]+?)\]\]/.exec(src);
         if (m) return { type: "pageRef", raw: m[0], name: m[1].trim() };
       },
-      renderer: (t) => `<a class="ref" data-page="${esc(t.name)}"><span class="br">[[</span>${esc(t.name)}<span class="br">]]</span></a>`,
+      renderer: (t) => {
+        const board = t.name.startsWith("board:");
+        const name = board ? t.name.slice(6).trim() : t.name;
+        if (!name) return esc(t.raw);
+        return `<a class="ref" data-${board ? "board" : "page"}="${esc(name)}"><span class="br">[[</span>${esc(t.name)}<span class="br">]]</span></a>`;
+      },
     },
     {
       name: "tag",

@@ -336,7 +336,7 @@ interface Suggestion {
 
 interface Autocomplete {
   /** `propkey`: a line `::query` (as Logseq's `::`); `propvalue`: a line `key:: query`. */
-  kind: "page" | "block" | "tag" | "slash" | "propkey" | "propvalue" | "lua";
+  kind: "page" | "board" | "block" | "tag" | "slash" | "propkey" | "propvalue" | "lua";
   /** Offset of `[[`, `((`, `#` or `/`. */
   start: number;
   items: Suggestion[];
@@ -449,11 +449,20 @@ function Editor(props: { block: BlockView }) {
     const block = /\(\(([^()\n]*)$/.exec(before);
     const tag = page || block ? null : TAG_TYPED.exec(before);
     const m = page ?? block ?? tag;
-    if (!m) return setAc(null);
+    if (!m) {
+      acRequest++;
+      return setAc(null);
+    }
     const req = ++acRequest;
-    const query = m[1].trim();
+    const board = page && !before.slice(0, page.index).endsWith("#") && page[1].trimStart().startsWith("board:");
+    const query = board ? m[1].trimStart().slice(6).trim() : m[1].trim();
     let items: Suggestion[];
-    if (tag) {
+    if (board) {
+      items = (await api.boards())
+        .filter((b) => b.name.toLowerCase().includes(query.toLowerCase()))
+        .slice(0, 8)
+        .map((b) => ({ label: b.name, detail: "Доска" }));
+    } else if (tag) {
       const found = await api.findTags(query, 8);
       const names = query && !found.some((n) => n.toLowerCase() === query.toLowerCase()) ? [...found, query] : found;
       items = names.map((label) => ({ label }));
@@ -469,7 +478,7 @@ function Editor(props: { block: BlockView }) {
         .map((r) => ({ label: r.snippet.map(([t]) => t).join("").split("\n")[0], detail: r.page, block: r.block }));
     }
     if (req !== acRequest) return;
-    const kind = tag ? "tag" : page ? "page" : "block";
+    const kind = board ? "board" : tag ? "tag" : page ? "page" : "block";
     const start = tag ? before.length - m[1].length - 1 : m.index;
     setAc(items.length ? { kind, start, items, sel: 0 } : null);
   };
@@ -519,14 +528,14 @@ function Editor(props: { block: BlockView }) {
       change(v.slice(0, a.start) + ref + after, a.start + ref.length);
       return;
     }
-    let ref = `[[${item.label}]]`;
+    let ref = `[[${a.kind === "board" ? "board:" : ""}${item.label}]]`;
     if (a.kind === "block") {
       // The block gets an id if it has none.
       const out = await exec({ cmd: "ref_block", block: item.block! }, { block: key, caret });
       if (!out?.block_id) return;
       ref = `((${out.block_id}))`;
     }
-    const close = a.kind === "page" ? /^[^[\]\n]*\]\]/ : /^[^()\n]*\)\)/;
+    const close = a.kind === "page" || a.kind === "board" ? /^[^[\]\n]*\]\]/ : /^[^()\n]*\)\)/;
     const after = v.slice(caret).replace(close, "");
     change(v.slice(0, a.start) + ref + after, a.start + ref.length);
   };
