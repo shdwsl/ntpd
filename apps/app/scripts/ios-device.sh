@@ -1,8 +1,8 @@
 #!/bin/sh
 # Builds the app and installs it on a connected iPad/iPhone without `tauri ios build`, which
 # insists on the iOS Simulator runtime (~8 GB) even for a device.
-# Usage: scripts/ios-device.sh <device id from `xcrun devicectl list devices`> <team id>
-# (team id: OU of your "Apple Development" certificate).
+# Usage: scripts/ios-device.sh <device id from `scripts/ios-devices.sh`> <team id>
+# (team id: `scripts/apple-team-id.sh` — the OU of your "Apple Development" certificate).
 set -eu
 DEVICE=$1
 TEAM=$2

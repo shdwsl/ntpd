@@ -35,8 +35,8 @@ iPad: `rustup target add aarch64-apple-ios aarch64-apple-ios-sim && rustup compo
 `llvm-objcopy` Xcode 27 прячет `@_cdecl`-символ плагина, и он не регистрируется), затем в `apps/app`
 `npx tauri ios dev` / `npx tauri ios build` — им нужны симулятор iOS (`xcodebuild -downloadPlatform iOS`,
 ~8 ГБ, Tauri проверяет его и для устройства) и сертификат разработчика (`APPLE_DEVELOPMENT_TEAM`). Без
-симулятора, сразу на подключённое устройство: `scripts/ios-device.sh <id из xcrun devicectl list devices>
-<team id>`. Проект Xcode — `src-tauri/gen/apple` (`tauri ios init`; после `xcodegen` вернуть ключи из
+симулятора, сразу на подключённое устройство: `scripts/ios-device.sh <id из scripts/ios-devices.sh>
+<team id>` (ID устройства — `scripts/ios-devices.sh`, команда выдаст ID — OU сертификата: `scripts/apple-team-id.sh`). Проект Xcode — `src-tauri/gen/apple` (`tauri ios init`; после `xcodegen` вернуть ключи из
 `Info.ios.plist` в `ntpd-app_iOS/Info.plist`). На iPad и iPhone граф по умолчанию — `Documents/graph` приложения (виден в «Файлах»).
 
 iPhone — та же сборка и тот же `scripts/ios-device.sh`. Жесты: на блоке смахивание (вправо — вложить, влево — выше по уровню, длинное вправо — задача, длинное влево — свернуть) и долгое нажатие (меню блока); на экране — от краёв (панели), двумя пальцами касание (отменить) и смахивание (назад, команды). Команды на жестах и панель над клавиатурой (порядок, что показывать, что закрепить справа) настраиваются на устройстве: «Жесты» в левой панели, `⋯` на панели над клавиатурой. С бесплатной командой Apple ID подпись живёт 7 дней: приложение перестаёт открываться, данные остаются, лечится повторным запуском скрипта.
