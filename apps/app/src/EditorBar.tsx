@@ -9,6 +9,7 @@ import { type Command, commands, registerCommands } from "./commands";
 import { openGestures } from "./Gestures";
 import { cycleMarker } from "./markdown";
 import { editing, exec, setEditing } from "./state";
+import { keyboardViewport } from "./viewport";
 
 export interface EditorContext {
   block: BlockKey;
@@ -135,8 +136,9 @@ export function EditorBar() {
     const vv = window.visualViewport;
     if (!vv) return;
     const update = () => {
-      setKb(Math.max(0, window.innerHeight - vv.height - vv.offsetTop));
-      root.style.setProperty("--vv-height", `${vv.height}px`);
+      const { height, keyboard } = keyboardViewport(vv);
+      setKb(keyboard);
+      root.style.setProperty("--vv-height", `${height}px`);
     };
     update();
     vv.addEventListener("resize", update);

@@ -32,6 +32,10 @@ E2E-проверка интерфейса (Linux, нужен `WebKitWebDriver`; 
 На macOS (и вообще без сборки приложения) — экран доски в WebKit через Playwright на заглушке ядра: `npx vite --port 1420` и `node e2e/webkit/board.mjs`, `node e2e/webkit/ink.mjs`, `node e2e/webkit/touch.mjs` (тач, пинч и мост к нативному слою Pencil), `graphs.mjs` (новый граф и клонирование), `editor-bar.mjs` (панель над клавиатурой и вставка), `keys.mjs` (нормальный режим, палитра команд, слои раскладки), `phone.mjs` (экран iPhone: панели, жесты и их настройки, панель над клавиатурой), `plugins.mjs` (доверие, команды и кодовые блоки плагинов; браузер — `npx playwright install webkit`).
 Проверки досок: `node e2e/webkit/board-list.mjs` — сетка и действия со списком, `node e2e/webkit/board-zoom.mjs` — шаг зума, привязка к указателю и панорамирование; `board-paste.mjs` — вставка, размеры и перетаскивание изображений, `board-links.mjs` — ссылки из заметок. Эти тесты также принимают `BROWSER=chromium` и при необходимости `BROWSER_PATH` с путём к браузеру.
 
+`node e2e/webkit/viewport.mjs` — регрессия iPad: распознавание desktop-режима, поля с трекпадом, синтетические размеры клавиатуры и зума, освобождение места после редактирования и независимый зум доски. Поддерживает `BROWSER=chromium` и `BROWSER_PATH`; настоящую клавиатуру iOS и автозум WKWebView нужно дополнительно проверять на устройстве.
+
+`node e2e/webkit/board-complete.mjs` — автодополнение страниц, блоков и досок в Markdown-карточках: клавиатура, касание, сохранение, устаревшие ответы поиска и размещение подсказок при зуме и на узком экране. Также поддерживает `BROWSER=chromium` и `BROWSER_PATH`.
+
 iPad: `rustup target add aarch64-apple-ios aarch64-apple-ios-sim && rustup component add llvm-tools` (без
 `llvm-objcopy` Xcode 27 прячет `@_cdecl`-символ плагина, и он не регистрируется), затем в `apps/app`
 `npx tauri ios dev` / `npx tauri ios build` — им нужны симулятор iOS (`xcodebuild -downloadPlatform iOS`,

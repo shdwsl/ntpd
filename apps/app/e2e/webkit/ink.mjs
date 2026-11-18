@@ -1,14 +1,16 @@
 // Board ink in WebKit against mock.js (see board.mjs): pen, marker, hold-to-shape, eraser, lasso.
 // Usage: node e2e/webkit/ink.mjs [screenshot dir]
-import { webkit } from "playwright";
+import { chromium, webkit } from "playwright";
 const outDir = process.argv[2] ?? "/tmp";
-const browser = await webkit.launch();
+const browser = await (process.env.BROWSER === "chromium" ? chromium : webkit).launch({ executablePath: process.env.BROWSER_PATH });
 const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
 page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
 await page.addInitScript({ path: new URL("./mock.js", import.meta.url).pathname });
+await page.route("**/favicon.ico", (route) => route.fulfill({ status: 204 }));
 await page.goto("http://localhost:1420/");
+const mod = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform) ? "Meta" : "Control");
 const last = async () => (await page.evaluate(() => window.__cmds)).at(-1);
 const strokes = () => page.evaluate(() => Object.values(window.__boards)[0].strokes);
 const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok) process.exitCode = 1; };
@@ -58,6 +60,17 @@ check(c.stroke.points.every((p) => p[2] === -1), "mouse has no pressure (simulat
 check((await dry()) === 1 && (await inkAt(350, 203.5))[3] > 200, "dry stroke painted from the core's outline");
 check((await page.locator(".board-ink path").count()) === 0, "unselected strokes aren't SVG");
 
+// History buttons work without a keyboard and keep the drawing tool active.
+const undo = page.getByRole("button", { name: "Отменить", exact: true });
+const redo = page.getByRole("button", { name: "Повторить", exact: true });
+await undo.click();
+await page.waitForFunction(() => document.querySelector(".board-dry")?.dataset.strokes === "0");
+check((await strokes()).length === 0 && (await inkAt(350, 203.5))[3] < 50, "undo button removes the stroke from the model and canvas");
+await redo.click();
+await page.waitForFunction(() => document.querySelector(".board-dry")?.dataset.strokes === "1");
+check((await strokes()).length === 1 && (await inkAt(350, 203.5))[3] > 200, "redo button restores the stroke and its outline");
+check(await page.locator('.board-tools .active[title^="Перо"]').isVisible(), "history buttons keep the pen active");
+
 // Colour, then the marker.
 await page.locator(".board-inkbar .swatch").nth(1).click();
 await draw(wave(200, 320));
@@ -86,7 +99,10 @@ await draw([[350, 170], [350, 240]]);
 c = await last();
 check(c.cmd === "remove_strokes" && c.ids.length === 1, "eraser takes the stroke it crossed");
 check((await strokes()).length === 3, "three strokes left");
-await page.keyboard.press("Meta+z");
+await undo.click();
+await page.waitForFunction(() => Object.values(window.__boards)[0].strokes.length === 4);
+await page.waitForFunction(() => document.querySelector(".board-dry")?.dataset.strokes === "4");
+check((await dry()) === 4, "undo button restores an erased stroke");
 await page.keyboard.press("e");
 check(await page.locator(".board-inkbar .text-button.active", { hasText: "Часть" }).isVisible(), "E again switches to partial erasing");
 await draw([[350, 290], [350, 360]]);
@@ -152,13 +168,31 @@ const worldAt = async (wx, wy) => {
 };
 const w0 = (await camera());
 const wp = [(390 - w0.x) / w0.z, (623.5 - w0.y) / w0.z];
-for (let i = 0; i < 6; i++) await page.keyboard.press("Meta+Minus");
+for (let i = 0; i < 6; i++) await page.keyboard.press(`${mod}+Minus`);
 await page.waitForTimeout(200);
 const zOut = (await camera()).z;
 check(zOut < 0.6 && (await worldAt(...wp))[3] > 100, `the ink is there zoomed out (×${zOut.toFixed(2)})`);
-await page.keyboard.press("Meta+0");
+await page.keyboard.press(`${mod}+0`);
 await page.waitForTimeout(200);
 check((await worldAt(...wp))[3] > 200, "and back at 100%");
+// Repeated clicks use the same ordered command queue as drawing.
+const beforeUndo = (await strokes()).length;
+await undo.click();
+await undo.click();
+await redo.click();
+await redo.click();
+await page.waitForTimeout(200);
+check((await strokes()).length === beforeUndo, "repeated undo/redo restores the ink");
+
+// On a narrow touch screen the tools scroll, not the history buttons.
+await page.setViewportSize({ width: 390, height: 844 });
+await page.emulateMedia({ media: "screen" });
+await page.locator(".board-tools").evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+for (const button of [undo, redo]) {
+  const r = await button.boundingBox();
+  check(await button.isVisible() && r.x >= 0 && r.x + r.width <= 390 && r.y >= 0 && r.y + r.height <= 844, `${await button.getAttribute("aria-label")} stays on screen when tools scroll`);
+}
+await page.setViewportSize({ width: 1280, height: 820 });
 await page.screenshot({ path: `${outDir}/ink-dark.png` });
 check(errors.length === 0, "no errors in the page" + (errors.length ? ": " + errors.join(" | ") : ""));
 await browser.close();

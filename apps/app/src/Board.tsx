@@ -1372,23 +1372,42 @@ export function BoardScreen(props: { name: string; focus?: string }) {
         <a onClick={() => navigate({ kind: "boards" })}>Доски</a> / {props.name}
       </div>
       <div class="board-ui board-toolbar">
-        <For each={TOOLS}>
-          {(t) => (
-            <button
-              class="icon-button"
-              classList={{ active: tool() === t.tool }}
-              title={toolTitle(t)}
-              onClick={() => {
-                if (t.tool === "page") {
-                  const r = container.getBoundingClientRect();
-                  setPicking(toWorld(r.left + r.width / 2, r.top + r.height / 2));
-                } else setTool(t.tool);
-              }}
-            >
-              {TOOL_ICONS[t.tool]()}
-            </button>
-          )}
-        </For>
+        <div class="board-history">
+          <For each={[{ cmd: "undo", label: "Отменить", icon: "↶" }, { cmd: "redo", label: "Повторить", icon: "↷" }] as const}>
+            {(action) => (
+              <button
+                class="icon-button"
+                aria-label={action.label}
+                title={(() => {
+                  const key = keysOf("board", `edit.${action.cmd}`)[0];
+                  return key ? `${action.label} (${keyLabel(key)})` : action.label;
+                })()}
+                onClick={() => void exec(action.cmd)}
+              >
+                {action.icon}
+              </button>
+            )}
+          </For>
+        </div>
+        <div class="board-tools">
+          <For each={TOOLS}>
+            {(t) => (
+              <button
+                class="icon-button"
+                classList={{ active: tool() === t.tool }}
+                title={toolTitle(t)}
+                onClick={() => {
+                  if (t.tool === "page") {
+                    const r = container.getBoundingClientRect();
+                    setPicking(toWorld(r.left + r.width / 2, r.top + r.height / 2));
+                  } else setTool(t.tool);
+                }}
+              >
+                {TOOL_ICONS[t.tool]()}
+              </button>
+            )}
+          </For>
+        </div>
       </div>
       <Show when={isInkTool(tool()) || tool() === "eraser"}>
         <div class="board-ui board-inkbar">

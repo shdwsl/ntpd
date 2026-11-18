@@ -10,6 +10,7 @@ import { colorOf, emptyFields, hiddenCount, PROPERTY_LINE, PropsBox, withPropert
 import { mod as modKey, shortcut } from "./platform";
 import { isQuery, QueryBlock } from "./Query";
 import { luaComplete, type LuaSuggestion } from "./queryComplete";
+import { completeLink } from "./linkComplete";
 import { isTransform, TransformBlock } from "./Transform";
 import { codeLangs } from "./plugins";
 import { fenceLang, PluginCode } from "./Ui";
@@ -457,25 +458,12 @@ function Editor(props: { block: BlockView }) {
     const board = page && !before.slice(0, page.index).endsWith("#") && page[1].trimStart().startsWith("board:");
     const query = board ? m[1].trimStart().slice(6).trim() : m[1].trim();
     let items: Suggestion[];
-    if (board) {
-      items = (await api.boards())
-        .filter((b) => b.name.toLowerCase().includes(query.toLowerCase()))
-        .slice(0, 8)
-        .map((b) => ({ label: b.name, detail: "Доска" }));
-    } else if (tag) {
+    if (tag) {
       const found = await api.findTags(query, 8);
       const names = query && !found.some((n) => n.toLowerCase() === query.toLowerCase()) ? [...found, query] : found;
       items = names.map((label) => ({ label }));
-    } else if (page) {
-      const found = await api.findPages(query, 8);
-      const names = query && !found.some((n) => n.toLowerCase() === query.toLowerCase()) ? [...found, query] : found;
-      items = names.map((label) => ({ label }));
     } else {
-      const found = query ? await api.search(query, 9) : [];
-      items = found
-        .filter((r) => r.block !== key)
-        .slice(0, 8)
-        .map((r) => ({ label: r.snippet.map(([t]) => t).join("").split("\n")[0], detail: r.page, block: r.block }));
+      items = (await completeLink(before, key))?.items ?? [];
     }
     if (req !== acRequest) return;
     const kind = board ? "board" : tag ? "tag" : page ? "page" : "block";

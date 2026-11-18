@@ -873,6 +873,17 @@ table.schema td {
 .popup .item.sel {
   background: var(--accent-soft);
 }
+.board-completion {
+  min-width: 0;
+  max-height: min(240px, calc(100dvh - 24px));
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.board-completion .detail {
+  display: block;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
 /* Right-click menus (Menu.tsx). */
 .context-menu.popup {
   position: fixed;
@@ -2307,6 +2318,20 @@ main.board-pane {
   bottom: 16px;
   transform: translateX(-50%);
   max-width: calc(100% - 32px);
+}
+.board-history,
+.board-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.board-history {
+  flex-shrink: 0;
+  padding-right: 4px;
+  border-right: 1px solid var(--line);
+}
+.board-tools {
+  min-width: 0;
   overflow-x: auto;
 }
 .board-selbar {
@@ -2524,6 +2549,15 @@ main.board-pane {
   align-items: baseline;
   margin: 24px 0 0;
   font-size: 14px;
+}
+
+/* iPad can report a fine primary pointer with a trackpad. Focus must still never
+   trigger WebKit's small-field autozoom, including in Markdown card editors. */
+.ios input:not(.title-input),
+.ios select,
+.ios textarea,
+.ios [contenteditable]:not([contenteditable="false"]) {
+  font-size: 16px !important;
 }
 
 /* Touch screens (iPad, iPhone): fingers need bigger targets; keep clear of the home indicator. */

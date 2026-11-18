@@ -28,6 +28,18 @@
     return { id: sid(), tool: s.tool, color: s.color, size: s.size, points: s.points, outline, bounds: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
   }
   const out = (extra = {}) => ({ focus: null, changed: [], removed: [], block_id: null, elements: [], boards: [], removed_boards: [], ...extra });
+  const past = [], future = [];
+  const snapshot = () => JSON.parse(JSON.stringify({ boards, pages }));
+  function restore(from, to) {
+    const state = from.pop();
+    if (!state) return out();
+    to.push(snapshot());
+    for (const [target, source] of [[boards, state.boards], [pages, state.pages]]) {
+      for (const key of Object.keys(target)) delete target[key];
+      Object.assign(target, source);
+    }
+    return out({ boards: Object.values(boards).map((b) => b.name), changed: Object.keys(pages) });
+  }
   function edit(c, inner = false) {
     if (!inner) log.push(JSON.parse(JSON.stringify(c)));
     const b = boards[(c.board ?? c.name ?? "").toLowerCase()];
@@ -169,7 +181,15 @@
       const b = boards[board.toLowerCase()];
       return Object.fromEntries((b?.strokes ?? []).filter((s) => ids.includes(s.id)).map((s) => [s.id, s.outline]));
     },
-    edit: ({ cmd }) => edit(cmd),
+    edit: ({ cmd }) => {
+      const before = snapshot();
+      const result = edit(cmd);
+      if (JSON.stringify(before) !== JSON.stringify(snapshot())) {
+        past.push(before);
+        future.length = 0;
+      }
+      return result;
+    },
     // A held stroke snaps to a line between its ends.
     recognize_shape: ({ points }) => (points.length > 2 ? ["line", [points[0], points.at(-1)]] : null),
     boards_with: () => [],
@@ -180,8 +200,8 @@
           .filter((e) => (e.text ?? "").toLowerCase().includes(query.toLowerCase()))
           .map((e) => ({ board: b.name, element: e.id, snippet: [[e.text, true]] })),
       ),
-    undo: () => (log.push("undo"), out()),
-    redo: () => (log.push("redo"), out()),
+    undo: () => (log.push("undo"), restore(past, future)),
+    redo: () => (log.push("redo"), restore(future, past)),
     "plugin:event|listen": () => 1,
     // The iPad Pencil layer (plugins/ink), when a test asks for it.
     ...(window.__mockNativeInk
