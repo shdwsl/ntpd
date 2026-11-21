@@ -2706,7 +2706,7 @@ dependencies = [
 
 [[package]]
 name = "ntpd-api"
-version = "0.10.4"
+version = "0.10.5"
 dependencies = [
  "jiff",
  "notify-debouncer-mini",
@@ -2729,9 +2729,10 @@ dependencies = [
 
 [[package]]
 name = "ntpd-app"
-version = "0.10.4"
+version = "0.10.5"
 dependencies = [
  "block2",
+ "gtk",
  "ntpd-api",
  "objc2",
  "objc2-app-kit",
@@ -2744,12 +2745,13 @@ dependencies = [
  "tauri-plugin-ink",
  "tauri-plugin-opener",
  "toml 0.9.12+spec-1.1.0",
+ "webkit2gtk",
  "zbus 5.19.0",
 ]
 
 [[package]]
 name = "ntpd-board"
-version = "0.10.4"
+version = "0.10.5"
 dependencies = [
  "fastrand",
  "serde",
@@ -2758,7 +2760,7 @@ dependencies = [
 
 [[package]]
 name = "ntpd-cli"
-version = "0.10.4"
+version = "0.10.5"
 dependencies = [
  "clap",
  "clap_complete",
@@ -2774,7 +2776,7 @@ dependencies = [
 
 [[package]]
 name = "ntpd-index"
-version = "0.10.4"
+version = "0.10.5"
 dependencies = [
  "ntpd-model",
  "ntpd-syntax",
@@ -2785,14 +2787,14 @@ dependencies = [
 
 [[package]]
 name = "ntpd-ink"
-version = "0.10.4"
+version = "0.10.5"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "ntpd-logseq"
-version = "0.10.4"
+version = "0.10.5"
 dependencies = [
  "ntpd-model",
  "ntpd-syntax",
@@ -2805,7 +2807,7 @@ dependencies = [
 
 [[package]]
 name = "ntpd-model"
-version = "0.10.4"
+version = "0.10.5"
 dependencies = [
  "fastrand",
  "ntpd-board",
@@ -2819,7 +2821,7 @@ dependencies = [
 
 [[package]]
 name = "ntpd-query"
-version = "0.10.4"
+version = "0.10.5"
 dependencies = [
  "mlua",
  "ntpd-model",
@@ -2833,7 +2835,7 @@ dependencies = [
 
 [[package]]
 name = "ntpd-schema"
-version = "0.10.4"
+version = "0.10.5"
 dependencies = [
  "ntpd-model",
  "ntpd-syntax",
@@ -2844,7 +2846,7 @@ dependencies = [
 
 [[package]]
 name = "ntpd-syntax"
-version = "0.10.4"
+version = "0.10.5"
 dependencies = [
  "proptest",
  "serde",
@@ -2853,7 +2855,7 @@ dependencies = [
 
 [[package]]
 name = "ntpd-vcs"
-version = "0.10.4"
+version = "0.10.5"
 dependencies = [
  "git2",
  "jiff",
@@ -4730,7 +4732,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-ink"
-version = "0.10.4"
+version = "0.10.5"
 dependencies = [
  "tauri",
  "tauri-plugin",

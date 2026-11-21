@@ -3,7 +3,7 @@
     npx tauri build --debug --no-bundle && python3 e2e/print.py
 
 The print dialog isn't driven: the check is that it's asked for without an error, and that the
-`@media print` rules, applied to the screen, leave the whole page on white.
+print rules set per-sheet margins and lay out the whole page on white.
 """
 import datetime, os, sys, tempfile, time, pathlib
 sys.path.insert(0, os.path.dirname(__file__))
@@ -49,20 +49,38 @@ try:
       document.documentElement.dataset.theme = "dark";
       const rules = [...document.styleSheets].flatMap((sh) => [...sh.cssRules]);
       const print = rules.find((r) => r.media?.mediaText === "print");
+      const margin = [...print.cssRules].find((r) => r.type === CSSRule.PAGE_RULE)?.style.getPropertyValue("margin");
       const style = document.createElement("style");
       style.textContent = [...print.cssRules].map((r) => r.cssText).join("\\n");
       document.head.append(style);
       document.querySelector(".journal").style.height = "3000px";
+      const journal = document.querySelector(".journal");
+      journal.insertAdjacentHTML("beforeend", '<div class="props-toggle">Настройки</div><section class="backlinks">Ссылки</section>');
+      const rendered = journal.querySelector("pre").closest(".rendered");
+      rendered.style.width = "250px";
+      rendered.querySelector("code").textContent = "x".repeat(250);
+      const table = journal.querySelector("table");
+      table.closest(".rendered").style.width = "250px";
+      table.querySelector("td").textContent = "x".repeat(250);
+      const img = document.createElement("img");
+      img.alt = "test image";
+      img.style.width = "2000px";
+      rendered.querySelector(".md").append(img);
       const shown = (c) => { const e = document.querySelector(c); return !!e && getComputedStyle(e).display !== "none"; };
-      return { sidebar: shown(".sidebar"), header: shown(".header"), fold: shown(".fold"),
+      return { margin, sidebar: shown(".sidebar"), header: shown(".header"), fold: shown(".fold"),
+               propsToggle: shown(".props-toggle"), backlinks: shown(".backlinks"),
                selected: getComputedStyle(document.querySelector(".row.selected") ?? document.body).backgroundColor, bg: getComputedStyle(document.body).backgroundColor,
                fg: getComputedStyle(document.body).color, overflow: getComputedStyle(document.querySelector("main")).overflowY,
+               codeFits: rendered.querySelector("pre").scrollWidth <= 250,
+               tableFits: table.scrollWidth <= 250, imageFits: img.offsetWidth <= 250,
                height: document.documentElement.scrollHeight };
     """)
-    check("only the page goes on paper", not paper["sidebar"] and not paper["header"] and not paper["fold"], paper)
+    check("each sheet has 15 mm margins", paper["margin"] == "15mm", paper)
+    check("only the page goes on paper", not any(paper[k] for k in ("sidebar", "header", "fold", "propsToggle", "backlinks")), paper)
     check("no selection on paper", paper["selected"] in ("rgba(0, 0, 0, 0)", "rgb(255, 255, 255)"), paper)
     check("black on white in the dark theme", paper["bg"] == "rgb(255, 255, 255)" and paper["fg"] == "rgb(0, 0, 0)", paper)
     check("the page isn't cut at the window", paper["overflow"] == "visible" and paper["height"] >= 3000, paper)
+    check("code, tables and images fit into a narrow column", all(paper[k] for k in ("codeFits", "tableFits", "imageFits")), paper)
     s.screenshot(os.environ.get("NTPD_E2E_SHOT", "/tmp/ntpd-print.png"))
 
     s.js("window.__p = null; window.__TAURI_INTERNALS__.invoke('print_page').then(() => (window.__p = 'ok'), (e) => (window.__p = String(e)))")

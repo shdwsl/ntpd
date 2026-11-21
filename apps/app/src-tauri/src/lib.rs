@@ -461,10 +461,31 @@ async fn system_appearance() -> appearance::Appearance {
 
 /// `window.print()` does nothing in WKWebView, so through the webview. Async: the dialog is modal
 /// and runs on the main thread, the call shouldn't wait for it. Tauri has no printing on iOS.
-#[cfg(desktop)]
+#[cfg(all(desktop, not(target_os = "linux")))]
 #[tauri::command]
 async fn print_page(window: tauri::WebviewWindow) -> Res<()> {
     window.print().map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "linux")]
+#[tauri::command]
+async fn print_page(window: tauri::WebviewWindow) -> Res<()> {
+    use webkit2gtk::PrintOperationExt;
+
+    window
+        .with_webview(|webview| {
+            // WebKitGTK can parse CSS @page without using its margins for the print job.
+            const MARGIN_MM: f64 = 15.0;
+            let page = gtk::PageSetup::new();
+            page.set_top_margin(MARGIN_MM, gtk::Unit::Mm);
+            page.set_right_margin(MARGIN_MM, gtk::Unit::Mm);
+            page.set_bottom_margin(MARGIN_MM, gtk::Unit::Mm);
+            page.set_left_margin(MARGIN_MM, gtk::Unit::Mm);
+            let print = webkit2gtk::PrintOperation::new(&webview.inner());
+            print.set_page_setup(&page);
+            print.run_dialog(None::<&gtk::Window>);
+        })
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(mobile)]

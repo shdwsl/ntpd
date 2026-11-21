@@ -2863,6 +2863,9 @@ main.board-pane {
 
 /* Paper: the page alone, in the light theme whatever the system's, flowing over sheets. */
 @media print {
+  @page {
+    margin: 15mm;
+  }
   :root,
   :root[data-theme],
   :root:not([data-theme="light"]) {
@@ -2891,6 +2894,20 @@ main.board-pane {
   }
   .pane {
     padding: 0;
+    font-size: 11pt;
+    line-height: 1.4;
+  }
+  .pane .page {
+    max-width: none;
+    margin: 0;
+  }
+  .pane .journal + .journal {
+    margin-top: 6mm;
+    padding-top: 4mm;
+  }
+  .pane .title {
+    font-size: 18pt;
+    margin-bottom: 4mm;
   }
   .row.selected {
     background: none;
@@ -2901,18 +2918,77 @@ main.board-pane {
   .header,
   .toast,
   .context-menu,
-  .menu-backdrop {
+  .menu-backdrop,
+  .overlay,
+  .drawer-backdrop,
+  .editor-bar,
+  .prop-add,
+  .props-toggle,
+  .backlinks,
+  .on-boards {
     display: none !important;
   }
+  /* Block flow lets long notes, code and tables continue on the next sheet. */
   .row,
-  pre,
-  table,
+  .rendered {
+    display: block;
+    min-height: 0;
+  }
+  .row {
+    padding: 0.5mm 0 0.5mm 4mm;
+  }
+  .row > .bullet {
+    position: absolute;
+    inset: 0.5mm auto auto 0;
+    width: 4mm;
+    height: 1.4em;
+  }
+  .row > .bullet > span {
+    width: 1mm;
+    height: 1mm;
+    box-sizing: border-box;
+    border: 0.5mm solid var(--bullet);
+    box-shadow: none;
+  }
+  .children {
+    margin-left: 2mm;
+    padding-left: 3mm;
+  }
+  .rendered .task {
+    float: left;
+    height: 1.4em;
+    color: var(--fg) !important;
+  }
+  .rendered .type-chips {
+    display: inline-flex;
+    max-width: 100%;
+  }
+  .rendered pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    overflow: visible;
+    font-size: 10pt;
+  }
+  .rendered table {
+    width: 100%;
+    table-layout: fixed;
+  }
+  .rendered th,
+  .rendered td {
+    padding: 1mm;
+    overflow-wrap: anywhere;
+  }
+  tr,
   img {
     break-inside: avoid;
   }
-  h1,
-  h2,
-  h3 {
+  img {
+    max-width: 100%;
+    height: auto;
+  }
+  :is(h1, h2, h3, h4, h5, h6),
+  .block:has(> .row .md > :is(h1, h2, h3, h4, h5, h6):last-child):not(:has(> .children)),
+  .block > .row:has(.md > :is(h1, h2, h3, h4, h5, h6):last-child) {
     break-after: avoid;
   }
 }
