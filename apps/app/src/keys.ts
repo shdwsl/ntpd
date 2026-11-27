@@ -12,6 +12,7 @@ import {
   isCollapsed,
   isEmptyRow,
   navigate,
+  pageOf,
   route,
   rowKey,
   select,
@@ -21,6 +22,7 @@ import {
   arePropsShown,
   togglePropsShown,
   setError,
+  setNotice,
   leftOpen,
   rightOpen,
   setEditing,
@@ -29,7 +31,8 @@ import {
   startEmptyRow,
   visibleRows,
 } from "./state";
-import { api, type BlockKey, type EditCmd } from "./api";
+import { api, type BlockKey, type BlockView, type EditCmd } from "./api";
+import { copyPage, copyRich, outlineHtml, outlineTexts } from "./clipboard";
 
 /** `v`: j/k extend the selection instead of moving it. */
 const [visual, setVisual] = createSignal(false);
@@ -102,6 +105,44 @@ async function deleteSelection() {
   select(next === undefined ? null : { anchor: next, head: next });
 }
 
+/** The selected roots' BlockViews in document order: each host page's view fetched once, so a
+ * selection across journal days still yanks. Stale keys (a row that just went away) drop out. */
+async function selectedBlocks(): Promise<BlockView[]> {
+  const keys = selectedRoots();
+  const views = new Map<string, Map<BlockKey, BlockView>>();
+  for (const page of new Set(keys.map((k) => pageOf.get(k)).filter((p): p is string => !!p))) {
+    if (views.has(page)) continue;
+    const view = await api.page(page).catch(() => null);
+    if (!view) continue;
+    const map = new Map<BlockKey, BlockView>();
+    const walk = (b: BlockView) => {
+      map.set(b.key, b);
+      b.children.forEach(walk);
+    };
+    view.blocks.forEach(walk);
+    views.set(page, map);
+  }
+  return keys
+    .map((k) => views.get(pageOf.get(k) ?? "")?.get(k))
+    .filter((b): b is BlockView => !!b);
+}
+
+/** `y` / mod+c: the selected blocks with their children to the clipboard, as Markdown and
+ * rendered HTML (clipboard.ts). The selection stays, like a vim yank. */
+async function yankSelection(): Promise<boolean> {
+  const blocks = await selectedBlocks();
+  if (!blocks.length) return false;
+  const text = outlineTexts(blocks);
+  await copyRich(text, outlineHtml(text));
+  setNotice(blocks.length === 1 ? "Скопирован блок" : `Скопировано блоков: ${blocks.length}`);
+  return true;
+}
+
+/** `mod+x`: yank, then delete — one command, as on the board. */
+async function cutSelection() {
+  if (await yankSelection()) await deleteSelection();
+}
+
 const cycleTasks = () =>
   forSelection((block) => ({ cmd: "set_content", block, content: cycleMarker(contentOf.get(block) ?? "") }));
 
@@ -120,6 +161,14 @@ function toggleFieldsSel() {
 }
 
 const has = () => !!selection();
+
+/** A text selection made with the mouse (rendered content, guide): mod+C keeps copying it
+ * natively — the command reports unavailable, the key falls through unprevented. */
+const nativeTextSelected = () => {
+  const s = window.getSelection();
+  return !!s && !s.isCollapsed && String(s).length > 0;
+};
+const yankable = () => has() && !nativeTextSelected();
 
 function parentOrCollapse() {
   const s = selection()!;
@@ -197,6 +246,18 @@ registerCommands([
   sel({ id: "block.move-up", title: "Переместить вверх", enabled: has, run: () => forSelection((block) => ({ cmd: "move_up", block })) }),
   sel({ id: "block.move-down", title: "Переместить вниз", enabled: has, run: () => forSelection((block) => ({ cmd: "move_down", block }), true) }),
   sel({ id: "block.delete", title: "Удалить блоки", enabled: has, run: () => void deleteSelection() }),
+  sel({
+    id: "block.copy",
+    title: "Скопировать блоки (янк)",
+    enabled: yankable,
+    run: () => void yankSelection().catch((e) => setError(String(e))),
+  }),
+  sel({
+    id: "block.cut",
+    title: "Вырезать блоки",
+    enabled: yankable,
+    run: () => void cutSelection().catch((e) => setError(String(e))),
+  }),
   sel({ id: "block.collapse", title: "Свернуть", enabled: has, run: () => setCollapsedSel(true) }),
   sel({ id: "block.expand", title: "Развернуть", enabled: has, run: () => setCollapsedSel(false) }),
   sel({ id: "block.toggle", title: "Свернуть или развернуть", enabled: has, run: () => setCollapsedSel("toggle") }),
@@ -210,6 +271,15 @@ registerCommands([
   glob({ id: "nav.pages", title: "Все страницы", enabled: graphOpen, run: () => navigate({ kind: "pages" }) }),
   glob({ id: "nav.boards", title: "Доски", enabled: graphOpen, run: () => navigate({ kind: "boards" }) }),
   glob({ id: "page.delete", title: "Удалить эту страницу", enabled: () => !!pageOnScreen(), run: () => void deletePage(pageOnScreen()!) }),
+  glob({
+    id: "page.copy",
+    title: "Скопировать страницу",
+    enabled: () => !!pageOnScreen(),
+    run: () =>
+      void copyPage(pageOnScreen()!)
+        .then((ok) => setNotice(ok ? "Скопирована страница" : "На странице пока нет блоков"))
+        .catch((e) => setError(String(e))),
+  }),
   glob({ id: "page.print", title: "Напечатать", enabled: () => !!pageOnScreen() || route().kind === "journals", run: () => void api.print().catch((e) => setError(String(e))) }),
   glob({ id: "ui.toggle-left", title: "Левая панель", run: () => setLeftOpen(!leftOpen()) }),
   glob({ id: "ui.toggle-right", title: "Правая панель", run: () => setRightOpen(!rightOpen()) }),

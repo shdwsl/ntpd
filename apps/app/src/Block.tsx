@@ -3,6 +3,7 @@ import { api, type BlockKey, type BlockView } from "./api";
 import { dragging, drop, startDrag, takeSuppressedClick } from "./dnd";
 import { type Category, markerInfo, render, splitMarker, toggleMarker } from "./markdown";
 import { copyText, type MenuEntry, openMenu } from "./Menu";
+import { copyRich, outlineHtml, outlineText } from "./clipboard";
 import { dispatch } from "./commands";
 import { findCommands, type SlashCommand } from "./slash";
 import { clickLink, Html } from "./html";
@@ -27,6 +28,7 @@ import {
   navigate,
   openInSidebar,
   openPage,
+  pageOf,
   PaneContext,
   select,
   selection,
@@ -48,9 +50,15 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
   const hasChildren = () => props.block.children.length > 0;
   const folded = () => hasChildren() && isCollapsed(key());
   createEffect(() => {
-    if (!props.readonly) contentOf.set(key(), props.block.content);
+    if (!props.readonly) {
+      contentOf.set(key(), props.block.content);
+      pageOf.set(key(), props.page);
+    }
   });
-  onCleanup(() => contentOf.delete(key()));
+  onCleanup(() => {
+    contentOf.delete(key());
+    pageOf.delete(key());
+  });
   /** `conflict:: N ours|theirs` from a merge that kept both versions. */
   const conflict = () => {
     const v = props.block.properties.find(([k]) => k === "conflict")?.[1];
@@ -141,18 +149,6 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
   );
 }
 
-/** The block with its children as a Markdown outline, as in its file. */
-function outlineText(b: BlockView, depth = 0): string {
-  const pad = "  ".repeat(depth);
-  const [first, ...rest] = b.content.split("\n");
-  return (
-    `${pad}- ${first}\n` +
-    rest.map((l) => `${pad}  ${l}\n`).join("") +
-    b.properties.map(([k, v]) => `${pad}  ${k}:: ${v}\n`).join("") +
-    b.children.map((c) => outlineText(c, depth + 1)).join("")
-  );
-}
-
 /** Collapses or expands the block and everything in it. */
 function setFoldedTree(b: BlockView, value: boolean) {
   if (b.children.length) setCollapsedFor(b.key, value);
@@ -174,13 +170,20 @@ function bulletMenu(b: BlockView, page: string, readonly: boolean): MenuEntry[] 
         if (out?.block_id) await copyText(`((${out.block_id}))`);
       },
     },
-    { label: "Скопировать как текст", run: () => copyText(outlineText(b)) },
+    {
+      label: "Скопировать",
+      run: async () => {
+        const text = outlineText(b);
+        await copyRich(text, outlineHtml(text));
+      },
+    },
   ];
   if (readonly) return items;
   items.push({
     label: "Вырезать",
     run: async () => {
-      await copyText(outlineText(b));
+      const text = outlineText(b);
+      await copyRich(text, outlineHtml(text));
       await exec({ cmd: "delete", blocks: [b.key] }, null);
     },
   });

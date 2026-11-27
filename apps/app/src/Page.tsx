@@ -8,6 +8,7 @@ import { metaQuietKeys, metaSpecs } from "./meta";
 import { splitMarker } from "./markdown";
 import { TypeObjects } from "./Query";
 import { copyText, openMenu } from "./Menu";
+import { copyPage } from "./clipboard";
 import { shortcut } from "./platform";
 import {
   addingPageProp,
@@ -28,6 +29,7 @@ import {
   saveCollapsed,
   setError,
   setAddingPageProp,
+  setNotice,
   setSidePath,
   startEmptyRow,
   typeIcon,
@@ -283,6 +285,13 @@ export function PageScreen(props: { name: string }) {
                 { label: "Добавить свойство", run: () => setAddingPageProp(props.name) },
                 { label: "Открыть справа", run: () => openInSidebar({ kind: "page", name: props.name }) },
                 { label: "Скопировать ссылку", run: () => copyText(`[[${props.name}]]`) },
+                {
+                  label: "Скопировать страницу",
+                  run: () =>
+                    void copyPage(props.name)
+                      .then((ok) => setNotice(ok ? "Скопирована страница" : "На странице пока нет блоков"))
+                      .catch((e) => setError(String(e))),
+                },
                 { label: "Напечатать", run: () => void api.print().catch((e) => setError(String(e))) },
                 "separator",
                 { label: "Удалить страницу", hint: shortcut("Z") + " — отменить", danger: true, run: () => deletePage(props.name) },

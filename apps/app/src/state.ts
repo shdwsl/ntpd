@@ -454,6 +454,9 @@ export function saveCollapsed(page: string, order: BlockKey[]) {
 /** Current text of blocks on screen, for commands that rewrite it (task markers). */
 export const contentOf = new Map<BlockKey, string>();
 
+/** Host page of each block on screen, for commands that read blocks back (yank). */
+export const pageOf = new Map<BlockKey, string>();
+
 // --- typing ---
 
 let pending: { block: BlockKey; text: string } | null = null;
