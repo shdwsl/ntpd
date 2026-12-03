@@ -9,8 +9,8 @@
 # brew doesn't take the old one from its download cache.
 # The app is signed ad hoc and the cask lifts the quarantine brew puts on downloads: no Developer ID,
 # and Gatekeeper wouldn't open it otherwise.
-# After the install the build is removed (target/release, the archive, brew's cached download);
-# NTPD_KEEP_BUILD=1 keeps it.
+# Staging files (target/brew and brew's archive cache) are removed after install; target/release and
+# node_modules stay for faster rebuilds. Run `scripts/clean.sh` to wipe all build artifacts.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$repo"
@@ -24,11 +24,14 @@ version="$base.r$(git rev-list --count "$since").g$(git rev-parse --short HEAD)"
 
 (
   cd apps/app
-  npm ci --no-audit --no-fund
+  if [ ! -d node_modules ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then
+    npm ci --no-audit --no-fund
+  fi
   # `tauri build` (not plain cargo) so the frontend is built and embedded (custom-protocol).
-  npx tauri build --bundles app -- --locked
+  # Building both bins in one Cargo call avoids compiling shared crates twice under different
+  # feature sets, and `--bin ntpd-app` skips the iOS staticlib.
+  npx tauri build --bundles app -- --locked -p ntpd-app --bin ntpd-app -p ntpd-cli --bin ntpd
 )
-cargo build --release --locked -p ntpd-cli
 
 out="$repo/target/brew"
 stage="$out/stage"
@@ -81,13 +84,8 @@ else
   brew install --cask "$tap/ntpd"
 fi
 
-# Installed, the build isn't needed: brew keeps its own copy in the Caskroom, and uninstall doesn't
-# look at the archive. Goes: target/release (~1.5 GB; the next run builds it from scratch), target/brew
-# and brew's download cache of the archives. target/debug and node_modules are the development's, kept.
-# NTPD_KEEP_BUILD=1 keeps everything, for a faster rebuild.
-if [ -z "${NTPD_KEEP_BUILD:-}" ]; then
-  cargo clean --release
-  rm -rf "$out"
-  cache=$(brew --cache)
-  rm -f "$cache"/Cask/ntpd--*.tar.gz "$cache"/downloads/*--ntpd-*.tar.gz
-fi
+# Remove only temporary staging files (brew keeps its own copy in the Caskroom).
+# target/release stays for fast incremental rebuilds; run `scripts/clean.sh` to free disk space.
+rm -rf "$out"
+cache=$(brew --cache)
+rm -f "$cache"/Cask/ntpd--*.tar.gz "$cache"/downloads/*--ntpd-*.tar.gz

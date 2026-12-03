@@ -32,10 +32,13 @@ pkgver() {
 build() {
   export CARGO_TARGET_DIR="$_repo/target/makepkg"
   cd "$_repo/apps/app"
-  npm ci --no-audit --no-fund
+  if [ ! -d node_modules ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then
+    npm ci --no-audit --no-fund
+  fi
   # `tauri build` (not plain cargo) so the frontend is built and embedded (custom-protocol).
-  npx tauri build --no-bundle -- --locked
-  cargo build --release --locked -p ntpd-cli
+  # Building both bins in one Cargo call avoids compiling shared crates twice under different
+  # feature sets, and `--bin ntpd-app` skips the iOS staticlib.
+  npx tauri build --no-bundle -- --locked -p ntpd-app --bin ntpd-app -p ntpd-cli --bin ntpd
 }
 
 package() {
