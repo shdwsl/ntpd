@@ -50,6 +50,9 @@ pub enum Error {
     NoRemote,
     #[error("в удалённом репозитории есть новые изменения, сначала получите их")]
     Rejected,
+    /// The remote rejected the push for another reason (e.g. read-only deploy key, branch protection, hook).
+    #[error("сервер отклонил отправку: {0}")]
+    PushRejected(String),
     #[error("{0}")]
     Config(String),
 }
@@ -495,7 +498,15 @@ impl Repo {
         let url = remote.url().unwrap_or("").to_owned();
         let auth = Auth::new(&url, creds);
         let rejected = RefCell::new(None);
+        let sideband = RefCell::new(String::new());
         let mut cb = auth.callbacks();
+        cb.sideband_progress(|data| {
+            let mut buf = sideband.borrow_mut();
+            if buf.len() < 2048 {
+                buf.push_str(&String::from_utf8_lossy(data));
+            }
+            true
+        });
         cb.push_update_reference(|_, status| {
             if let Some(s) = status {
                 *rejected.borrow_mut() = Some(s.to_owned());
@@ -507,13 +518,28 @@ impl Repo {
         let b = self.branch();
         let res = remote.push(&[format!("refs/heads/{b}:refs/heads/{b}")], Some(&mut po));
         drop(po);
+        let server_msg = extract_sideband_errors(&sideband.into_inner());
         match res {
             Err(e) if e.code() == git2::ErrorCode::NotFastForward => return Err(Error::Rejected),
-            Err(e) => return Err(auth.error(e)),
+            Err(e) => {
+                if !server_msg.is_empty() && e.code() != git2::ErrorCode::Auth {
+                    return Err(Error::PushRejected(format!("{e} ({server_msg})")));
+                }
+                return Err(auth.error(e));
+            }
             Ok(()) => {}
         }
-        if rejected.into_inner().is_some() {
-            return Err(Error::Rejected);
+        if let Some(status) = rejected.into_inner() {
+            let lower = status.to_ascii_lowercase();
+            if lower.contains("non-fast-forward") || lower.contains("fetch first") {
+                return Err(Error::Rejected);
+            }
+            let detail = if server_msg.is_empty() {
+                status
+            } else {
+                format!("{status} ({server_msg})")
+            };
+            return Err(Error::PushRejected(detail));
         }
         // Remember where the remote is now, like `git push` does.
         if let Some(h) = self.head_commit() {
@@ -931,6 +957,31 @@ impl<'a> Auth<'a> {
             Error::Git(e)
         }
     }
+}
+
+/// Keeps useful server messages (e.g. Gitea permission/hook errors) from git sideband output.
+fn extract_sideband_errors(raw: &str) -> String {
+    let normalized = raw.replace('\r', "\n");
+    let mut lines = Vec::new();
+    for line in normalized.lines() {
+        let l = line.trim();
+        if l.is_empty()
+            || l.starts_with("Counting objects")
+            || l.starts_with("Compressing objects")
+            || l.starts_with("Enumerating objects")
+            || l.starts_with("Resolving deltas")
+            || l.starts_with("Total ")
+        {
+            continue;
+        }
+        if !lines.contains(&l) {
+            lines.push(l);
+        }
+        if lines.len() >= 4 {
+            break;
+        }
+    }
+    lines.join(" | ")
 }
 
 fn format_host_key(hk: &git2::cert::CertHostkey<'_>) -> Option<String> {
