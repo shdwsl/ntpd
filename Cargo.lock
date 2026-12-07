@@ -2685,7 +2685,7 @@ dependencies = [
 
 [[package]]
 name = "ntpd-api"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "jiff",
  "notify-debouncer-mini",
@@ -2708,7 +2708,7 @@ dependencies = [
 
 [[package]]
 name = "ntpd-app"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "block2",
  "gtk",
@@ -2730,7 +2730,7 @@ dependencies = [
 
 [[package]]
 name = "ntpd-board"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "fastrand",
  "serde",
@@ -2738,8 +2738,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "ntpd-bot"
+version = "0.12.0"
+dependencies = [
+ "base64 0.23.1",
+ "clap",
+ "git2",
+ "hex",
+ "jiff",
+ "ntpd-api",
+ "ntpd-model",
+ "ntpd-vcs",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml 1.1.8+spec-1.1.0",
+ "ureq",
+ "zeroize",
+]
+
+[[package]]
 name = "ntpd-cli"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "clap",
  "clap_complete",
@@ -2755,7 +2779,7 @@ dependencies = [
 
 [[package]]
 name = "ntpd-index"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "ntpd-model",
  "ntpd-syntax",
@@ -2766,14 +2790,14 @@ dependencies = [
 
 [[package]]
 name = "ntpd-ink"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "ntpd-logseq"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "ntpd-model",
  "ntpd-syntax",
@@ -2786,7 +2810,7 @@ dependencies = [
 
 [[package]]
 name = "ntpd-model"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "fastrand",
  "ntpd-board",
@@ -2800,7 +2824,7 @@ dependencies = [
 
 [[package]]
 name = "ntpd-query"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mlua",
  "ntpd-model",
@@ -2814,7 +2838,7 @@ dependencies = [
 
 [[package]]
 name = "ntpd-schema"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "ntpd-model",
  "ntpd-syntax",
@@ -2825,7 +2849,7 @@ dependencies = [
 
 [[package]]
 name = "ntpd-syntax"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "proptest",
  "serde",
@@ -2834,7 +2858,7 @@ dependencies = [
 
 [[package]]
 name = "ntpd-vcs"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "git2",
  "jiff",
@@ -4711,7 +4735,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-ink"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "tauri",
  "tauri-plugin",
@@ -4956,8 +4980,21 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
+ "tokio-macros",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "tokio-macros"
+version = "2.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "78773a2a397f451582ce068015985c33193cf6dea8b74d2a639fe457b2f07b0e"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
 ]
 
 [[package]]

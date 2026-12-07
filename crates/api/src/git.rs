@@ -16,7 +16,7 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-pub use ntpd_vcs::{Error as GitError, MergeKind, Mode, SyncConfig, secrets};
+pub use ntpd_vcs::{Credentials, Error as GitError, MergeKind, Mode, SyncConfig, secrets};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct GitStatus {
@@ -134,10 +134,10 @@ impl Core {
         Ok(r.commit(paths, &message).map_err(vcs)?.is_some())
     }
 
-    fn auto_commit(&mut self, r: &Repo) -> Result<bool> {
+    fn auto_commit(&mut self, r: &Repo, force: bool) -> Result<bool> {
         self.save()?;
         let config = SyncConfig::load(self.root());
-        if config.mode != Mode::Auto {
+        if !force && config.mode != Mode::Auto {
             return Ok(false);
         }
         // Files that look like they hold credentials wait for an explicit commit.
@@ -166,6 +166,17 @@ impl Core {
 
 /// Runs a full sync of the graph held in `core` (see the module docs).
 pub fn sync(core: &Mutex<Option<Core>>) -> Result<SyncReport> {
+    sync_with(core, &Credentials::System, false)
+}
+
+/// Runs a full sync using explicit `creds`. When `commit_all` is `true`, uncommitted files
+/// (excluding files flagged by the secret scanner) are committed even if the graph's
+/// `[sync].mode` is `manual`.
+pub fn sync_with(
+    core: &Mutex<Option<Core>>,
+    creds: &Credentials,
+    commit_all: bool,
+) -> Result<SyncReport> {
     let with = |f: &mut dyn FnMut(&mut Core) -> Result<()>| -> Result<()> {
         let mut g = core.lock().unwrap();
         f(g.as_mut()
@@ -175,16 +186,16 @@ pub fn sync(core: &Mutex<Option<Core>>) -> Result<SyncReport> {
     let mut report = SyncReport::default();
     with(&mut |c| {
         root = c.root().to_owned();
-        report.committed = c.auto_commit(&repo(&root)?)?;
+        report.committed = c.auto_commit(&repo(&root)?, commit_all)?;
         Ok(())
     })?;
     let r = repo(&root)?;
     let has_remote = r.remote_url().is_some();
     if has_remote {
-        r.fetch().map_err(vcs)?;
+        r.fetch_with(creds).map_err(vcs)?;
     }
     with(&mut |c| {
-        report.committed |= c.auto_commit(&r)?;
+        report.committed |= c.auto_commit(&r, commit_all)?;
         if has_remote {
             report.merge = r.merge().map_err(vcs)?;
             let paths: Vec<PathBuf> = report.merge.changed.iter().map(PathBuf::from).collect();
@@ -199,7 +210,7 @@ pub fn sync(core: &Mutex<Option<Core>>) -> Result<SyncReport> {
         Ok(())
     })?;
     if has_remote && r.ahead_behind().0 > 0 {
-        r.push().map_err(vcs)?;
+        r.push_with(creds).map_err(vcs)?;
         report.pushed = true;
     }
     Ok(report)
@@ -212,6 +223,11 @@ pub fn origin(root: &Path) -> Option<String> {
 
 /// Clones a graph into `dest`.
 pub fn clone(url: &str, dest: &Path) -> Result<()> {
-    Repo::clone(url, dest).map_err(vcs)?;
+    clone_with(url, dest, &Credentials::System)
+}
+
+/// Clones a graph into `dest` using explicit `creds`.
+pub fn clone_with(url: &str, dest: &Path, creds: &Credentials) -> Result<()> {
+    Repo::clone_with(url, dest, creds).map_err(vcs)?;
     Ok(())
 }

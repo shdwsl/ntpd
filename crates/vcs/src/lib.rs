@@ -220,7 +220,12 @@ impl Repo {
 
     /// Clones `url` into `dest` (which must be empty or not exist).
     pub fn clone(url: &str, dest: &Path) -> Result<Self> {
-        let auth = Auth::new(url);
+        Self::clone_with(url, dest, &Credentials::System)
+    }
+
+    /// Clones `url` into `dest` using explicit `creds`.
+    pub fn clone_with(url: &str, dest: &Path, creds: &Credentials) -> Result<Self> {
+        let auth = Auth::new(url, creds);
         let mut fo = FetchOptions::new();
         fo.remote_callbacks(auth.callbacks());
         let repo = git2::build::RepoBuilder::new()
@@ -439,12 +444,16 @@ impl Repo {
     }
 
     pub fn fetch(&self) -> Result<()> {
+        self.fetch_with(&Credentials::System)
+    }
+
+    pub fn fetch_with(&self, creds: &Credentials) -> Result<()> {
         let mut remote = self
             .repo
             .find_remote("origin")
             .map_err(|_| Error::NoRemote)?;
         let url = remote.url().unwrap_or("").to_owned();
-        let auth = Auth::new(&url);
+        let auth = Auth::new(&url, creds);
         let mut fo = FetchOptions::new();
         fo.remote_callbacks(auth.callbacks());
         remote
@@ -454,6 +463,10 @@ impl Repo {
     }
 
     pub fn push(&self) -> Result<()> {
+        self.push_with(&Credentials::System)
+    }
+
+    pub fn push_with(&self, creds: &Credentials) -> Result<()> {
         if self.head_commit().is_none() {
             return Ok(());
         }
@@ -462,7 +475,7 @@ impl Repo {
             .find_remote("origin")
             .map_err(|_| Error::NoRemote)?;
         let url = remote.url().unwrap_or("").to_owned();
-        let auth = Auth::new(&url);
+        let auth = Auth::new(&url, creds);
         let rejected = RefCell::new(None);
         let mut cb = auth.callbacks();
         cb.push_update_reference(|_, status| {
@@ -710,13 +723,41 @@ fn conflict_copy(path: &str, tag: &str) -> String {
     }
 }
 
+/// How a network operation authenticates against the remote.
+#[derive(Clone, Default)]
+pub enum Credentials {
+    /// Default desktop/mobile behavior: SSH agent, `~/.ssh` key files, and system keyring.
+    #[default]
+    System,
+    /// Explicit SSH key kept in memory (never written to disk).
+    SshKeyMemory {
+        private_key: String,
+        public_key: Option<String>,
+        passphrase: Option<String>,
+    },
+}
+
+impl std::fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::System => f.write_str("Credentials::System"),
+            Self::SshKeyMemory { public_key, .. } => f
+                .debug_struct("Credentials::SshKeyMemory")
+                .field("public_key", public_key)
+                .field("private_key", &"<redacted>")
+                .finish(),
+        }
+    }
+}
+
 /// Credentials for one network operation; each way is tried once.
-struct Auth {
+struct Auth<'a> {
     host: String,
+    creds: &'a Credentials,
     agent_tried: Cell<bool>,
     keys_tried: Cell<usize>,
     token_tried: Cell<bool>,
-    /// A token was needed and missing or rejected.
+    /// A token or explicit credential was needed and missing or rejected.
     needs_token: Cell<bool>,
 }
 
@@ -732,10 +773,11 @@ fn ssh_keys() -> Vec<PathBuf> {
         .collect()
 }
 
-impl Auth {
-    fn new(url: &str) -> Self {
+impl<'a> Auth<'a> {
+    fn new(url: &str, creds: &'a Credentials) -> Self {
         Self {
             host: secrets::host_of(url),
+            creds,
             agent_tried: Cell::new(false),
             keys_tried: Cell::new(0),
             token_tried: Cell::new(false),
@@ -747,6 +789,24 @@ impl Auth {
         let mut cb = RemoteCallbacks::new();
         cb.credentials(move |_url, user, allowed| {
             let user = user.unwrap_or("git");
+            if let Credentials::SshKeyMemory {
+                private_key,
+                public_key,
+                passphrase,
+            } = self.creds
+            {
+                if allowed.contains(CredentialType::SSH_KEY) && self.keys_tried.get() == 0 {
+                    self.keys_tried.set(1);
+                    return Cred::ssh_key_from_memory(
+                        user,
+                        public_key.as_deref(),
+                        private_key,
+                        passphrase.as_deref(),
+                    );
+                }
+                self.needs_token.set(true);
+                return Err(git2::Error::from_str("ssh key rejected"));
+            }
             if allowed.contains(CredentialType::SSH_KEY) {
                 if !self.agent_tried.replace(true)
                     && let Ok(c) = Cred::ssh_key_from_agent(user)
