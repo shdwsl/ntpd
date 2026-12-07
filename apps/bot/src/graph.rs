@@ -6,7 +6,7 @@ use crate::db::Db;
 use crate::telegram::{MessageOrigin, TgClient};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use ntpd_api::git::{Credentials, GitStatus, SyncReport};
+use ntpd_api::git::{Credentials, GitStatus, HostKeyPolicy, SyncReport};
 use ntpd_api::{BlockId, BlockView, Core, EditCmd};
 use ntpd_vcs::Repo;
 use std::collections::HashMap;
@@ -219,6 +219,11 @@ pub struct CaptureOutcome {
     pub secret_warning: bool,
 }
 
+pub struct ConnectOutcome {
+    pub page_count: usize,
+    pub host_key: Option<String>,
+}
+
 pub struct GraphStatusSummary {
     pub git: GitStatus,
     pub page_count: usize,
@@ -260,7 +265,7 @@ impl GraphManager {
         self.config.user_graph_dir(user_id)
     }
 
-    fn decrypt_creds(&self, user_id: i64) -> Result<Credentials> {
+    fn decrypt_creds(&self, user_id: i64, tofu: bool) -> Result<Credentials> {
         let user = self
             .db
             .get_user(user_id)
@@ -270,35 +275,47 @@ impl GraphManager {
             .master_key
             .decrypt_string(user_id, &user.ssh_private_key_enc)
             .map_err(|e| GraphError::Join(format!("decrypt key: {e}")))?;
+        let host_key = if tofu {
+            HostKeyPolicy::TrustFirstUse
+        } else {
+            match user.ssh_host_key {
+                Some(fp) => HostKeyPolicy::Pinned(fp),
+                None => HostKeyPolicy::TrustFirstUse,
+            }
+        };
         Ok(Credentials::SshKeyMemory {
             private_key: (*priv_key).clone(),
             public_key: Some(user.ssh_public_key),
             passphrase: None,
+            host_key,
         })
     }
 
-    /// Clones `url` into a staging directory using the user's SSH Deploy Key, verifies it opens
-    /// as an `ntpd` graph, and swaps it into place.
-    pub async fn connect_repo(&self, user_id: i64, url: &str) -> Result<usize> {
+    /// Clones `url` into a staging directory using the user's SSH Deploy Key (with TOFU host-key
+    /// capture), verifies it opens as an `ntpd` graph, and swaps it into place.
+    pub async fn connect_repo(&self, user_id: i64, url: &str) -> Result<ConnectOutcome> {
         validate_ssh_url(url, self.config.allow_local_hosts)?;
         let lock = self.lock_for(user_id);
         let _guard = lock.lock().await;
 
-        let creds = self.decrypt_creds(user_id)?;
+        let creds = self.decrypt_creds(user_id, true)?;
         let graphs_dir = self.config.graphs_dir();
         let target_dir = self.user_dir(user_id);
         let url_owned = url.trim().to_owned();
 
-        let page_count = tokio::task::spawn_blocking(move || -> Result<usize> {
+        let outcome = tokio::task::spawn_blocking(move || -> Result<ConnectOutcome> {
             std::fs::create_dir_all(&graphs_dir)?;
             let staging = graphs_dir.join(format!(".staging-{user_id}-{}", Timestamp::now().as_millisecond()));
             if staging.exists() {
                 let _ = std::fs::remove_dir_all(&staging);
             }
-            if let Err(e) = ntpd_api::git::clone_with(&url_owned, &staging, &creds) {
-                let _ = std::fs::remove_dir_all(&staging);
-                return Err(GraphError::Api(e));
-            }
+            let host_key = match ntpd_api::git::clone_with_host_key(&url_owned, &staging, &creds) {
+                Ok(fp) => fp,
+                Err(e) => {
+                    let _ = std::fs::remove_dir_all(&staging);
+                    return Err(GraphError::Api(e));
+                }
+            };
             let (core, _) = match Core::open(&staging) {
                 Ok(ok) => ok,
                 Err(e) => {
@@ -306,7 +323,7 @@ impl GraphManager {
                     return Err(GraphError::Api(e));
                 }
             };
-            let pages = core.pages().len();
+            let page_count = core.pages().len();
             drop(core);
 
             let backup = graphs_dir.join(format!(".backup-{user_id}"));
@@ -326,12 +343,15 @@ impl GraphManager {
             if backup.exists() {
                 let _ = std::fs::remove_dir_all(&backup);
             }
-            Ok(pages)
+            Ok(ConnectOutcome {
+                page_count,
+                host_key,
+            })
         })
         .await
         .map_err(|e| GraphError::Join(e.to_string()))??;
 
-        Ok(page_count)
+        Ok(outcome)
     }
 
     pub async fn disconnect_repo(&self, user_id: i64) -> Result<()> {
@@ -487,7 +507,7 @@ impl GraphManager {
         if !dir.exists() {
             return Err(GraphError::NotConnected);
         }
-        let creds = self.decrypt_creds(user_id)?;
+        let creds = self.decrypt_creds(user_id, false)?;
         let report = tokio::task::spawn_blocking(move || -> Result<SyncReport> {
             let (core, _) = Core::open(&dir)?;
             let holder = StdMutex::new(Some(core));

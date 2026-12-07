@@ -21,6 +21,7 @@ pub struct UserRow {
     pub repo_url: Option<String>,
     pub ssh_public_key: String,
     pub ssh_private_key_enc: Vec<u8>,
+    pub ssh_host_key: Option<String>,
     pub timezone: String,
     /// `true` if allowed to use the bot (used for both self-host allowlist and hosted plans).
     pub active: bool,
@@ -77,6 +78,7 @@ impl Db {
                  repo_url            TEXT,
                  ssh_public_key      TEXT NOT NULL,
                  ssh_private_key_enc BLOB NOT NULL,
+                 ssh_host_key        TEXT,
                  timezone            TEXT NOT NULL DEFAULT 'UTC',
                  active              INTEGER NOT NULL DEFAULT 1,
                  plan                TEXT NOT NULL DEFAULT 'selfhost',
@@ -103,6 +105,8 @@ impl Db {
                  value TEXT NOT NULL
              );",
         )?;
+        // Seamless migration for databases created before v0.12.1.
+        ensure_column(&conn, "users", "ssh_host_key", "TEXT")?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -113,7 +117,7 @@ impl Db {
         let row = conn
             .query_row(
                 "SELECT tg_user_id, chat_id, repo_url, ssh_public_key, ssh_private_key_enc,
-                        timezone, active, plan, connected, last_sync_at, last_sync_error
+                        ssh_host_key, timezone, active, plan, connected, last_sync_at, last_sync_error
                  FROM users WHERE tg_user_id = ?1",
                 params![tg_user_id],
                 row_to_user,
@@ -167,12 +171,18 @@ impl Db {
         Ok(())
     }
 
-    pub fn set_repo(&self, tg_user_id: i64, repo_url: Option<&str>, connected: bool) -> Result<()> {
+    pub fn set_repo(
+        &self,
+        tg_user_id: i64,
+        repo_url: Option<&str>,
+        ssh_host_key: Option<&str>,
+        connected: bool,
+    ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "UPDATE users SET repo_url = ?2, connected = ?3, last_sync_error = NULL
+            "UPDATE users SET repo_url = ?2, ssh_host_key = ?3, connected = ?4, last_sync_error = NULL
              WHERE tg_user_id = ?1",
-            params![tg_user_id, repo_url, i64::from(connected)],
+            params![tg_user_id, repo_url, ssh_host_key, i64::from(connected)],
         )?;
         Ok(())
     }
@@ -217,7 +227,7 @@ impl Db {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT tg_user_id, chat_id, repo_url, ssh_public_key, ssh_private_key_enc,
-                    timezone, active, plan, connected, last_sync_at, last_sync_error
+                    ssh_host_key, timezone, active, plan, connected, last_sync_at, last_sync_error
              FROM users WHERE connected = 1 AND active = 1",
         )?;
         let rows = stmt
@@ -318,6 +328,18 @@ impl Db {
     }
 }
 
+fn ensure_column(conn: &Connection, table: &str, col: &str, col_type: &str) -> Result<()> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let exists = stmt
+        .query_map([], |r| r.get::<_, String>(1))?
+        .filter_map(std::result::Result::ok)
+        .any(|name| name == col);
+    if !exists {
+        conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {col} {col_type}"), [])?;
+    }
+    Ok(())
+}
+
 fn row_to_user(r: &rusqlite::Row<'_>) -> rusqlite::Result<UserRow> {
     Ok(UserRow {
         tg_user_id: r.get(0)?,
@@ -325,12 +347,13 @@ fn row_to_user(r: &rusqlite::Row<'_>) -> rusqlite::Result<UserRow> {
         repo_url: r.get(2)?,
         ssh_public_key: r.get(3)?,
         ssh_private_key_enc: r.get(4)?,
-        timezone: r.get(5)?,
-        active: r.get::<_, i64>(6)? != 0,
-        plan: r.get(7)?,
-        connected: r.get::<_, i64>(8)? != 0,
-        last_sync_at: r.get(9)?,
-        last_sync_error: r.get(10)?,
+        ssh_host_key: r.get(5)?,
+        timezone: r.get(6)?,
+        active: r.get::<_, i64>(7)? != 0,
+        plan: r.get(8)?,
+        connected: r.get::<_, i64>(9)? != 0,
+        last_sync_at: r.get(10)?,
+        last_sync_error: r.get(11)?,
     })
 }
 
@@ -364,13 +387,19 @@ mod tests {
         assert!(!u.connected);
         assert!(u.active);
 
-        db.set_repo(100, Some("git@github.com:a/b.git"), true)
-            .unwrap();
+        db.set_repo(
+            100,
+            Some("git@github.com:a/b.git"),
+            Some("SHA256:testfingerprint"),
+            true,
+        )
+        .unwrap();
         db.set_timezone(100, "Europe/Moscow").unwrap();
         db.record_sync_ok(100).unwrap();
 
         let u = db.get_user(100).unwrap().unwrap();
         assert_eq!(u.repo_url.as_deref(), Some("git@github.com:a/b.git"));
+        assert_eq!(u.ssh_host_key.as_deref(), Some("SHA256:testfingerprint"));
         assert_eq!(u.timezone, "Europe/Moscow");
         assert!(u.connected);
         assert!(u.last_sync_at.is_some());
@@ -388,5 +417,40 @@ mod tests {
         assert_eq!(st.total_users, 1);
         assert_eq!(st.connected_users, 1);
         assert_eq!(st.total_messages, 1);
+    }
+
+    #[test]
+    fn migrates_legacy_db_without_ssh_host_key_column() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE users (
+                     tg_user_id          INTEGER PRIMARY KEY,
+                     chat_id             INTEGER NOT NULL,
+                     repo_url            TEXT,
+                     ssh_public_key      TEXT NOT NULL,
+                     ssh_private_key_enc BLOB NOT NULL,
+                     timezone            TEXT NOT NULL DEFAULT 'UTC',
+                     active              INTEGER NOT NULL DEFAULT 1,
+                     plan                TEXT NOT NULL DEFAULT 'selfhost',
+                     connected           INTEGER NOT NULL DEFAULT 0,
+                     created_at          INTEGER NOT NULL,
+                     last_sync_at        INTEGER,
+                     last_sync_error     TEXT
+                 );
+                 INSERT INTO users (tg_user_id, chat_id, repo_url, ssh_public_key, ssh_private_key_enc, connected, created_at)
+                 VALUES (7, 7, 'git@example.com:u/r.git', 'ssh-ed25519 AAAA', X'0102', 1, 0);",
+            )
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let u = db.get_user(7).unwrap().unwrap();
+        assert_eq!(u.ssh_host_key, None);
+        db.set_repo(7, Some("git@example.com:u/r.git"), Some("SHA256:abc"), true)
+            .unwrap();
+        let u = db.get_user(7).unwrap().unwrap();
+        assert_eq!(u.ssh_host_key.as_deref(), Some("SHA256:abc"));
     }
 }

@@ -36,6 +36,13 @@ pub enum Error {
     /// The remote wants credentials we don't have (or they were rejected).
     #[error("нужен доступ к {host}")]
     Auth { host: String },
+    /// The remote SSH server presented a host key different from the pinned one.
+    #[error("SSH-ключ сервера {host} изменился (ожидался {expected}, получен {actual})")]
+    HostKeyChanged {
+        host: String,
+        expected: String,
+        actual: String,
+    },
     /// Files with uncommitted changes would be overwritten by the merge.
     #[error("сначала закоммитьте изменения: {}", .0.join(", "))]
     Dirty(Vec<String>),
@@ -225,6 +232,16 @@ impl Repo {
 
     /// Clones `url` into `dest` using explicit `creds`.
     pub fn clone_with(url: &str, dest: &Path, creds: &Credentials) -> Result<Self> {
+        Self::clone_with_host_key(url, dest, creds).map(|(r, _)| r)
+    }
+
+    /// Clones `url` into `dest` using explicit `creds`, returning the repository and the
+    /// remote SSH server's host-key fingerprint (if connected over SSH).
+    pub fn clone_with_host_key(
+        url: &str,
+        dest: &Path,
+        creds: &Credentials,
+    ) -> Result<(Self, Option<String>)> {
         let auth = Auth::new(url, creds);
         let mut fo = FetchOptions::new();
         fo.remote_callbacks(auth.callbacks());
@@ -232,9 +249,10 @@ impl Repo {
             .fetch_options(fo)
             .clone(url, dest)
             .map_err(|e| auth.error(e))?;
+        let host_key = auth.seen_host_key();
         let r = Self { repo };
         r.checkout_default_branch()?;
-        Ok(r)
+        Ok((r, host_key))
     }
 
     /// A remote whose HEAD names a branch it doesn't have (`git init --bare` without
@@ -723,6 +741,18 @@ fn conflict_copy(path: &str, tag: &str) -> String {
     }
 }
 
+/// How SSH server host keys are verified when using [`Credentials::SshKeyMemory`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum HostKeyPolicy {
+    /// Use libgit2's default `~/.ssh/known_hosts` verification.
+    #[default]
+    KnownHosts,
+    /// Trust On First Use: accept the remote SSH host key and capture its fingerprint.
+    TrustFirstUse,
+    /// Require the remote SSH host key fingerprint (`SHA256:...`) to match the pinned value.
+    Pinned(String),
+}
+
 /// How a network operation authenticates against the remote.
 #[derive(Clone, Default)]
 pub enum Credentials {
@@ -734,6 +764,7 @@ pub enum Credentials {
         private_key: String,
         public_key: Option<String>,
         passphrase: Option<String>,
+        host_key: HostKeyPolicy,
     },
 }
 
@@ -741,9 +772,14 @@ impl std::fmt::Debug for Credentials {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::System => f.write_str("Credentials::System"),
-            Self::SshKeyMemory { public_key, .. } => f
+            Self::SshKeyMemory {
+                public_key,
+                host_key,
+                ..
+            } => f
                 .debug_struct("Credentials::SshKeyMemory")
                 .field("public_key", public_key)
+                .field("host_key", host_key)
                 .field("private_key", &"<redacted>")
                 .finish(),
         }
@@ -759,6 +795,8 @@ struct Auth<'a> {
     token_tried: Cell<bool>,
     /// A token or explicit credential was needed and missing or rejected.
     needs_token: Cell<bool>,
+    seen_host_key: RefCell<Option<String>>,
+    host_key_mismatch: RefCell<Option<(String, String)>>,
 }
 
 fn ssh_keys() -> Vec<PathBuf> {
@@ -782,17 +820,53 @@ impl<'a> Auth<'a> {
             keys_tried: Cell::new(0),
             token_tried: Cell::new(false),
             needs_token: Cell::new(false),
+            seen_host_key: RefCell::new(None),
+            host_key_mismatch: RefCell::new(None),
         }
+    }
+
+    fn seen_host_key(&self) -> Option<String> {
+        self.seen_host_key.borrow().clone()
     }
 
     fn callbacks(&self) -> RemoteCallbacks<'_> {
         let mut cb = RemoteCallbacks::new();
+        if let Credentials::SshKeyMemory { host_key, .. } = self.creds
+            && !matches!(host_key, HostKeyPolicy::KnownHosts)
+        {
+            cb.certificate_check(move |cert, _host| {
+                let Some(hk) = cert.as_hostkey() else {
+                    return Ok(git2::CertificateCheckStatus::CertificatePassthrough);
+                };
+                let fp = format_host_key(hk).ok_or_else(|| {
+                    git2::Error::from_str("remote ssh hostkey has no usable fingerprint")
+                })?;
+                *self.seen_host_key.borrow_mut() = Some(fp.clone());
+                match host_key {
+                    HostKeyPolicy::TrustFirstUse => {
+                        Ok(git2::CertificateCheckStatus::CertificateOk)
+                    }
+                    HostKeyPolicy::Pinned(expected) => {
+                        if fp == *expected {
+                            Ok(git2::CertificateCheckStatus::CertificateOk)
+                        } else {
+                            *self.host_key_mismatch.borrow_mut() = Some((expected.clone(), fp));
+                            Err(git2::Error::from_str("ssh host key mismatch"))
+                        }
+                    }
+                    HostKeyPolicy::KnownHosts => {
+                        Ok(git2::CertificateCheckStatus::CertificatePassthrough)
+                    }
+                }
+            });
+        }
         cb.credentials(move |_url, user, allowed| {
             let user = user.unwrap_or("git");
             if let Credentials::SshKeyMemory {
                 private_key,
                 public_key,
                 passphrase,
+                ..
             } = self.creds
             {
                 if allowed.contains(CredentialType::SSH_KEY) && self.keys_tried.get() == 0 {
@@ -839,6 +913,13 @@ impl<'a> Auth<'a> {
     }
 
     fn error(&self, e: git2::Error) -> Error {
+        if let Some((expected, actual)) = self.host_key_mismatch.borrow().clone() {
+            return Error::HostKeyChanged {
+                host: self.host.clone(),
+                expected,
+                actual,
+            };
+        }
         if self.needs_token.get()
             || e.code() == git2::ErrorCode::Auth
             || e.class() == git2::ErrorClass::Ssh && e.message().contains("auth")
@@ -850,6 +931,49 @@ impl<'a> Auth<'a> {
             Error::Git(e)
         }
     }
+}
+
+fn format_host_key(hk: &git2::cert::CertHostkey<'_>) -> Option<String> {
+    if let Some(sha256) = hk.hash_sha256() {
+        return Some(format!("SHA256:{}", base64_no_pad(sha256)));
+    }
+    if let Some(sha1) = hk.hash_sha1() {
+        return Some(format!("SHA1:{}", hex_lower(sha1)));
+    }
+    if let Some(md5) = hk.hash_md5() {
+        return Some(format!("MD5:{}", hex_lower(md5)));
+    }
+    None
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut s, "{b:02x}");
+    }
+    s
+}
+
+/// Standard RFC 4648 base64 without `=` padding (matches OpenSSH `SHA256:...` fingerprints).
+fn base64_no_pad(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 0x3f) as usize] as char);
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 0x3f) as usize] as char);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -873,5 +997,16 @@ mod tests {
             "boards/x.conflict-abc.board"
         );
         assert_eq!(conflict_copy("README", "abc"), "README.conflict-abc");
+    }
+
+    #[test]
+    fn host_key_base64_encoding() {
+        assert_eq!(base64_no_pad(b""), "");
+        assert_eq!(base64_no_pad(b"f"), "Zg");
+        assert_eq!(base64_no_pad(b"fo"), "Zm8");
+        assert_eq!(base64_no_pad(b"foo"), "Zm9v");
+        assert_eq!(base64_no_pad(b"foobar"), "Zm9vYmFy");
+        // 32-byte SHA-256 produces 43 unpadded base64 chars, matching `ssh-keygen -lf`.
+        assert_eq!(base64_no_pad(&[0u8; 32]).len(), 43);
     }
 }

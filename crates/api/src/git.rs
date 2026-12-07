@@ -16,7 +16,9 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-pub use ntpd_vcs::{Credentials, Error as GitError, MergeKind, Mode, SyncConfig, secrets};
+pub use ntpd_vcs::{
+    Credentials, Error as GitError, HostKeyPolicy, MergeKind, Mode, SyncConfig, secrets,
+};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct GitStatus {
@@ -228,6 +230,17 @@ pub fn clone(url: &str, dest: &Path) -> Result<()> {
 
 /// Clones a graph into `dest` using explicit `creds`.
 pub fn clone_with(url: &str, dest: &Path, creds: &Credentials) -> Result<()> {
-    Repo::clone_with(url, dest, creds).map_err(vcs)?;
+    clone_with_host_key(url, dest, creds)?;
     Ok(())
+}
+
+/// Clones a graph into `dest` using explicit `creds`, returning the observed remote SSH
+/// host-key fingerprint (`SHA256:...`) when connected over SSH.
+pub fn clone_with_host_key(
+    url: &str,
+    dest: &Path,
+    creds: &Credentials,
+) -> Result<Option<String>> {
+    let (_, host_key) = Repo::clone_with_host_key(url, dest, creds).map_err(vcs)?;
+    Ok(host_key)
 }

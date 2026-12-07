@@ -377,16 +377,27 @@ impl App {
 
         self.tg.set_reaction(chat_id, msg_id, "👀").await;
         match self.graph.connect_repo(user.tg_user_id, url).await {
-            Ok(pages) => {
-                let _ = self.db.set_repo(user.tg_user_id, Some(url), true);
+            Ok(connected) => {
+                let _ = self.db.set_repo(
+                    user.tg_user_id,
+                    Some(url),
+                    connected.host_key.as_deref(),
+                    true,
+                );
                 let _ = self.db.record_sync_ok(user.tg_user_id);
                 let _ = self.db.delete_user_messages(user.tg_user_id);
                 self.tg.set_reaction(chat_id, msg_id, "👍").await;
+                let fp_line = connected
+                    .host_key
+                    .as_deref()
+                    .map(|fp| format!("\n🔐 Хост-ключ закреплён: <code>{}</code>", escape_html(fp)))
+                    .unwrap_or_default();
                 let text = format!(
                     "✅ Репозиторий подключён: <code>{}</code>\n\
-                     Страниц в графе: <b>{pages}</b>.\n\n\
+                     Страниц в графе: <b>{}</b>.{fp_line}\n\n\
                      Теперь просто отправляйте сюда мысли — они попадут в журнал по дате сообщения (таймзона: <code>{}</code>, сменить: /tz).",
                     escape_html(url),
+                    connected.page_count,
                     escape_html(&user.timezone)
                 );
                 let _ = self
@@ -422,7 +433,7 @@ impl App {
                 .await;
             return;
         }
-        let _ = self.db.set_repo(user.tg_user_id, None, false);
+        let _ = self.db.set_repo(user.tg_user_id, None, None, false);
         let _ = self.db.delete_user_messages(user.tg_user_id);
         let _ = self
             .tg
@@ -639,11 +650,17 @@ impl App {
                     .await;
             }
             Err(e) => {
-                let _ = self.db.record_sync_err(user.tg_user_id, &e.to_string());
+                let err_str = e.to_string();
+                let _ = self.db.record_sync_err(user.tg_user_id, &err_str);
                 self.tg.set_reaction(chat_id, msg_id, "😢").await;
+                let hint = if err_str.contains("SSH-ключ сервера") {
+                    "\n\nЕсли ключ сервера сменился намеренно (переустановка сервера), переподключите репозиторий командой /connect <url>."
+                } else {
+                    ""
+                };
                 let _ = self
                     .tg
-                    .send_message(chat_id, &format!("❌ Ошибка sync: {e}"), Some(msg_id), false)
+                    .send_message(chat_id, &format!("❌ Ошибка sync: {err_str}{hint}"), Some(msg_id), false)
                     .await;
             }
         }
@@ -676,6 +693,11 @@ impl App {
 
         match self.graph.status(user.tg_user_id).await {
             Ok(st) => {
+                let fp_line = user
+                    .ssh_host_key
+                    .as_deref()
+                    .map(|fp| format!("\nХост-ключ: <code>{}</code>", escape_html(fp)))
+                    .unwrap_or_default();
                 let err_line = user
                     .last_sync_error
                     .as_deref()
@@ -687,7 +709,7 @@ impl App {
                      Ветка: <code>{}</code> · страниц: <b>{}</b>\n\
                      Коммитов: ahead <b>{}</b> / behind <b>{}</b> · конфликтов: <b>{}</b>\n\
                      Часовой пояс: <code>{}</code> ({local_now})\n\
-                     Последний sync: {last_sync}{err_line}",
+                     Последний sync: {last_sync}{fp_line}{err_line}",
                     escape_html(user.repo_url.as_deref().unwrap_or("—")),
                     escape_html(&st.git.branch),
                     st.page_count,
