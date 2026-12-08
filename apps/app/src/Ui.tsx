@@ -8,7 +8,7 @@ import { createResource, createSignal, For, Match, onCleanup, onMount, Show, Swi
 import { render as mount } from "solid-js/web";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type BlockView, type UiItem, type ViewTarget } from "./api";
-import { clickLink } from "./html";
+import { clickLink, enhanceCode } from "./html";
 import { render } from "./markdown";
 import { colorOf, PropsBox } from "./Props";
 import { exec, navigate, openPage, setError, typeIcon, version, viewEvent } from "./state";
@@ -204,6 +204,7 @@ function Markdown(props: { class: string; text: string; style?: JSX.CSSPropertie
   let el!: HTMLDivElement;
   onMount(() => {
     el.innerHTML = render(props.text);
+    enhanceCode(el);
     if (props.h) for (const img of el.querySelectorAll("img")) Object.assign(img.style, { height: `${props.h}px`, objectFit: props.fit ?? "cover" });
   });
   return <div ref={el} class={props.class} style={props.style} on:click={(e) => clickLink(e)} />;

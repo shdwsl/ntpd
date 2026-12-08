@@ -1,20 +1,85 @@
-// Rendered Markdown in blocks and properties: block refs filled in, links followed safely.
+// Rendered Markdown in blocks and properties: block refs filled in, links followed safely,
+// code blocks get a copy button and inline code copies on click.
 
 import { createEffect } from "solid-js";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type BlockView } from "./api";
 import { splitMarker } from "./markdown";
-import { navigate, openInSidebar, openPage, setError } from "./state";
+import { copyText } from "./Menu";
+import { navigate, openInSidebar, openPage, setError, setNotice } from "./state";
 import { dark } from "./theme";
+
+const COPY_SVG =
+  '<svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+  '<path d="M8 8m0 2a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2z" />' +
+  '<path d="M16 8v-2a2 2 0 0 0 -2 -2h-8a2 2 0 0 0 -2 2v8a2 2 0 0 0 2 2h2" />' +
+  "</svg>";
+
+const CHECK_SVG =
+  '<svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+  '<path d="M5 12l5 5l10 -10" />' +
+  "</svg>";
 
 export function Html(props: { html: string; class: string; onClick: (e: MouseEvent) => void }) {
   let el!: HTMLDivElement;
   createEffect(() => {
     el.innerHTML = props.html;
     fillBlockRefs(el);
+    enhanceCode(el);
     if (el.querySelector(".mermaid")) drawDiagrams(el, dark());
   });
   return <div ref={el} class={props.class} onClick={props.onClick} />;
+}
+
+/** Wraps code blocks with a copy button and marks inline code as click-to-copy. */
+export function enhanceCode(el: HTMLElement) {
+  for (const pre of el.querySelectorAll("pre")) {
+    if (pre.closest(".mermaid") || pre.parentElement?.classList.contains("code-block")) continue;
+    const wrap = document.createElement("div");
+    wrap.className = "code-block";
+    pre.replaceWith(wrap);
+    wrap.append(pre);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "code-copy";
+    btn.title = "Копировать";
+    btn.setAttribute("aria-label", "Копировать");
+    btn.innerHTML = COPY_SVG;
+    wrap.append(btn);
+  }
+  for (const code of el.querySelectorAll("code")) {
+    if (code.closest("pre") || code.closest("a.ext, [data-page], [data-board]")) continue;
+    code.classList.add("inline-code");
+    code.title = "Нажмите, чтобы скопировать";
+  }
+}
+
+const copyTimers = new WeakMap<HTMLElement, number>();
+
+function flashCopyButton(btn: HTMLButtonElement) {
+  clearTimeout(copyTimers.get(btn));
+  btn.classList.add("copied");
+  btn.innerHTML = CHECK_SVG;
+  btn.title = "Скопировано";
+  copyTimers.set(
+    btn,
+    window.setTimeout(() => {
+      btn.classList.remove("copied");
+      btn.innerHTML = COPY_SVG;
+      btn.title = "Копировать";
+    }, 1500),
+  );
+}
+
+function flashInlineCode(code: HTMLElement) {
+  clearTimeout(copyTimers.get(code));
+  code.classList.remove("copied");
+  void code.offsetWidth;
+  code.classList.add("copied");
+  copyTimers.set(
+    code,
+    window.setTimeout(() => code.classList.remove("copied"), 600),
+  );
 }
 
 const blockRefCache = new Map<string, Promise<[string, BlockView] | null>>();
@@ -68,9 +133,21 @@ function drawDiagrams(el: HTMLElement, dark: boolean) {
   }
 }
 
-/** Follows refs and links; returns true if the click was on one. */
+/** Follows refs, links, and code copy triggers; returns true if the click was handled. */
 export function clickLink(e: MouseEvent): boolean {
-  const t = e.target as HTMLElement;
+  const t = e.target instanceof Element ? e.target : (e.target as Node | null)?.parentElement;
+  if (!t) return false;
+  const copyBtn = t.closest<HTMLButtonElement>("button.code-copy");
+  if (copyBtn) {
+    e.preventDefault();
+    e.stopPropagation();
+    const pre = copyBtn.closest(".code-block")?.querySelector("pre");
+    const text = (pre?.querySelector("code")?.textContent ?? pre?.textContent ?? "").replace(/\n$/, "");
+    void copyText(text);
+    flashCopyButton(copyBtn);
+    setNotice("Скопировано", 1500);
+    return true;
+  }
   const board = t.closest<HTMLElement>("[data-board]");
   if (board) {
     e.preventDefault();
@@ -92,6 +169,15 @@ export function clickLink(e: MouseEvent): boolean {
     e.preventDefault();
     e.stopPropagation();
     openUrl(a.href).catch((err) => setError(`Не удалось открыть ссылку: ${err}`));
+    return true;
+  }
+  const code = t.closest<HTMLElement>("code.inline-code");
+  if (code && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !window.getSelection()?.toString()) {
+    e.preventDefault();
+    e.stopPropagation();
+    void copyText(code.textContent ?? "");
+    flashInlineCode(code);
+    setNotice("Скопировано", 1500);
     return true;
   }
   return false;

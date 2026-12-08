@@ -927,8 +927,8 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       }
       case "move":
         if (d.moved) await put([...draft().values()]);
-        // The pointer is captured, so links in cards get no click of their own.
-        else if ((d.down.target as HTMLElement).closest("[data-page], a.ext")) clickLink(d.down);
+        // The pointer is captured, so links and code copy controls in cards get no click of their own.
+        else clickLink(d.down);
         break;
       case "resize":
         await put([...draft().values()]);
@@ -958,7 +958,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
   }
 
   function onDblClick(e: MouseEvent) {
-    if ((e.target as HTMLElement).closest(".board-ui, .board-editing")) return;
+    if ((e.target as HTMLElement).closest(".board-ui, .board-editing, button.code-copy")) return;
     const id = elementAt(e.target);
     const el = id ? byId().get(id) : undefined;
     if (el && isTextual(el)) {

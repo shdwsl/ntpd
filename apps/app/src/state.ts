@@ -325,10 +325,10 @@ export { error, setError };
 const [notice, setNoticeSignal] = createSignal<string | null>(null);
 export { notice };
 let noticeTimer: number | undefined;
-export function setNotice(text: string | null) {
+export function setNotice(text: string | null, ms = 4000) {
   setNoticeSignal(text);
   clearTimeout(noticeTimer);
-  if (text) noticeTimer = window.setTimeout(() => setNoticeSignal(null), 4000);
+  if (text) noticeTimer = window.setTimeout(() => setNoticeSignal(null), ms);
 }
 
 const [graphRoot, setGraphRoot] = createSignal("");

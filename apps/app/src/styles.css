@@ -504,13 +504,29 @@ body.dragging-blocks * {
 .md h3 {
   font-size: 1.2em;
 }
-.md code {
+.md code,
+code.inline-code {
   font: 0.85em var(--mono);
   background: var(--bg-code);
   border-radius: 4px;
   padding: 2px 5px;
 }
-.md pre {
+code.inline-code {
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+code.inline-code:hover {
+  background: var(--accent-soft);
+}
+code.inline-code:active {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+code.inline-code.copied {
+  background: var(--accent-soft);
+  color: var(--link);
+}
+.md pre,
+.code-block pre {
   font-size: 14px;
   background: var(--bg-code);
   border: 1px solid var(--line);
@@ -520,9 +536,51 @@ body.dragging-blocks * {
   overflow-x: auto;
   line-height: 1.5;
 }
-.md pre code {
+.md pre code,
+.code-block pre code {
+  font: 0.85em var(--mono);
   background: none;
   padding: 0;
+}
+.code-block {
+  position: relative;
+  margin: 4px 0;
+}
+.code-block pre {
+  margin: 0;
+  padding-right: 42px;
+}
+.code-copy {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--fg-muted);
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity 0.15s, color 0.15s, border-color 0.15s, background 0.15s;
+}
+.code-block:hover .code-copy,
+.code-copy:focus-visible,
+.code-copy.copied {
+  opacity: 1;
+}
+.code-copy:hover {
+  color: var(--fg);
+  border-color: var(--fg-faint);
+  background: var(--bg-secondary);
+}
+.code-copy.copied {
+  color: #16a34a;
+  border-color: color-mix(in srgb, #16a34a 45%, var(--line));
 }
 .md blockquote {
   margin: 4px 0;
@@ -2924,6 +2982,7 @@ main.board-pane {
   .editor-bar,
   .prop-add,
   .props-toggle,
+  .code-copy,
   .backlinks,
   .on-boards {
     display: none !important;
@@ -2968,6 +3027,9 @@ main.board-pane {
     overflow-wrap: anywhere;
     overflow: visible;
     font-size: 10pt;
+  }
+  .code-block pre {
+    padding-right: 14px;
   }
   .rendered table {
     width: 100%;

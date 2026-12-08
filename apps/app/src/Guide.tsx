@@ -6,7 +6,7 @@
 import { createResource, createSignal, For, Show } from "solid-js";
 import { api, type EditCmd } from "./api";
 import { registerCommands } from "./commands";
-import { clickLink, Html } from "./html";
+import { clickLink, enhanceCode, Html } from "./html";
 import { render } from "./markdown";
 import { copyText } from "./Menu";
 import { Collection, type View } from "./Query";
@@ -102,7 +102,7 @@ function ViewExample(props: { name: string; source: string }) {
   };
   return (
     <div class="guide-example">
-      <div class="md">
+      <div class="md" ref={(el) => queueMicrotask(() => enhanceCode(el))} onClick={clickLink}>
         <pre>
           <code>{lua}</code>
         </pre>
