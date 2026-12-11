@@ -6,6 +6,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type BlockView } from "./api";
 import { splitMarker } from "./markdown";
 import { copyText } from "./Menu";
+import { openMermaidViewer } from "./MermaidViewer";
 import { navigate, openInSidebar, openPage, setError, setNotice } from "./state";
 import { dark } from "./theme";
 
@@ -18,6 +19,14 @@ const COPY_SVG =
 const CHECK_SVG =
   '<svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
   '<path d="M5 12l5 5l10 -10" />' +
+  "</svg>";
+
+const EXPAND_SVG =
+  '<svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+  '<path d="M16 4l4 0l0 4" /><path d="M14 10l6 -6" />' +
+  '<path d="M8 20l-4 0l0 -4" /><path d="M4 20l6 -6" />' +
+  '<path d="M16 20l4 0l0 -4" /><path d="M14 14l6 6" />' +
+  '<path d="M8 4l-4 0l0 4" /><path d="M4 4l6 6" />' +
   "</svg>";
 
 export function Html(props: { html: string; class: string; onClick: (e: MouseEvent) => void }) {
@@ -103,25 +112,34 @@ function fillBlockRefs(el: HTMLElement) {
 let diagramId = 0;
 const diagramCache = new Map<string, Promise<string>>();
 
-/** Mermaid diagrams, loaded on first use. `strict` keeps the source from adding HTML or scripts. */
+/** Renders a Mermaid diagram to SVG with a fresh unique element ID. `strict` keeps the source from adding HTML or scripts. */
+export function renderMermaidSvg(src: string, dark: boolean): Promise<string> {
+  return import("mermaid").then(async ({ default: mermaid }) => {
+    mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: dark ? "dark" : "default", fontFamily: "inherit" });
+    await mermaid.parse(src); // throws on errors before anything is drawn into the page
+    return (await mermaid.render(`mermaid-${++diagramId}`, src)).svg;
+  });
+}
+
+/** Mermaid diagrams, loaded on first use. */
 function drawDiagrams(el: HTMLElement, dark: boolean) {
   for (const div of el.querySelectorAll<HTMLElement>(".mermaid[data-src]")) {
     const src = div.dataset.src!;
     const key = `${dark}\0${src}`;
     if (!diagramCache.has(key)) {
-      diagramCache.set(
-        key,
-        import("mermaid").then(async ({ default: mermaid }) => {
-          mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: dark ? "dark" : "default", fontFamily: "inherit" });
-          await mermaid.parse(src); // throws on errors before anything is drawn into the page
-          return (await mermaid.render(`mermaid-${++diagramId}`, src)).svg;
-        }),
-      );
+      diagramCache.set(key, renderMermaidSvg(src, dark));
     }
     diagramCache.get(key)!.then(
       (svg) => {
         if (div.dataset.src !== src) return;
         div.innerHTML = svg;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "mermaid-zoom";
+        btn.title = "Увеличить диаграмму";
+        btn.setAttribute("aria-label", "Увеличить диаграмму");
+        btn.innerHTML = EXPAND_SVG;
+        div.append(btn);
         div.classList.add("drawn");
       },
       (e) => {
@@ -137,6 +155,14 @@ function drawDiagrams(el: HTMLElement, dark: boolean) {
 export function clickLink(e: MouseEvent): boolean {
   const t = e.target instanceof Element ? e.target : (e.target as Node | null)?.parentElement;
   if (!t) return false;
+  const mermaidBtn = t.closest<HTMLButtonElement>("button.mermaid-zoom");
+  if (mermaidBtn) {
+    e.preventDefault();
+    e.stopPropagation();
+    const src = mermaidBtn.closest<HTMLElement>(".mermaid[data-src]")?.dataset.src;
+    if (src) openMermaidViewer(src);
+    return true;
+  }
   const copyBtn = t.closest<HTMLButtonElement>("button.code-copy");
   if (copyBtn) {
     e.preventDefault();

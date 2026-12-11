@@ -1550,13 +1550,144 @@ mark {
 }
 
 .mermaid.drawn {
+  position: relative;
   display: flex;
   justify-content: center;
   padding: 4px 0;
 }
-.mermaid.drawn svg {
+.mermaid.drawn > svg {
   max-width: 100%;
   height: auto;
+}
+.mermaid-zoom {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--fg-muted);
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity 0.15s, color 0.15s, border-color 0.15s, background 0.15s;
+}
+.mermaid.drawn:hover .mermaid-zoom,
+.mermaid-zoom:focus-visible {
+  opacity: 1;
+}
+.mermaid-zoom:hover {
+  color: var(--fg);
+  border-color: var(--fg-faint);
+  background: var(--bg-secondary);
+}
+.mermaid-viewer-overlay {
+  background: rgb(0 0 0 / 0.5);
+}
+.mermaid-viewer-stage {
+  position: relative;
+  width: calc(100vw - 32px);
+  height: calc(100vh - 32px);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.mermaid-viewer-stage.dragging {
+  cursor: grabbing;
+}
+.mermaid-viewer-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+.mermaid-viewer-canvas svg {
+  display: block;
+}
+.mermaid-viewer-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg-muted);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: var(--shadow);
+}
+.mermaid-viewer-close:hover {
+  color: var(--fg);
+  background: var(--bg-secondary);
+}
+.mermaid-viewer-controls {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+.mermaid-viewer-controls .text-button {
+  background: none;
+  border: none;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--fg);
+  cursor: pointer;
+}
+.mermaid-viewer-controls .text-button:hover {
+  background: var(--bg-hover);
+}
+.mermaid-viewer-controls .sep {
+  width: 1px;
+  height: 18px;
+  background: var(--line);
+  margin: 0 4px;
+}
+.mermaid-viewer-error {
+  position: absolute;
+  inset: 24px;
+  margin: 0;
+  color: var(--danger);
+  font: 13px var(--mono);
+  white-space: pre-wrap;
+  overflow: auto;
+}
+@media (max-width: 640px) {
+  .mermaid-viewer-overlay {
+    padding: 0;
+  }
+  .mermaid-viewer-stage {
+    width: 100vw;
+    height: 100vh;
+    border: none;
+    border-radius: 0;
+  }
 }
 .mermaid.failed pre {
   border-left: 2px solid var(--danger);
@@ -2983,6 +3114,7 @@ main.board-pane {
   .prop-add,
   .props-toggle,
   .code-copy,
+  .mermaid-zoom,
   .backlinks,
   .on-boards {
     display: none !important;

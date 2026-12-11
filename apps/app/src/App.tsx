@@ -6,6 +6,7 @@ import { GitScreen } from "./Git";
 import { EditorBar } from "./EditorBar";
 import { Gestures, openGestures } from "./Gestures";
 import { ContextMenu, menuOpen } from "./Menu";
+import { MermaidViewer, mermaidViewerOpen } from "./MermaidViewer";
 import { GraphDialog, type GraphDialogMode, GraphMenu, graphName } from "./Graphs";
 import { chordOf, type Command, type Context, dispatch, registerCommands, screenContexts, setKeymapLayers } from "./commands";
 import { resetNormalMode, visual } from "./keys";
@@ -172,7 +173,7 @@ export default function App() {
     requestAnimationFrame(() => requestAnimationFrame(() => c.run()));
   };
   const onKey = (e: KeyboardEvent) => {
-    if (e.isComposing || e.defaultPrevented || searching() || palette() || menuOpen()) return;
+    if (e.isComposing || e.defaultPrevented || searching() || palette() || menuOpen() || mermaidViewerOpen()) return;
     // In a text field, only global chords with a modifier: letters are typing.
     if ((e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) {
       if (/^(mod|ctrl|alt)\+/.test(chordOf(e) ?? "") && dispatch(e, ["global"])) e.preventDefault();
@@ -215,6 +216,7 @@ export default function App() {
     <EditorBar />
     <Gestures />
     <ContextMenu />
+    <MermaidViewer />
     <Show when={graphDialog()}>{(m) => <GraphDialog mode={m()} onOpen={(p) => void openGraph(p)} onClose={() => setGraphDialog(null)} />}</Show>
     <Show
       when={graph()}
