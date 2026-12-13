@@ -12,6 +12,10 @@ use std::path::{Path, PathBuf};
 const DEFAULT_SYNC_DEBOUNCE_SECS: u64 = 4;
 const DEFAULT_SYNC_RETRY_SECS: u64 = 60;
 const DEFAULT_MAX_ASSET_BYTES: usize = 10 * 1024 * 1024;
+const DEFAULT_INTAKE_MAX_ASSET_BYTES: usize = 5 * 1024 * 1024;
+const DEFAULT_INTAKE_PROJECT_TAG: &str = "Project";
+const DEFAULT_INTAKE_TICKET_TAG: &str = "Ticket";
+const DEFAULT_INTAKE_DAILY_LIMIT: i64 = 20;
 const DEFAULT_TIMEZONE: &str = "UTC";
 const DEFAULT_TELEGRAM_API_BASE: &str = "https://api.telegram.org";
 const DEFAULT_DEVICE_NAME: &str = "telegram";
@@ -95,6 +99,30 @@ pub struct RunArgs {
     /// Device label used in git commit messages
     #[arg(long, env = "NTPD_DEVICE")]
     pub device_name: Option<String>,
+
+    /// Optional second Telegram Bot API token for the moderated ticket intake bot
+    #[arg(long, env = "INTAKE_BOT_TOKEN")]
+    pub intake_bot_token: Option<String>,
+
+    /// Telegram user ID of the intake bot owner (defaults to the sole allowed_users entry)
+    #[arg(long, env = "INTAKE_OWNER_ID")]
+    pub intake_owner_id: Option<i64>,
+
+    /// Graph page tag used to discover projects for intake cards (default: Project)
+    #[arg(long, env = "INTAKE_PROJECT_TAG")]
+    pub intake_project_tag: Option<String>,
+
+    /// Tag applied to published ticket blocks (default: Ticket)
+    #[arg(long, env = "INTAKE_TICKET_TAG")]
+    pub intake_ticket_tag: Option<String>,
+
+    /// Maximum size of a downloaded intake attachment in bytes (default: 5 MiB)
+    #[arg(long, env = "INTAKE_MAX_ASSET_BYTES")]
+    pub intake_max_asset_bytes: Option<usize>,
+
+    /// Daily UTC ticket submission limit per non-owner sender (default: 20)
+    #[arg(long, env = "INTAKE_DAILY_LIMIT")]
+    pub intake_daily_limit: Option<i64>,
 }
 
 #[derive(Args, Debug, Clone)]
@@ -168,6 +196,22 @@ struct ConfigFile {
     allow_local_hosts: Option<bool>,
     telegram_api_base: Option<String>,
     device_name: Option<String>,
+    intake_bot_token: Option<String>,
+    intake_owner_id: Option<i64>,
+    intake_project_tag: Option<String>,
+    intake_ticket_tag: Option<String>,
+    intake_max_asset_bytes: Option<usize>,
+    intake_daily_limit: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct IntakeConfig {
+    pub bot_token: String,
+    pub owner_id: i64,
+    pub project_tag: String,
+    pub ticket_tag: String,
+    pub max_asset_bytes: usize,
+    pub daily_limit: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -185,6 +229,7 @@ pub struct Config {
     pub allow_local_hosts: bool,
     pub telegram_api_base: String,
     pub device_name: String,
+    pub intake: Option<IntakeConfig>,
 }
 
 impl Config {
@@ -224,12 +269,76 @@ impl Config {
             .or_else(default_data_dir)
             .unwrap_or_else(|| PathBuf::from("./ntpd-bot-data"));
 
+        let allowed_users = args.allowed_users.or(file.allowed_users).unwrap_or_default();
+        let admin_users = args.admin_users.or(file.admin_users).unwrap_or_default();
+        let max_asset_bytes = args
+            .max_asset_bytes
+            .or(file.max_asset_bytes)
+            .unwrap_or(DEFAULT_MAX_ASSET_BYTES);
+
+        let intake_bot_token = args
+            .intake_bot_token
+            .or(file.intake_bot_token)
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty() && !s.starts_with("PASTE_"));
+
+        let intake = match intake_bot_token {
+            Some(token) => {
+                if token == bot_token {
+                    return Err(
+                        "intake_bot_token must be a separate @BotFather token, different from bot_token"
+                            .into(),
+                    );
+                }
+                let owner_id = args
+                    .intake_owner_id
+                    .or(file.intake_owner_id)
+                    .or_else(|| (allowed_users.len() == 1).then(|| allowed_users[0]))
+                    .or_else(|| (admin_users.len() == 1).then(|| admin_users[0]))
+                    .ok_or_else(|| {
+                        "intake_bot_token is set, please also set intake_owner_id / INTAKE_OWNER_ID"
+                            .to_owned()
+                    })?;
+                let project_tag = args
+                    .intake_project_tag
+                    .or(file.intake_project_tag)
+                    .map(|s| s.trim().trim_start_matches('#').to_owned())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| DEFAULT_INTAKE_PROJECT_TAG.to_owned());
+                let ticket_tag = args
+                    .intake_ticket_tag
+                    .or(file.intake_ticket_tag)
+                    .map(|s| s.trim().trim_start_matches('#').to_owned())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| DEFAULT_INTAKE_TICKET_TAG.to_owned());
+                let intake_max_asset_bytes = args
+                    .intake_max_asset_bytes
+                    .or(file.intake_max_asset_bytes)
+                    .unwrap_or(DEFAULT_INTAKE_MAX_ASSET_BYTES)
+                    .min(max_asset_bytes);
+                let daily_limit = args
+                    .intake_daily_limit
+                    .or(file.intake_daily_limit)
+                    .unwrap_or(DEFAULT_INTAKE_DAILY_LIMIT)
+                    .max(1);
+                Some(IntakeConfig {
+                    bot_token: token,
+                    owner_id,
+                    project_tag,
+                    ticket_tag,
+                    max_asset_bytes: intake_max_asset_bytes,
+                    daily_limit,
+                })
+            }
+            None => None,
+        };
+
         Ok(Self {
             bot_token,
             master_key,
             data_dir,
-            allowed_users: args.allowed_users.or(file.allowed_users).unwrap_or_default(),
-            admin_users: args.admin_users.or(file.admin_users).unwrap_or_default(),
+            allowed_users,
+            admin_users,
             open_registration: args
                 .open_registration
                 .or(file.open_registration)
@@ -242,10 +351,7 @@ impl Config {
                 .sync_retry_secs
                 .or(file.sync_retry_secs)
                 .unwrap_or(DEFAULT_SYNC_RETRY_SECS),
-            max_asset_bytes: args
-                .max_asset_bytes
-                .or(file.max_asset_bytes)
-                .unwrap_or(DEFAULT_MAX_ASSET_BYTES),
+            max_asset_bytes,
             default_timezone: args
                 .default_timezone
                 .or(file.default_timezone)
@@ -262,6 +368,7 @@ impl Config {
                 .device_name
                 .or(file.device_name)
                 .unwrap_or_else(|| DEFAULT_DEVICE_NAME.to_owned()),
+            intake,
         })
     }
 

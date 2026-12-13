@@ -16,6 +16,7 @@ hex = "0.4"
 jiff = "0.2"
 ntpd-api = { path = "../../crates/api" }
 ntpd-model = { path = "../../crates/model" }
+ntpd-syntax = { path = "../../crates/syntax" }
 ntpd-vcs = { path = "../../crates/vcs" }
 ring = "0.17"
 rusqlite = { version = "0.41", features = ["bundled"] }

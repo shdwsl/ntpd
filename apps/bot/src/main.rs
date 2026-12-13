@@ -9,6 +9,7 @@ mod db;
 mod graph;
 mod handler;
 mod init;
+mod intake;
 mod telegram;
 
 use clap::Parser;
@@ -17,6 +18,7 @@ use crypto::MasterKey;
 use db::Db;
 use graph::GraphManager;
 use handler::{App, COMMANDS};
+use intake::{INTAKE_COMMANDS, IntakeApp};
 use jiff::tz::TimeZone;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -88,6 +90,70 @@ async fn run(args: RunArgs) -> Result<(), String> {
 
     let app = App::new(config.clone(), db.clone(), master_key, graph.clone(), tg.clone());
 
+    // Optional second bot for moderated ticket intake, sharing the same GraphManager and SQLite DB.
+    let intake_task = if let Some(intake_cfg) = config.intake.clone() {
+        let intake_cfg = Arc::new(intake_cfg);
+        let intake_tg = TgClient::new(&config.telegram_api_base, &intake_cfg.bot_token);
+        let intake_me = intake_tg
+            .get_me()
+            .await
+            .map_err(|e| format!("Intake Telegram getMe failed: {e}"))?;
+        let intake_name = intake_me
+            .username
+            .as_deref()
+            .unwrap_or(&intake_me.first_name);
+        eprintln!(
+            "ntpd-bot: intake bot started as @{intake_name} (owner: {}, project tag: #{}, ticket tag: #{})",
+            intake_cfg.owner_id, intake_cfg.project_tag, intake_cfg.ticket_tag
+        );
+        if let Err(e) = intake_tg.set_my_commands(INTAKE_COMMANDS).await {
+            eprintln!("ntpd-bot: warning: intake setMyCommands failed: {e}");
+        }
+        let intake_app = IntakeApp::new(
+            intake_cfg,
+            db.clone(),
+            graph.clone(),
+            intake_tg.clone(),
+            intake_me.id,
+        );
+        let intake_db = db.clone();
+        Some(tokio::spawn(async move {
+            let mut offset = intake_db.get_intake_offset().unwrap_or(0);
+            let mut backoff = Duration::from_secs(1);
+            loop {
+                match intake_tg
+                    .get_updates_allowed(offset, 30, &["message", "callback_query"])
+                    .await
+                {
+                    Ok(updates) => {
+                        backoff = Duration::from_secs(1);
+                        for upd in updates {
+                            let next_offset = upd.update_id + 1;
+                            if next_offset > offset {
+                                offset = next_offset;
+                                let _ = intake_db.set_intake_offset(offset);
+                            }
+                            let app_clone = intake_app.clone();
+                            tokio::spawn(async move {
+                                app_clone.handle_update(upd).await;
+                            });
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!(
+                            "ntpd-bot: intake getUpdates error: {e} (retrying in {}s)",
+                            backoff.as_secs()
+                        );
+                        tokio::time::sleep(backoff).await;
+                        backoff = (backoff * 2).min(Duration::from_secs(30));
+                    }
+                }
+            }
+        }))
+    } else {
+        None
+    };
+
     // Background retry sweep for users whose earlier push failed or still have unpushed commits.
     let retry_db = db.clone();
     let retry_graph = graph.clone();
@@ -153,6 +219,9 @@ async fn run(args: RunArgs) -> Result<(), String> {
     }
 
     retry_task.abort();
+    if let Some(t) = intake_task {
+        t.abort();
+    }
     Ok(())
 }
 

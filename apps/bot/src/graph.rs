@@ -219,6 +219,23 @@ pub struct CaptureOutcome {
     pub secret_warning: bool,
 }
 
+pub struct PublishTicketRequest {
+    pub ticket_id: i64,
+    pub project_page: String,
+    pub kind: String,
+    pub ticket_tag: String,
+    pub author: String,
+    pub body: String,
+    pub attachment: Option<Attachment>,
+}
+
+pub struct PublishTicketOutcome {
+    pub page: String,
+    pub block_id: Option<String>,
+    pub already_existed: bool,
+    pub secret_warning: bool,
+}
+
 pub struct ConnectOutcome {
     pub page_count: usize,
     pub host_key: Option<String>,
@@ -230,7 +247,7 @@ pub struct GraphStatusSummary {
 }
 
 struct PendingSync {
-    messages: Vec<(i64, i64)>,
+    messages: Vec<(i64, i64, TgClient)>,
     timer: Option<JoinHandle<()>>,
 }
 
@@ -410,6 +427,41 @@ impl GraphManager {
             .map_err(|e| GraphError::Join(e.to_string()))?
     }
 
+    /// Lists non-archived pages tagged with `project_tag` (e.g. `Project`) in the user's graph.
+    pub async fn list_project_pages(
+        &self,
+        user_id: i64,
+        project_tag: &str,
+    ) -> Result<Vec<String>> {
+        let lock = self.lock_for(user_id);
+        let _guard = lock.lock().await;
+        let dir = self.user_dir(user_id);
+        if !dir.exists() {
+            return Err(GraphError::NotConnected);
+        }
+        let tag = project_tag.to_owned();
+        tokio::task::spawn_blocking(move || list_project_pages_blocking(&dir, &tag))
+            .await
+            .map_err(|e| GraphError::Join(e.to_string()))?
+    }
+
+    /// Publishes a moderated intake ticket as a `#Ticket` block on the chosen project page.
+    pub async fn publish_ticket(
+        &self,
+        user_id: i64,
+        req: PublishTicketRequest,
+    ) -> Result<PublishTicketOutcome> {
+        let lock = self.lock_for(user_id);
+        let _guard = lock.lock().await;
+        let dir = self.user_dir(user_id);
+        if !dir.exists() {
+            return Err(GraphError::NotConnected);
+        }
+        tokio::task::spawn_blocking(move || publish_ticket_blocking(&dir, req))
+            .await
+            .map_err(|e| GraphError::Join(e.to_string()))?
+    }
+
     pub async fn read_page(&self, user_id: i64, page: &str) -> Result<Option<String>> {
         let lock = self.lock_for(user_id);
         let _guard = lock.lock().await;
@@ -552,13 +604,29 @@ impl GraphManager {
         message_id: i64,
         tg: TgClient,
     ) {
+        self.schedule_sync_inner(user_id, Some((chat_id, message_id, tg)))
+            .await;
+    }
+
+    /// Schedules a debounced git sync without updating Telegram message reactions.
+    pub async fn schedule_sync_quiet(&self, user_id: i64) {
+        self.schedule_sync_inner(user_id, None).await;
+    }
+
+    async fn schedule_sync_inner(
+        &self,
+        user_id: i64,
+        notify: Option<(i64, i64, TgClient)>,
+    ) {
         let delay = Duration::from_secs(self.config.sync_debounce_secs);
         let mut pending = self.pending_syncs.lock().await;
         let entry = pending.entry(user_id).or_insert_with(|| PendingSync {
             messages: Vec::new(),
             timer: None,
         });
-        entry.messages.push((chat_id, message_id));
+        if let Some(n) = notify {
+            entry.messages.push(n);
+        }
         if let Some(prev) = entry.timer.take() {
             prev.abort();
         }
@@ -574,11 +642,11 @@ impl GraphManager {
             };
             match mgr.sync_now(user_id).await {
                 Ok(report) => {
-                    for (cid, mid) in &msgs {
+                    for (cid, mid, tg) in &msgs {
                         tg.set_reaction(*cid, *mid, "👍").await;
                     }
                     if !report.merge.conflicts.is_empty()
-                        && let Some((cid, _)) = msgs.last()
+                        && let Some((cid, _, tg)) = msgs.last()
                     {
                         let list = report.merge.conflicts.join(", ");
                         let _ = tg
@@ -596,10 +664,10 @@ impl GraphManager {
                 Err(e) => {
                     let msg = e.to_string();
                     let _ = mgr.db.record_sync_err(user_id, &msg);
-                    for (cid, mid) in &msgs {
+                    for (cid, mid, tg) in &msgs {
                         tg.set_reaction(*cid, *mid, "😢").await;
                     }
-                    if let Some((cid, mid)) = msgs.last() {
+                    if let Some((cid, mid, tg)) = msgs.last() {
                         let _ = tg
                             .send_message(
                                 *cid,
@@ -700,6 +768,174 @@ fn edit_blocking(dir: &Path, block_id: &str, new_text: &str) -> Result<bool> {
     core.save()?;
     let _ = commit_local(dir)?;
     Ok(true)
+}
+
+fn list_project_pages_blocking(dir: &Path, project_tag: &str) -> Result<Vec<String>> {
+    let (core, _) = Core::open(dir)?;
+    let schema = core.schema();
+    let mut out = Vec::new();
+    for (_, page) in core.graph().pages() {
+        if is_type_or_archived(page.frontmatter.as_ref()) {
+            continue;
+        }
+        let types = schema.page_types(page.frontmatter.as_ref());
+        if types
+            .iter()
+            .any(|t| t.eq_ignore_ascii_case(project_tag) || schema.is_a(t, project_tag))
+        {
+            out.push(page.name.clone());
+        }
+    }
+    out.sort_by_key(|name| name.to_lowercase());
+    Ok(out)
+}
+
+fn is_type_or_archived(fm: Option<&ntpd_model::Frontmatter>) -> bool {
+    let Some(ntpd_model::Frontmatter::Map(m)) = fm else {
+        return false;
+    };
+    if let Some(kind) = m.get("kind")
+        && kind.as_str().is_some_and(|s| {
+            s.eq_ignore_ascii_case("type") || s.eq_ignore_ascii_case("property")
+        })
+    {
+        return true;
+    }
+    if let Some(archived) = m.get("archived") {
+        if matches!(archived, ntpd_syntax::Value::Bool(true)) {
+            return true;
+        }
+        if archived
+            .as_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case("true"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn publish_ticket_blocking(dir: &Path, req: PublishTicketRequest) -> Result<PublishTicketOutcome> {
+    let (mut core, _) = Core::open(dir)?;
+    let intake_marker = format!("tg-{}", req.ticket_id);
+
+    // Idempotency: if a block with this intake_id already exists on the project page, reuse it.
+    if let Ok(view) = core.page(&req.project_page)
+        && let Some(existing_id) = find_block_by_intake_id(&view.blocks, &intake_marker)
+    {
+        return Ok(PublishTicketOutcome {
+            page: req.project_page,
+            block_id: existing_id,
+            already_existed: true,
+            secret_warning: false,
+        });
+    }
+
+    let (title, rest) = split_ticket_body(
+        &req.body,
+        req.attachment
+            .as_ref()
+            .and_then(|a| a.label.as_deref()),
+        req.ticket_id,
+    );
+    let tag = req.ticket_tag.trim().trim_start_matches('#');
+    let header = if tag.is_empty() {
+        format!("TODO {title}")
+    } else {
+        format!("TODO {title} #{tag}")
+    };
+
+    let prev_count = count_siblings(&core, &req.project_page, None);
+    core.run(EditCmd::Append {
+        page: req.project_page.clone(),
+        content: header,
+    })?;
+
+    let mut block_id = None;
+    if let Some(ticket_key) = nth_sibling_key(&core, &req.project_page, None, prev_count) {
+        core.run(EditCmd::SetProperties {
+            block: ticket_key,
+            properties: vec![
+                ("kind".to_owned(), req.kind),
+                ("author".to_owned(), req.author),
+                ("intake_id".to_owned(), intake_marker),
+            ],
+        })?;
+        if !rest.is_empty() {
+            core.run(EditCmd::AddText {
+                page: req.project_page.clone(),
+                under: Some(ticket_key),
+                text: rest,
+            })?;
+        }
+        if let Some(att) = req.attachment {
+            let rel_path = core.save_asset(&att.ext, &att.data)?;
+            let link = if att.is_image {
+                format!("![]({rel_path})")
+            } else {
+                let label = att.label.unwrap_or_else(|| rel_path.clone());
+                format!("[{label}]({rel_path})")
+            };
+            core.run(EditCmd::AddText {
+                page: req.project_page.clone(),
+                under: Some(ticket_key),
+                text: link,
+            })?;
+        }
+        block_id = core
+            .run(EditCmd::RefBlock { block: ticket_key })?
+            .block_id
+            .map(|id| id.as_str().to_owned());
+    }
+
+    core.save()?;
+    let secret_warning = commit_local(dir)?;
+
+    Ok(PublishTicketOutcome {
+        page: req.project_page,
+        block_id,
+        already_existed: false,
+        secret_warning,
+    })
+}
+
+fn find_block_by_intake_id(blocks: &[BlockView], marker: &str) -> Option<Option<String>> {
+    for b in blocks {
+        if b.properties
+            .iter()
+            .any(|(k, v)| k == "intake_id" && v == marker)
+        {
+            return Some(b.id.as_ref().map(|id| id.as_str().to_owned()));
+        }
+        if let Some(found) = find_block_by_intake_id(&b.children, marker) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn split_ticket_body(body: &str, attachment_label: Option<&str>, ticket_id: i64) -> (String, String) {
+    let mut lines = body.lines();
+    let mut title = None;
+    let mut rest_lines = Vec::new();
+    for line in &mut lines {
+        let trimmed = line.trim();
+        if title.is_none() {
+            if !trimmed.is_empty() {
+                title = Some(trimmed.chars().take(180).collect::<String>());
+            }
+        } else {
+            rest_lines.push(line);
+        }
+    }
+    let title = title.unwrap_or_else(|| {
+        attachment_label
+            .map(|s| s.trim().chars().take(180).collect::<String>())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("Заявка #{ticket_id}"))
+    });
+    let rest = rest_lines.join("\n").trim().to_owned();
+    (title, rest)
 }
 
 fn commit_local(dir: &Path) -> Result<bool> {
@@ -951,5 +1187,96 @@ mod tests {
         assert!(rendered.contains("assets/image-"));
         assert!(rendered.contains("в зёрнах, кения"));
         assert!(rendered.contains("заметка с ноута"));
+    }
+
+    #[test]
+    fn list_projects_and_publish_ticket_idempotently() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("graph");
+        let repo = Repo::init(&dir).unwrap();
+        std::fs::create_dir_all(dir.join("pages")).unwrap();
+        std::fs::write(
+            dir.join("pages/Project.md"),
+            "---\nkind: type\n---\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("pages/Alpha.md"),
+            "---\ntags: [Project]\n---\n- Описание проекта\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("pages/Beta.md"),
+            "---\ntags: [Project]\narchived: true\n---\n- Архивный\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("pages/Notes.md"),
+            "- Обычная страница\n",
+        )
+        .unwrap();
+        repo.commit(None, "init").unwrap();
+
+        let projects = list_project_pages_blocking(&dir, "Project").unwrap();
+        assert_eq!(projects, vec!["Alpha".to_owned()]);
+
+        let first = publish_ticket_blocking(
+            &dir,
+            PublishTicketRequest {
+                ticket_id: 7,
+                project_page: "Alpha".into(),
+                kind: "bug".into(),
+                ticket_tag: "Ticket".into(),
+                author: "Bob (@bob)".into(),
+                body: "Падает при старте\nШаги:\n1. Открыть\n2. Кликнуть".into(),
+                attachment: Some(Attachment {
+                    ext: "png".into(),
+                    data: vec![1, 2, 3, 4],
+                    is_image: true,
+                    label: None,
+                }),
+            },
+        )
+        .unwrap();
+        assert_eq!(first.page, "Alpha");
+        assert!(!first.already_existed);
+        assert!(first.block_id.is_some());
+
+        // Re-publishing the same ticket_id is idempotent and does not duplicate the block.
+        let second = publish_ticket_blocking(
+            &dir,
+            PublishTicketRequest {
+                ticket_id: 7,
+                project_page: "Alpha".into(),
+                kind: "bug".into(),
+                ticket_tag: "Ticket".into(),
+                author: "Bob (@bob)".into(),
+                body: "Падает при старте".into(),
+                attachment: None,
+            },
+        )
+        .unwrap();
+        assert!(second.already_existed);
+        assert_eq!(second.block_id, first.block_id);
+
+        let (core, _) = Core::open(&dir).unwrap();
+        let view = core.page("Alpha").unwrap();
+        assert_eq!(view.blocks.len(), 2); // original block + 1 ticket block
+        let ticket = &view.blocks[1];
+        assert!(ticket.content.contains("TODO Падает при старте #Ticket"));
+        assert!(ticket.properties.iter().any(|(k, v)| k == "kind" && v == "bug"));
+        assert!(
+            ticket
+                .properties
+                .iter()
+                .any(|(k, v)| k == "author" && v == "Bob (@bob)")
+        );
+        assert!(
+            ticket
+                .properties
+                .iter()
+                .any(|(k, v)| k == "intake_id" && v == "tg-7")
+        );
+        assert!(!ticket.children.is_empty());
     }
 }

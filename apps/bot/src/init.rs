@@ -187,7 +187,15 @@ pub fn render_config(args: &InitArgs, data_dir: &Path, master_key_hex: &str) -> 
          device_name = \"telegram\"\n\
          \n\
          # Max Telegram photo/document download size in bytes (10 MiB)\n\
-         max_asset_bytes = 10485760\n",
+         max_asset_bytes = 10485760\n\
+         \n\
+         # Optional second bot for moderated ticket intake (external users -> owner triage -> #Ticket blocks)\n\
+         # intake_bot_token = \"PASTE_INTAKE_BOT_TOKEN_HERE\"\n\
+         # intake_owner_id = 123456789\n\
+         # intake_project_tag = \"Project\"\n\
+         # intake_ticket_tag = \"Ticket\"\n\
+         # intake_max_asset_bytes = 5242880\n\
+         # intake_daily_limit = 20\n",
         open = args.open_registration,
     )
 }

@@ -1,6 +1,7 @@
 //! SQLite state store for users, encrypted SSH Deploy Keys, message→block mappings and offsets.
 
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -57,6 +58,28 @@ pub struct Stats {
     pub total_messages: i64,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct IntakeAttachment {
+    pub file_id: String,
+    pub name: String,
+    pub is_photo: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct IntakeTicket {
+    pub id: i64,
+    pub chat_id: i64,
+    pub author: String,
+    pub body: String,
+    pub attachment: Option<IntakeAttachment>,
+    pub state: String,
+    pub project_page: Option<String>,
+    pub kind: Option<String>,
+    pub block_id: Option<String>,
+    pub card_message_id: Option<i64>,
+    pub card_has_media: bool,
+}
+
 pub struct Db {
     conn: Mutex<Connection>,
 }
@@ -103,6 +126,34 @@ impl Db {
              CREATE TABLE IF NOT EXISTS meta (
                  key   TEXT PRIMARY KEY,
                  value TEXT NOT NULL
+             );
+
+             CREATE TABLE IF NOT EXISTS intake_tickets (
+                 id              INTEGER PRIMARY KEY,
+                 tg_chat_id      INTEGER NOT NULL,
+                 tg_message_id   INTEGER NOT NULL,
+                 author          TEXT NOT NULL,
+                 body            TEXT NOT NULL,
+                 attachment_json TEXT,
+                 state           TEXT NOT NULL DEFAULT 'new',
+                 project_page    TEXT,
+                 kind            TEXT,
+                 block_id        TEXT,
+                 card_message_id INTEGER,
+                 card_has_media  INTEGER NOT NULL DEFAULT 0,
+                 created_at      INTEGER NOT NULL,
+                 UNIQUE(tg_chat_id, tg_message_id)
+             );
+
+             CREATE INDEX IF NOT EXISTS idx_intake_tickets_state
+                 ON intake_tickets(state, id);
+             CREATE INDEX IF NOT EXISTS idx_intake_tickets_chat_created
+                 ON intake_tickets(tg_chat_id, created_at);
+
+             CREATE TABLE IF NOT EXISTS intake_projects (
+                 id      INTEGER PRIMARY KEY,
+                 page    TEXT NOT NULL UNIQUE,
+                 enabled INTEGER NOT NULL DEFAULT 1
              );",
         )?;
         // Seamless migration for databases created before v0.12.1.
@@ -305,6 +356,221 @@ impl Db {
         Ok(())
     }
 
+    pub fn get_intake_offset(&self) -> Result<i64> {
+        let conn = self.conn.lock().unwrap();
+        let v: Option<String> = conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'intake_tg_offset'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(v.and_then(|s| s.parse().ok()).unwrap_or(0))
+    }
+
+    pub fn set_intake_offset(&self, offset: i64) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('intake_tg_offset', ?1)",
+            params![offset.to_string()],
+        )?;
+        Ok(())
+    }
+
+    /// Inserts a new intake ticket (deduplicated by `(chat_id, message_id)`).
+    /// Returns `Ok(None)` if this message was already recorded.
+    pub fn insert_intake_ticket(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+        author: &str,
+        body: &str,
+        attachment: Option<&IntakeAttachment>,
+    ) -> Result<Option<i64>> {
+        let att_json = attachment
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        let conn = self.conn.lock().unwrap();
+        let n = conn.execute(
+            "INSERT OR IGNORE INTO intake_tickets
+                 (tg_chat_id, tg_message_id, author, body, attachment_json, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![chat_id, message_id, author, body, att_json, now_unix()],
+        )?;
+        Ok((n == 1).then(|| conn.last_insert_rowid()))
+    }
+
+    pub fn get_intake_ticket(&self, id: i64) -> Result<Option<IntakeTicket>> {
+        let conn = self.conn.lock().unwrap();
+        let row = conn
+            .query_row(
+                "SELECT id, tg_chat_id, author, body, attachment_json, state,
+                        project_page, kind, block_id, card_message_id, card_has_media
+                 FROM intake_tickets WHERE id = ?1",
+                params![id],
+                row_to_intake_ticket,
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    pub fn intake_can_submit(&self, chat_id: i64, daily_limit: i64) -> Result<bool> {
+        let now = now_unix();
+        let day_start = now - now.rem_euclid(86_400);
+        let conn = self.conn.lock().unwrap();
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM intake_tickets WHERE tg_chat_id = ?1 AND created_at >= ?2",
+            params![chat_id, day_start],
+            |r| r.get(0),
+        )?;
+        Ok(count < daily_limit)
+    }
+
+    pub fn set_intake_card_message(&self, id: i64, message_id: i64, has_media: bool) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE intake_tickets SET card_message_id = ?2, card_has_media = ?3 WHERE id = ?1",
+            params![id, message_id, i64::from(has_media)],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_intake_project(&self, id: i64, project_page: &str) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.execute(
+            "UPDATE intake_tickets SET project_page = ?2 WHERE id = ?1 AND state = 'new'",
+            params![id, project_page],
+        )?;
+        Ok(n > 0)
+    }
+
+    pub fn set_intake_kind(&self, id: i64, kind: &str) -> Result<bool> {
+        if !matches!(kind, "bug" | "task") {
+            return Ok(false);
+        }
+        let conn = self.conn.lock().unwrap();
+        let n = conn.execute(
+            "UPDATE intake_tickets SET kind = ?2 WHERE id = ?1 AND state = 'new'",
+            params![id, kind],
+        )?;
+        Ok(n > 0)
+    }
+
+    pub fn mark_intake_published(
+        &self,
+        id: i64,
+        project_page: &str,
+        block_id: Option<&str>,
+    ) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.execute(
+            "UPDATE intake_tickets
+             SET state = 'published', project_page = ?2, block_id = ?3
+             WHERE id = ?1 AND state = 'new'",
+            params![id, project_page, block_id],
+        )?;
+        Ok(n > 0)
+    }
+
+    pub fn mark_intake_rejected(&self, id: i64) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.execute(
+            "UPDATE intake_tickets SET state = 'rejected' WHERE id = ?1 AND state = 'new'",
+            params![id],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Returns up to `page_size + 1` pending (`state = 'new'`) tickets so the caller knows
+    /// whether a next page exists.
+    pub fn list_intake_pending(&self, page: i64, page_size: i64) -> Result<Vec<IntakeTicket>> {
+        let offset = page.max(0) * page_size;
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, tg_chat_id, author, body, attachment_json, state,
+                    project_page, kind, block_id, card_message_id, card_has_media
+             FROM intake_tickets
+             WHERE state = 'new'
+             ORDER BY id ASC
+             LIMIT ?1 OFFSET ?2",
+        )?;
+        let rows = stmt
+            .query_map(params![page_size + 1, offset], row_to_intake_ticket)?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Returns up to `page_size + 1` tickets: pending first, then recent handled ones.
+    pub fn list_intake_inbox(&self, page: i64, page_size: i64) -> Result<Vec<IntakeTicket>> {
+        let offset = page.max(0) * page_size;
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, tg_chat_id, author, body, attachment_json, state,
+                    project_page, kind, block_id, card_message_id, card_has_media
+             FROM intake_tickets
+             ORDER BY CASE state WHEN 'new' THEN 0 ELSE 1 END, id DESC
+             LIMIT ?1 OFFSET ?2",
+        )?;
+        let rows = stmt
+            .query_map(params![page_size + 1, offset], row_to_intake_ticket)?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Registers any newly discovered `#Project` pages (enabled by default) and returns
+    /// `(id, page, enabled)` for each page in `pages`, preserving their sorted order.
+    pub fn sync_intake_projects(&self, pages: &[String]) -> Result<Vec<(i64, String, bool)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut out = Vec::with_capacity(pages.len());
+        for page in pages {
+            conn.execute(
+                "INSERT OR IGNORE INTO intake_projects (page, enabled) VALUES (?1, 1)",
+                params![page],
+            )?;
+            let (id, enabled): (i64, i64) = conn.query_row(
+                "SELECT id, enabled FROM intake_projects WHERE page = ?1",
+                params![page],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            out.push((id, page.clone(), enabled != 0));
+        }
+        Ok(out)
+    }
+
+    pub fn get_intake_project_by_id(&self, id: i64) -> Result<Option<String>> {
+        let conn = self.conn.lock().unwrap();
+        let row = conn
+            .query_row(
+                "SELECT page FROM intake_projects WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    /// Toggles visibility of an `intake_projects` entry by ID and returns the new `enabled` state.
+    pub fn toggle_intake_project_by_id(&self, id: i64) -> Result<Option<bool>> {
+        let conn = self.conn.lock().unwrap();
+        let current: Option<i64> = conn
+            .query_row(
+                "SELECT enabled FROM intake_projects WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(cur) = current else {
+            return Ok(None);
+        };
+        let next = cur == 0;
+        conn.execute(
+            "UPDATE intake_projects SET enabled = ?2 WHERE id = ?1",
+            params![id, i64::from(next)],
+        )?;
+        Ok(Some(next))
+    }
+
     pub fn stats(&self) -> Result<Stats> {
         let conn = self.conn.lock().unwrap();
         let total_users: i64 = conn.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))?;
@@ -338,6 +604,24 @@ fn ensure_column(conn: &Connection, table: &str, col: &str, col_type: &str) -> R
         conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {col} {col_type}"), [])?;
     }
     Ok(())
+}
+
+fn row_to_intake_ticket(r: &rusqlite::Row<'_>) -> rusqlite::Result<IntakeTicket> {
+    let att_json: Option<String> = r.get(4)?;
+    let attachment = att_json.and_then(|s| serde_json::from_str::<IntakeAttachment>(&s).ok());
+    Ok(IntakeTicket {
+        id: r.get(0)?,
+        chat_id: r.get(1)?,
+        author: r.get(2)?,
+        body: r.get(3)?,
+        attachment,
+        state: r.get(5)?,
+        project_page: r.get(6)?,
+        kind: r.get(7)?,
+        block_id: r.get(8)?,
+        card_message_id: r.get(9)?,
+        card_has_media: r.get::<_, i64>(10)? != 0,
+    })
 }
 
 fn row_to_user(r: &rusqlite::Row<'_>) -> rusqlite::Result<UserRow> {
@@ -452,5 +736,70 @@ mod tests {
             .unwrap();
         let u = db.get_user(7).unwrap().unwrap();
         assert_eq!(u.ssh_host_key.as_deref(), Some("SHA256:abc"));
+    }
+
+    #[test]
+    fn intake_ticket_and_project_lifecycle() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("bot.db")).unwrap();
+
+        let att = IntakeAttachment {
+            file_id: "file_123".into(),
+            name: "screen.png".into(),
+            is_photo: true,
+        };
+        let id = db
+            .insert_intake_ticket(500, 10, "Alice (@alice)", "Кнопка не жмётся\nДетали", Some(&att))
+            .unwrap()
+            .expect("first insert");
+        // Duplicate (chat_id, message_id) is ignored.
+        assert_eq!(
+            db.insert_intake_ticket(500, 10, "Alice (@alice)", "dup", None)
+                .unwrap(),
+            None
+        );
+
+        assert!(db.intake_can_submit(500, 2).unwrap());
+        db.insert_intake_ticket(500, 11, "Alice (@alice)", "вторая", None)
+            .unwrap();
+        assert!(!db.intake_can_submit(500, 2).unwrap());
+
+        assert!(db.set_intake_project(id, "MyApp").unwrap());
+        assert!(db.set_intake_kind(id, "bug").unwrap());
+        assert!(!db.set_intake_kind(id, "invalid").unwrap());
+        db.set_intake_card_message(id, 777, true).unwrap();
+
+        let t = db.get_intake_ticket(id).unwrap().unwrap();
+        assert_eq!(t.project_page.as_deref(), Some("MyApp"));
+        assert_eq!(t.kind.as_deref(), Some("bug"));
+        assert_eq!(t.card_message_id, Some(777));
+        assert!(t.card_has_media);
+        assert_eq!(t.attachment, Some(att));
+
+        assert!(db.mark_intake_published(id, "MyApp", Some("blk1")).unwrap());
+        // Once published, state transitions and edits no longer apply.
+        assert!(!db.mark_intake_rejected(id).unwrap());
+        assert!(!db.set_intake_project(id, "Other").unwrap());
+
+        // Projects sync: new projects are enabled by default and can be toggled.
+        let synced = db
+            .sync_intake_projects(&["Alpha".into(), "Beta".into()])
+            .unwrap();
+        assert_eq!(synced.len(), 2);
+        assert!(synced[0].2 && synced[1].2);
+        let alpha_id = synced[0].0;
+        assert_eq!(db.toggle_intake_project_by_id(alpha_id).unwrap(), Some(false));
+        let synced2 = db
+            .sync_intake_projects(&["Alpha".into(), "Beta".into()])
+            .unwrap();
+        assert!(!synced2[0].2);
+        assert!(synced2[1].2);
+        assert_eq!(
+            db.get_intake_project_by_id(alpha_id).unwrap().as_deref(),
+            Some("Alpha")
+        );
+
+        db.set_intake_offset(42).unwrap();
+        assert_eq!(db.get_intake_offset().unwrap(), 42);
     }
 }

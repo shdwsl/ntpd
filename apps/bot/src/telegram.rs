@@ -113,12 +113,22 @@ impl TgClient {
     }
 
     pub async fn get_updates(&self, offset: i64, timeout_secs: u64) -> Result<Vec<Update>> {
+        self.get_updates_allowed(offset, timeout_secs, &["message", "edited_message"])
+            .await
+    }
+
+    pub async fn get_updates_allowed(
+        &self,
+        offset: i64,
+        timeout_secs: u64,
+        allowed_updates: &[&str],
+    ) -> Result<Vec<Update>> {
         self.call(
             "getUpdates",
             json!({
                 "offset": offset,
                 "timeout": timeout_secs,
-                "allowed_updates": ["message", "edited_message"],
+                "allowed_updates": allowed_updates,
             }),
             true,
         )
@@ -155,6 +165,129 @@ impl TgClient {
             last = Some(msg);
         }
         Ok(last.expect("at least one chunk"))
+    }
+
+    /// Sends a single message with an optional inline keyboard.
+    pub async fn send_message_with_keyboard(
+        &self,
+        chat_id: i64,
+        text: &str,
+        keyboard: &[Vec<Value>],
+        html: bool,
+    ) -> Result<Message> {
+        let mut body = json!({
+            "chat_id": chat_id,
+            "text": text,
+            "link_preview_options": { "is_disabled": true },
+        });
+        if html {
+            body["parse_mode"] = json!("HTML");
+        }
+        if !keyboard.is_empty() {
+            body["reply_markup"] = json!({ "inline_keyboard": keyboard });
+        }
+        self.call("sendMessage", body, false).await
+    }
+
+    /// Sends or updates an in-place persistent card (text, photo or document with caption).
+    pub async fn upsert_card(
+        &self,
+        chat_id: i64,
+        existing_message_id: Option<i64>,
+        text: &str,
+        keyboard: &[Vec<Value>],
+        media: Option<(CardMedia, &str)>,
+        html: bool,
+    ) -> Result<i64> {
+        let reply_markup = json!({ "inline_keyboard": keyboard });
+        if let Some(message_id) = existing_message_id {
+            let (method, mut body) = if media.is_some() {
+                (
+                    "editMessageCaption",
+                    json!({
+                        "chat_id": chat_id,
+                        "message_id": message_id,
+                        "caption": text,
+                        "reply_markup": reply_markup,
+                    }),
+                )
+            } else {
+                (
+                    "editMessageText",
+                    json!({
+                        "chat_id": chat_id,
+                        "message_id": message_id,
+                        "text": text,
+                        "link_preview_options": { "is_disabled": true },
+                        "reply_markup": reply_markup,
+                    }),
+                )
+            };
+            if html {
+                body["parse_mode"] = json!("HTML");
+            }
+            match self.call::<Value>(method, body, false).await {
+                Ok(_) => return Ok(message_id),
+                Err(TgError::Api { description, .. })
+                    if description.to_ascii_lowercase().contains("message is not modified") =>
+                {
+                    return Ok(message_id);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+
+        let (method, mut body) = match media {
+            Some((CardMedia::Photo, file_id)) => (
+                "sendPhoto",
+                json!({
+                    "chat_id": chat_id,
+                    "photo": file_id,
+                    "caption": text,
+                    "reply_markup": reply_markup,
+                }),
+            ),
+            Some((CardMedia::Document, file_id)) => (
+                "sendDocument",
+                json!({
+                    "chat_id": chat_id,
+                    "document": file_id,
+                    "caption": text,
+                    "reply_markup": reply_markup,
+                }),
+            ),
+            None => (
+                "sendMessage",
+                json!({
+                    "chat_id": chat_id,
+                    "text": text,
+                    "link_preview_options": { "is_disabled": true },
+                    "reply_markup": reply_markup,
+                }),
+            ),
+        };
+        if html {
+            body["parse_mode"] = json!("HTML");
+        }
+        let msg: Message = self.call(method, body, false).await?;
+        Ok(msg.message_id)
+    }
+
+    /// Acknowledges a `callback_query` press. Errors are ignored so expired queries don't fail actions.
+    pub async fn answer_callback_query(
+        &self,
+        callback_id: &str,
+        text: Option<&str>,
+        show_alert: bool,
+    ) {
+        let mut body = json!({
+            "callback_query_id": callback_id,
+            "show_alert": show_alert,
+        });
+        if let Some(t) = text {
+            body["text"] = json!(t);
+        }
+        let _ = self.call::<Value>("answerCallbackQuery", body, false).await;
     }
 
     /// Sets a single emoji reaction on a message. Errors (e.g. unsupported emoji or old chat)
@@ -204,6 +337,20 @@ impl TgClient {
         .await
         .map_err(|e| TgError::Http(e.to_string()))?
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardMedia {
+    Photo,
+    Document,
+}
+
+pub fn inline_button(text: impl Into<String>, callback_data: impl Into<String>) -> Value {
+    json!({ "text": text.into(), "callback_data": callback_data.into() })
+}
+
+pub fn inline_url_button(text: impl Into<String>, url: impl Into<String>) -> Value {
+    json!({ "text": text.into(), "url": url.into() })
 }
 
 pub fn escape_html(s: &str) -> String {
@@ -271,6 +418,15 @@ pub struct Update {
     pub update_id: i64,
     pub message: Option<Message>,
     pub edited_message: Option<Message>,
+    pub callback_query: Option<CallbackQuery>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CallbackQuery {
+    pub id: String,
+    pub from: User,
+    pub message: Option<Message>,
+    pub data: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -308,6 +464,8 @@ pub struct Chat {
 #[derive(Debug, Deserialize)]
 pub struct User {
     pub id: i64,
+    #[serde(default)]
+    pub is_bot: bool,
     pub first_name: String,
     pub last_name: Option<String>,
     pub username: Option<String>,
