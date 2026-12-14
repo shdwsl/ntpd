@@ -3,11 +3,12 @@
 //! External users and the owner send bug reports / feature requests in private messages.
 //! Submissions are stored in SQLite (`intake_tickets`) and surfaced to the owner as
 //! persistent inline-keyboard cards. Only the owner can see `#Project` pages from their
-//! `ntpd` graph, pick a project + `bug`/`task`, and publish the ticket as a `#Ticket` block.
+//! `ntpd` graph; picking a project immediately publishes the ticket as a `#Ticket` block
+//! in the journal page for the day the ticket arrived (linked via `project:: [[...]]`).
 
 use crate::config::IntakeConfig;
 use crate::db::{Db, IntakeAttachment, IntakeTicket};
-use crate::graph::{Attachment, GraphManager, PublishTicketRequest};
+use crate::graph::{Attachment, GraphManager, PublishTicketRequest, journal_date_for};
 use crate::telegram::{
     BotCommand, CallbackQuery, CardMedia, Message, TgClient, Update, escape_html, inline_button,
     inline_url_button,
@@ -44,6 +45,7 @@ pub const INTAKE_COMMANDS: &[BotCommand] = &[
 #[derive(Clone)]
 pub struct IntakeApp {
     pub cfg: Arc<IntakeConfig>,
+    pub default_timezone: String,
     pub db: Arc<Db>,
     pub graph: GraphManager,
     pub tg: TgClient,
@@ -53,6 +55,7 @@ pub struct IntakeApp {
 impl IntakeApp {
     pub fn new(
         cfg: Arc<IntakeConfig>,
+        default_timezone: String,
         db: Arc<Db>,
         graph: GraphManager,
         tg: TgClient,
@@ -60,11 +63,21 @@ impl IntakeApp {
     ) -> Self {
         Self {
             cfg,
+            default_timezone,
             db,
             graph,
             tg,
             bot_id,
         }
+    }
+
+    fn owner_timezone(&self) -> String {
+        self.db
+            .get_user(self.cfg.owner_id)
+            .ok()
+            .flatten()
+            .map(|u| u.timezone)
+            .unwrap_or_else(|| self.default_timezone.clone())
     }
 
     pub async fn handle_update(&self, update: Update) {
@@ -174,6 +187,7 @@ impl IntakeApp {
             &author,
             body,
             attachment.as_ref(),
+            msg.date,
         ) {
             Ok(Some(id)) => id,
             Ok(None) => return, // duplicate message
@@ -280,20 +294,24 @@ impl IntakeApp {
                     .get_intake_project_by_id(proj_id)
                     .map_err(|e| e.to_string())?
                     .ok_or_else(|| "проект не найден, обновите /projects".to_owned())?;
-                self.db
-                    .set_intake_project(first, &page_name)
-                    .map_err(|e| e.to_string())?;
-                self.render_card(first, None).await?;
+                self.publish_ticket(first, page_name).await?;
             }
             "kind" => {
-                let kind = parts.next().unwrap_or("");
-                self.db
-                    .set_intake_kind(first, kind)
-                    .map_err(|e| e.to_string())?;
+                // Legacy button on cards sent before immediate publishing: refresh keyboard.
                 self.render_card(first, None).await?;
             }
             "publish" => {
-                self.publish_ticket(first).await?;
+                // Legacy button on cards sent before immediate publishing.
+                let ticket = self
+                    .db
+                    .get_intake_ticket(first)
+                    .map_err(|e| e.to_string())?
+                    .ok_or_else(|| format!("заявка #{first} не найдена"))?;
+                if let Some(project_page) = ticket.project_page {
+                    self.publish_ticket(first, project_page).await?;
+                } else {
+                    self.render_project_picker(first, 0).await?;
+                }
             }
             "reject" => {
                 self.db
@@ -314,8 +332,8 @@ impl IntakeApp {
                  /pending — необработанные заявки\n\
                  /inbox — вся очередь и последние заявки\n\n\
                  Отправьте текст, фото или документ (либо дайте этого бота коллегам/тестерам). \
-                 В карточке выберите проект и <code>bug</code>/<code>task</code>, затем нажмите «Опубликовать» — \
-                 тикет сохранится как блок <code>#{}</code> на странице проекта и синхронизируется с git.",
+                 В карточке выберите проект — тикет сразу добавится как задача <code>#{}</code> \
+                 в журнал дня, когда пришла заявка, со ссылкой на проект и синхронизируется с git.",
                 escape_html(&self.cfg.project_tag),
                 escape_html(&self.cfg.ticket_tag),
             )
@@ -605,15 +623,14 @@ impl IntakeApp {
             .map(|a| format!("\n📎 Вложение: <code>{}</code>", escape_html(&a.name)))
             .unwrap_or_default();
 
+        let journal_page = t
+            .journal_page
+            .clone()
+            .unwrap_or_else(|| journal_date_for(t.created_at, &self.owner_timezone()));
         let project_str = t
             .project_page
             .as_deref()
             .map(|p| format!("<code>[[{}]]</code>", escape_html(p)))
-            .unwrap_or_else(|| "<i>не выбран</i>".to_owned());
-        let kind_str = t
-            .kind
-            .as_deref()
-            .map(|k| format!("<code>{}</code>", escape_html(k)))
             .unwrap_or_else(|| "<i>не выбран</i>".to_owned());
 
         let block_line = t
@@ -625,13 +642,13 @@ impl IntakeApp {
         let text = format!(
             "<b>Заявка #{}</b> · {}\n\
              От: {}\n\
-             Проект: {} · Тип: {}\n\n\
+             Журнал: <code>[[{}]]</code> · Проект: {}\n\n\
              {}{}{}",
             t.id,
             status_badge(&t.state),
             escape_html(&truncate_chars(&t.author, 150)),
+            escape_html(&journal_page),
             project_str,
-            kind_str,
             body_html,
             att_line,
             block_line,
@@ -656,7 +673,7 @@ impl IntakeApp {
         Ok(())
     }
 
-    async fn publish_ticket(&self, ticket_id: i64) -> Result<(), String> {
+    async fn publish_ticket(&self, ticket_id: i64, project_page: String) -> Result<(), String> {
         let t = self
             .db
             .get_intake_ticket(ticket_id)
@@ -665,14 +682,7 @@ impl IntakeApp {
         if t.state != "new" {
             return self.render_card(ticket_id, None).await;
         }
-        let project_page = t
-            .project_page
-            .clone()
-            .ok_or_else(|| "сначала выберите проект".to_owned())?;
-        let kind = t
-            .kind
-            .clone()
-            .ok_or_else(|| "сначала выберите тип (bug/task)".to_owned())?;
+        let journal_page = journal_date_for(t.created_at, &self.owner_timezone());
 
         let attachment = match t.attachment.as_ref() {
             Some(att) => Some(self.download_intake_attachment(att).await?),
@@ -685,8 +695,8 @@ impl IntakeApp {
                 self.cfg.owner_id,
                 PublishTicketRequest {
                     ticket_id: t.id,
+                    journal_page: journal_page.clone(),
                     project_page: project_page.clone(),
-                    kind,
                     ticket_tag: self.cfg.ticket_tag.clone(),
                     author: t.author.clone(),
                     body: t.body.clone(),
@@ -697,7 +707,12 @@ impl IntakeApp {
             .map_err(|e| e.to_string())?;
 
         self.db
-            .mark_intake_published(t.id, &outcome.page, outcome.block_id.as_deref())
+            .mark_intake_published(
+                t.id,
+                &project_page,
+                &outcome.page,
+                outcome.block_id.as_deref(),
+            )
             .map_err(|e| e.to_string())?;
 
         if !outcome.already_existed {
@@ -779,31 +794,10 @@ fn default_card_keyboard(t: &IntakeTicket) -> Vec<Vec<Value>> {
         return Vec::new();
     }
     let id = t.id;
-    let bug_label = if t.kind.as_deref() == Some("bug") {
-        "✅ 🐛 bug"
-    } else {
-        "🐛 bug"
-    };
-    let task_label = if t.kind.as_deref() == Some("task") {
-        "✅ 📋 task"
-    } else {
-        "📋 task"
-    };
-    let mut keys = vec![
+    vec![
         vec![inline_button("📁 Выбрать проект", format!("choose:{id}:0"))],
-        vec![
-            inline_button(bug_label, format!("kind:{id}:bug")),
-            inline_button(task_label, format!("kind:{id}:task")),
-        ],
-    ];
-    if t.project_page.is_some() && t.kind.is_some() {
-        keys.push(vec![inline_button(
-            "✅ Опубликовать",
-            format!("publish:{id}"),
-        )]);
-    }
-    keys.push(vec![inline_button("✖ Отклонить", format!("reject:{id}"))]);
-    keys
+        vec![inline_button("✖ Отклонить", format!("reject:{id}"))],
+    ]
 }
 
 fn status_badge(state: &str) -> &str {

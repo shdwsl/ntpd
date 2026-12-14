@@ -221,8 +221,8 @@ pub struct CaptureOutcome {
 
 pub struct PublishTicketRequest {
     pub ticket_id: i64,
+    pub journal_page: String,
     pub project_page: String,
-    pub kind: String,
     pub ticket_tag: String,
     pub author: String,
     pub body: String,
@@ -445,7 +445,8 @@ impl GraphManager {
             .map_err(|e| GraphError::Join(e.to_string()))?
     }
 
-    /// Publishes a moderated intake ticket as a `#Ticket` block on the chosen project page.
+    /// Publishes a moderated intake ticket as a `#Ticket` block on the ticket's journal day page,
+    /// linked to the chosen project via `project:: [[...]]`.
     pub async fn publish_ticket(
         &self,
         user_id: i64,
@@ -819,12 +820,12 @@ fn publish_ticket_blocking(dir: &Path, req: PublishTicketRequest) -> Result<Publ
     let (mut core, _) = Core::open(dir)?;
     let intake_marker = format!("tg-{}", req.ticket_id);
 
-    // Idempotency: if a block with this intake_id already exists on the project page, reuse it.
-    if let Ok(view) = core.page(&req.project_page)
+    // Idempotency: if a block with this intake_id already exists on the journal page, reuse it.
+    if let Ok(view) = core.page(&req.journal_page)
         && let Some(existing_id) = find_block_by_intake_id(&view.blocks, &intake_marker)
     {
         return Ok(PublishTicketOutcome {
-            page: req.project_page,
+            page: req.journal_page,
             block_id: existing_id,
             already_existed: true,
             secret_warning: false,
@@ -845,25 +846,25 @@ fn publish_ticket_blocking(dir: &Path, req: PublishTicketRequest) -> Result<Publ
         format!("TODO {title} #{tag}")
     };
 
-    let prev_count = count_siblings(&core, &req.project_page, None);
+    let prev_count = count_siblings(&core, &req.journal_page, None);
     core.run(EditCmd::Append {
-        page: req.project_page.clone(),
+        page: req.journal_page.clone(),
         content: header,
     })?;
 
     let mut block_id = None;
-    if let Some(ticket_key) = nth_sibling_key(&core, &req.project_page, None, prev_count) {
+    if let Some(ticket_key) = nth_sibling_key(&core, &req.journal_page, None, prev_count) {
         core.run(EditCmd::SetProperties {
             block: ticket_key,
             properties: vec![
-                ("kind".to_owned(), req.kind),
+                ("project".to_owned(), format!("[[{}]]", req.project_page)),
                 ("author".to_owned(), req.author),
                 ("intake_id".to_owned(), intake_marker),
             ],
         })?;
         if !rest.is_empty() {
             core.run(EditCmd::AddText {
-                page: req.project_page.clone(),
+                page: req.journal_page.clone(),
                 under: Some(ticket_key),
                 text: rest,
             })?;
@@ -877,7 +878,7 @@ fn publish_ticket_blocking(dir: &Path, req: PublishTicketRequest) -> Result<Publ
                 format!("[{label}]({rel_path})")
             };
             core.run(EditCmd::AddText {
-                page: req.project_page.clone(),
+                page: req.journal_page.clone(),
                 under: Some(ticket_key),
                 text: link,
             })?;
@@ -892,7 +893,7 @@ fn publish_ticket_blocking(dir: &Path, req: PublishTicketRequest) -> Result<Publ
     let secret_warning = commit_local(dir)?;
 
     Ok(PublishTicketOutcome {
-        page: req.project_page,
+        page: req.journal_page,
         block_id,
         already_existed: false,
         secret_warning,
@@ -1224,8 +1225,8 @@ mod tests {
             &dir,
             PublishTicketRequest {
                 ticket_id: 7,
+                journal_page: "2026-12-14".into(),
                 project_page: "Alpha".into(),
-                kind: "bug".into(),
                 ticket_tag: "Ticket".into(),
                 author: "Bob (@bob)".into(),
                 body: "Падает при старте\nШаги:\n1. Открыть\n2. Кликнуть".into(),
@@ -1238,7 +1239,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(first.page, "Alpha");
+        assert_eq!(first.page, "2026-12-14");
         assert!(!first.already_existed);
         assert!(first.block_id.is_some());
 
@@ -1247,8 +1248,8 @@ mod tests {
             &dir,
             PublishTicketRequest {
                 ticket_id: 7,
+                journal_page: "2026-12-14".into(),
                 project_page: "Alpha".into(),
-                kind: "bug".into(),
                 ticket_tag: "Ticket".into(),
                 author: "Bob (@bob)".into(),
                 body: "Падает при старте".into(),
@@ -1259,12 +1260,23 @@ mod tests {
         assert!(second.already_existed);
         assert_eq!(second.block_id, first.block_id);
 
+        assert!(dir.join("journals/2026-12-14.md").exists());
         let (core, _) = Core::open(&dir).unwrap();
-        let view = core.page("Alpha").unwrap();
-        assert_eq!(view.blocks.len(), 2); // original block + 1 ticket block
-        let ticket = &view.blocks[1];
+        // Project page itself stays untouched.
+        let alpha = core.page("Alpha").unwrap();
+        assert_eq!(alpha.blocks.len(), 1);
+
+        let view = core.page("2026-12-14").unwrap();
+        assert_eq!(view.blocks.len(), 1);
+        let ticket = &view.blocks[0];
         assert!(ticket.content.contains("TODO Падает при старте #Ticket"));
-        assert!(ticket.properties.iter().any(|(k, v)| k == "kind" && v == "bug"));
+        assert!(
+            ticket
+                .properties
+                .iter()
+                .any(|(k, v)| k == "project" && v == "[[Alpha]]")
+        );
+        assert!(!ticket.properties.iter().any(|(k, _)| k == "kind"));
         assert!(
             ticket
                 .properties
@@ -1278,5 +1290,9 @@ mod tests {
                 .any(|(k, v)| k == "intake_id" && v == "tg-7")
         );
         assert!(!ticket.children.is_empty());
+
+        // Ticket in journal creates a backlink on the project page.
+        let backlinks = core.backlinks("Alpha").unwrap();
+        assert!(backlinks.iter().any(|g| g.page == "2026-12-14"));
     }
 }

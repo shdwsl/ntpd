@@ -111,6 +111,7 @@ async fn run(args: RunArgs) -> Result<(), String> {
         }
         let intake_app = IntakeApp::new(
             intake_cfg,
+            config.default_timezone.clone(),
             db.clone(),
             graph.clone(),
             intake_tg.clone(),

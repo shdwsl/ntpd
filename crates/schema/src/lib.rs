@@ -257,6 +257,30 @@ fn builtin_task_props(properties: &BTreeMap<String, PropSpec>) -> Vec<PropSpec> 
 /// The built-in type of tasks (§5).
 pub const TASK: &str = "Task";
 
+/// The built-in type of tickets, extending [`TASK`].
+pub const TICKET: &str = "Ticket";
+
+/// The built-in `Ticket` type's properties (used by the intake bot). A `Ticket` page may
+/// redefine or add to them.
+fn builtin_ticket_props(properties: &BTreeMap<String, PropSpec>) -> Vec<PropSpec> {
+    let spec = |key: &str, ty, to: Option<&str>, show| {
+        properties.get(key).cloned().unwrap_or(PropSpec {
+            key: key.to_owned(),
+            ty,
+            to: to.map(str::to_owned),
+            source: TICKET.to_owned(),
+            builtin: true,
+            show,
+            ..PropSpec::default()
+        })
+    };
+    vec![
+        spec("project", PropType::Ref, Some("Project"), Show::Filled),
+        spec("author", PropType::Text, None, Show::Filled),
+        spec("intake_id", PropType::Text, None, Show::Hidden),
+    ]
+}
+
 struct RawType {
     name: String,
     extends: Vec<String>,
@@ -337,6 +361,22 @@ impl Schema {
                 views: BTreeMap::new(),
             });
         }
+        // `Ticket` is a built-in subtype of `Task` without needing a page too.
+        match raw.iter_mut().find(|t| t.name.eq_ignore_ascii_case(TICKET)) {
+            Some(t) => {
+                if t.extends.is_empty() {
+                    t.extends.push(TASK.to_owned());
+                }
+            }
+            None => raw.push(RawType {
+                name: TICKET.to_owned(),
+                extends: vec![TASK.to_owned()],
+                icon: None,
+                props: vec![],
+                card: None,
+                views: BTreeMap::new(),
+            }),
+        }
         // Own properties first, then inheritance.
         let mut own: HashMap<String, Vec<PropSpec>> = HashMap::new();
         for t in &raw {
@@ -347,6 +387,12 @@ impl Schema {
                     specs.insert(0, builtin_task());
                 }
                 for p in builtin_task_props(&s.properties) {
+                    if !specs.iter().any(|q| q.key == p.key) {
+                        specs.push(p);
+                    }
+                }
+            } else if t.name.eq_ignore_ascii_case(TICKET) {
+                for p in builtin_ticket_props(&s.properties) {
                     if !specs.iter().any(|q| q.key == p.key) {
                         specs.push(p);
                     }

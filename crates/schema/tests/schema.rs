@@ -269,3 +269,32 @@ fn properties_say_when_they_show() {
     let task = s.get("Task").unwrap();
     assert!(task.properties.iter().filter(|p| p.key != "status").all(|p| p.show == Show::Filled));
 }
+
+#[test]
+fn ticket_is_builtin_subtype_of_task() {
+    let (_d, g) = graph(&[(
+        "journals/2026-12-14.md",
+        "- TODO crash on launch #Ticket\n  project:: [[Alpha]]\n  author:: Bob\n  intake_id:: tg-1\n",
+    )]);
+    let s = Schema::build(&g);
+    assert!(s.warnings.is_empty(), "{:?}", s.warnings);
+
+    assert!(s.is_a("Ticket", "Task"));
+    assert!(!s.is_a("Task", "Ticket"));
+
+    let ticket = s.get("Ticket").unwrap();
+    assert_eq!(ticket.ancestors, ["Task"]);
+    let keys: Vec<&str> = ticket.properties.iter().map(|p| p.key.as_str()).collect();
+    assert_eq!(
+        keys,
+        ["project", "author", "intake_id", "status", "priority", "deadline", "scheduled"]
+    );
+    assert_eq!(ticket.properties[0].ty, PropType::Ref);
+    assert_eq!(ticket.properties[0].to.as_deref(), Some("Project"));
+
+    // Because Ticket inherits Task's workflow, block_types has only Ticket (not Task twice),
+    // and objects("Task") includes Ticket blocks.
+    assert_eq!(s.block_types("TODO crash on launch #Ticket", &[]), ["Ticket"]);
+    assert_eq!(s.objects(&g, "Ticket", false).len(), 1);
+    assert_eq!(s.objects(&g, "Task", false).len(), 1);
+}

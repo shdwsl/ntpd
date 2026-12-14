@@ -74,10 +74,11 @@ pub struct IntakeTicket {
     pub attachment: Option<IntakeAttachment>,
     pub state: String,
     pub project_page: Option<String>,
-    pub kind: Option<String>,
+    pub journal_page: Option<String>,
     pub block_id: Option<String>,
     pub card_message_id: Option<i64>,
     pub card_has_media: bool,
+    pub created_at: i64,
 }
 
 pub struct Db {
@@ -137,6 +138,7 @@ impl Db {
                  attachment_json TEXT,
                  state           TEXT NOT NULL DEFAULT 'new',
                  project_page    TEXT,
+                 journal_page    TEXT,
                  kind            TEXT,
                  block_id        TEXT,
                  card_message_id INTEGER,
@@ -156,8 +158,9 @@ impl Db {
                  enabled INTEGER NOT NULL DEFAULT 1
              );",
         )?;
-        // Seamless migration for databases created before v0.12.1.
+        // Seamless migrations for existing databases.
         ensure_column(&conn, "users", "ssh_host_key", "TEXT")?;
+        ensure_column(&conn, "intake_tickets", "journal_page", "TEXT")?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -386,17 +389,19 @@ impl Db {
         author: &str,
         body: &str,
         attachment: Option<&IntakeAttachment>,
+        created_at: i64,
     ) -> Result<Option<i64>> {
         let att_json = attachment
             .map(serde_json::to_string)
             .transpose()
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        let ts = if created_at > 0 { created_at } else { now_unix() };
         let conn = self.conn.lock().unwrap();
         let n = conn.execute(
             "INSERT OR IGNORE INTO intake_tickets
                  (tg_chat_id, tg_message_id, author, body, attachment_json, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![chat_id, message_id, author, body, att_json, now_unix()],
+            params![chat_id, message_id, author, body, att_json, ts],
         )?;
         Ok((n == 1).then(|| conn.last_insert_rowid()))
     }
@@ -406,7 +411,7 @@ impl Db {
         let row = conn
             .query_row(
                 "SELECT id, tg_chat_id, author, body, attachment_json, state,
-                        project_page, kind, block_id, card_message_id, card_has_media
+                        project_page, journal_page, block_id, card_message_id, card_has_media, created_at
                  FROM intake_tickets WHERE id = ?1",
                 params![id],
                 row_to_intake_ticket,
@@ -436,39 +441,19 @@ impl Db {
         Ok(())
     }
 
-    pub fn set_intake_project(&self, id: i64, project_page: &str) -> Result<bool> {
-        let conn = self.conn.lock().unwrap();
-        let n = conn.execute(
-            "UPDATE intake_tickets SET project_page = ?2 WHERE id = ?1 AND state = 'new'",
-            params![id, project_page],
-        )?;
-        Ok(n > 0)
-    }
-
-    pub fn set_intake_kind(&self, id: i64, kind: &str) -> Result<bool> {
-        if !matches!(kind, "bug" | "task") {
-            return Ok(false);
-        }
-        let conn = self.conn.lock().unwrap();
-        let n = conn.execute(
-            "UPDATE intake_tickets SET kind = ?2 WHERE id = ?1 AND state = 'new'",
-            params![id, kind],
-        )?;
-        Ok(n > 0)
-    }
-
     pub fn mark_intake_published(
         &self,
         id: i64,
         project_page: &str,
+        journal_page: &str,
         block_id: Option<&str>,
     ) -> Result<bool> {
         let conn = self.conn.lock().unwrap();
         let n = conn.execute(
             "UPDATE intake_tickets
-             SET state = 'published', project_page = ?2, block_id = ?3
+             SET state = 'published', project_page = ?2, journal_page = ?3, block_id = ?4
              WHERE id = ?1 AND state = 'new'",
-            params![id, project_page, block_id],
+            params![id, project_page, journal_page, block_id],
         )?;
         Ok(n > 0)
     }
@@ -489,7 +474,7 @@ impl Db {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT id, tg_chat_id, author, body, attachment_json, state,
-                    project_page, kind, block_id, card_message_id, card_has_media
+                    project_page, journal_page, block_id, card_message_id, card_has_media, created_at
              FROM intake_tickets
              WHERE state = 'new'
              ORDER BY id ASC
@@ -507,7 +492,7 @@ impl Db {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT id, tg_chat_id, author, body, attachment_json, state,
-                    project_page, kind, block_id, card_message_id, card_has_media
+                    project_page, journal_page, block_id, card_message_id, card_has_media, created_at
              FROM intake_tickets
              ORDER BY CASE state WHEN 'new' THEN 0 ELSE 1 END, id DESC
              LIMIT ?1 OFFSET ?2",
@@ -617,10 +602,11 @@ fn row_to_intake_ticket(r: &rusqlite::Row<'_>) -> rusqlite::Result<IntakeTicket>
         attachment,
         state: r.get(5)?,
         project_page: r.get(6)?,
-        kind: r.get(7)?,
+        journal_page: r.get(7)?,
         block_id: r.get(8)?,
         card_message_id: r.get(9)?,
         card_has_media: r.get::<_, i64>(10)? != 0,
+        created_at: r.get(11)?,
     })
 }
 
@@ -748,38 +734,51 @@ mod tests {
             name: "screen.png".into(),
             is_photo: true,
         };
+        let now = now_unix();
         let id = db
-            .insert_intake_ticket(500, 10, "Alice (@alice)", "Кнопка не жмётся\nДетали", Some(&att))
+            .insert_intake_ticket(
+                500,
+                10,
+                "Alice (@alice)",
+                "Кнопка не жмётся\nДетали",
+                Some(&att),
+                now,
+            )
             .unwrap()
             .expect("first insert");
         // Duplicate (chat_id, message_id) is ignored.
         assert_eq!(
-            db.insert_intake_ticket(500, 10, "Alice (@alice)", "dup", None)
+            db.insert_intake_ticket(500, 10, "Alice (@alice)", "dup", None, now)
                 .unwrap(),
             None
         );
 
         assert!(db.intake_can_submit(500, 2).unwrap());
-        db.insert_intake_ticket(500, 11, "Alice (@alice)", "вторая", None)
+        db.insert_intake_ticket(500, 11, "Alice (@alice)", "вторая", None, now)
             .unwrap();
         assert!(!db.intake_can_submit(500, 2).unwrap());
 
-        assert!(db.set_intake_project(id, "MyApp").unwrap());
-        assert!(db.set_intake_kind(id, "bug").unwrap());
-        assert!(!db.set_intake_kind(id, "invalid").unwrap());
         db.set_intake_card_message(id, 777, true).unwrap();
 
         let t = db.get_intake_ticket(id).unwrap().unwrap();
-        assert_eq!(t.project_page.as_deref(), Some("MyApp"));
-        assert_eq!(t.kind.as_deref(), Some("bug"));
+        assert_eq!(t.project_page, None);
+        assert_eq!(t.journal_page, None);
+        assert_eq!(t.created_at, now);
         assert_eq!(t.card_message_id, Some(777));
         assert!(t.card_has_media);
         assert_eq!(t.attachment, Some(att));
 
-        assert!(db.mark_intake_published(id, "MyApp", Some("blk1")).unwrap());
-        // Once published, state transitions and edits no longer apply.
+        assert!(
+            db.mark_intake_published(id, "MyApp", "2026-12-14", Some("blk1"))
+                .unwrap()
+        );
+        let t = db.get_intake_ticket(id).unwrap().unwrap();
+        assert_eq!(t.state, "published");
+        assert_eq!(t.project_page.as_deref(), Some("MyApp"));
+        assert_eq!(t.journal_page.as_deref(), Some("2026-12-14"));
+        assert_eq!(t.block_id.as_deref(), Some("blk1"));
+        // Once published, state transitions no longer apply.
         assert!(!db.mark_intake_rejected(id).unwrap());
-        assert!(!db.set_intake_project(id, "Other").unwrap());
 
         // Projects sync: new projects are enabled by default and can be toggled.
         let synced = db
