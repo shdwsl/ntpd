@@ -296,6 +296,12 @@ impl Graph {
             }
             Err(e) => return Err(e),
         };
+        // A board we deleted or renamed: its old file is still on disk until the next save
+        // removes it. A late watcher event (e.g. from our own autosave right before delete)
+        // must not resurrect the board.
+        if existing.is_none() && self.orphaned.contains(rel) {
+            return Ok((Reload::Unchanged, warnings));
+        }
         let h = hash(&text);
         if let Some(board) = existing {
             if self.boards[&board].file_hash == Some(h) {

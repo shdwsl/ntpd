@@ -145,6 +145,34 @@ fn boards_save_reload_and_undo_with_pages() {
 }
 
 #[test]
+fn late_watcher_event_does_not_resurrect_deleted_board() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut g, _) = Graph::open(tmp.path()).unwrap();
+    let board = g.new_board_key();
+    g.transact(vec![Op::CreateBoard {
+        board,
+        name: "Fresh".into(),
+        elements: vec![],
+        invalid: vec![],
+        path: None,
+        strokes: vec![],
+    }])
+    .unwrap();
+    g.save().unwrap();
+    assert!(tmp.path().join("boards/Fresh.board").is_file());
+
+    // Delete the board, then simulate a late watcher event arriving before the next save.
+    g.transact(vec![Op::DeleteBoard { board }]).unwrap();
+    assert!(g.board_by_name("Fresh").is_none());
+    let (reload, _) = g.reload_file(Path::new("boards/Fresh.board")).unwrap();
+    assert_eq!(reload, Reload::Unchanged);
+    assert!(g.board_by_name("Fresh").is_none());
+
+    g.save().unwrap();
+    assert!(!tmp.path().join("boards/Fresh.board").exists());
+}
+
+#[test]
 fn deleted_board_file_removes_the_board() {
     let tmp = tempfile::tempdir().unwrap();
     fs::create_dir_all(tmp.path().join("boards/Work")).unwrap();
