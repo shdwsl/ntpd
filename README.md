@@ -29,8 +29,8 @@ Desktop app: `cd apps/app && npm install && npx tauri dev` (a graph is a folder;
 Install on Arch / CachyOS:
 - **From a GitHub Release** (install or update to the latest prebuilt `x86_64` package):
   ```sh
-  gh release download -R shdwsl/ntpd -p '*.pkg.tar.zst' -D /tmp/ntpd-pkg --clobber
-  sudo pacman -U /tmp/ntpd-pkg/ntpd-*.pkg.tar.zst
+  gh release download -R shdwsl/ntpd -p 'ntpd-[0-9]*.pkg.tar.zst' -D /tmp/ntpd-pkg --clobber
+  sudo pacman -U /tmp/ntpd-pkg/ntpd-[0-9]*.pkg.tar.zst
   ```
   Or download `ntpd-*.pkg.tar.zst` from the Releases page and run `sudo pacman -U ntpd-*.pkg.tar.zst`. To update to a newer release, run the same command; to remove: `sudo pacman -R ntpd`.
 - **From source**: `cd packaging/arch && makepkg -sif` — builds the working copy as-is (including uncommitted changes) into the `ntpd` package (`ntpd-app` with a desktop entry + `ntpd` CLI with bash, zsh, and fish completions). Update — same command.
