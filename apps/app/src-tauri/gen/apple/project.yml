@@ -56,8 +56,8 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        CFBundleShortVersionString: 0.20.0
-        CFBundleVersion: "0.20.0"
+        CFBundleShortVersionString: 0.21.0
+        CFBundleVersion: "0.21.0"
     entitlements:
       path: ntpd-app_iOS/ntpd-app_iOS.entitlements
     scheme:
