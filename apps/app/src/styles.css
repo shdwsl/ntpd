@@ -2647,11 +2647,15 @@ main.board-pane {
   accent-color: var(--accent);
 }
 /* Asset gallery picker modal on board */
-.asset-picker {
-  width: min(760px, calc(100vw - 32px));
-  max-height: min(620px, calc(100vh - 48px));
+.board-ui.asset-picker {
+  position: relative;
+  width: min(800px, calc(100vw - 32px));
+  height: min(640px, calc(100vh - 48px));
   display: flex;
   flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -2659,6 +2663,9 @@ main.board-pane {
   overflow: hidden;
 }
 .asset-picker-head {
+  flex-shrink: 0;
+  width: 100%;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2681,10 +2688,14 @@ main.board-pane {
   border-color: var(--accent);
 }
 .asset-picker-grid {
+  flex: 1;
+  min-height: 0;
   padding: 12px;
   overflow-y: auto;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  grid-auto-rows: max-content;
+  align-content: start;
   gap: 10px;
 }
 .asset-picker-empty {
@@ -2697,6 +2708,7 @@ main.board-pane {
 .asset-tile {
   display: flex;
   flex-direction: column;
+  width: 100%;
   padding: 0;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -2712,8 +2724,9 @@ main.board-pane {
   transform: translateY(-1px);
 }
 .asset-thumb {
-  aspect-ratio: 4 / 3;
+  height: 112px;
   width: 100%;
+  flex-shrink: 0;
   background: var(--bg);
   display: flex;
   align-items: center;
@@ -2727,6 +2740,9 @@ main.board-pane {
   display: block;
 }
 .asset-meta {
+  width: 100%;
+  box-sizing: border-box;
+  flex-shrink: 0;
   padding: 6px 8px;
   display: flex;
   flex-direction: column;
