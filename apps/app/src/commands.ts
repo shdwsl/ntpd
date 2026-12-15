@@ -115,6 +115,7 @@ export type Keymap = Partial<Record<Context, Record<string, string | false>>>;
 const DEFAULTS: Keymap = {
   global: {
     "mod+k": "search.open",
+    "mod+f": "page.find",
     "mod+shift+p": "palette.open",
     "mod+s": "graph.save",
     [isMac ? "mod+[" : "alt+left"]: "nav.back",
@@ -182,6 +183,9 @@ const DEFAULTS: Keymap = {
     "mod+shift+z": "edit.redo",
     "mod+r": "edit.redo",
     "mod+y": "edit.redo",
+    "/": "page.find",
+    n: "page.find-next",
+    "shift+n": "page.find-prev",
     escape: "selection.clear",
   },
   board: {

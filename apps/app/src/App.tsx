@@ -13,6 +13,7 @@ import { GraphDialog, type GraphDialogMode, GraphMenu, graphName } from "./Graph
 import { chordOf, type Command, type Context, dispatch, registerCommands, screenContexts, setKeymapLayers } from "./commands";
 import { lang, setLang, toggleLang, tr } from "./i18n";
 import { resetNormalMode, visual } from "./keys";
+import { openPageFind, PageFind } from "./PageFind";
 import { Palette } from "./Palette";
 import { asking, loadPlugins, setAsking } from "./plugins";
 import { PluginsDialog } from "./PluginsDialog";
@@ -368,6 +369,7 @@ export default function App() {
       (
         [
           { id: "search.open", title: () => tr("Search", "Поиск"), run: () => setSearching(true) },
+          { id: "page.find", title: () => tr("Find in page", "Поиск по странице"), enabled: () => !!graph() && route().kind !== "board", run: openPageFind },
           { id: "palette.open", title: () => tr("Commands", "Команды"), hidden: true, run: () => setPalette({ contexts: contexts(), editing: editing() }) },
           { id: "nav.back", title: () => tr("Back", "Назад"), run: back },
           { id: "nav.forward", title: () => tr("Forward", "Вперёд"), run: forward },
@@ -618,6 +620,7 @@ export default function App() {
                 </Match>
               </Switch>
             </main>
+            <PageFind />
           </div>
           <Show when={rightShown()}>
             <RightSidebar />

@@ -19,6 +19,27 @@ export function Search(props: { onClose: () => void }) {
   const [query, setQuery] = createSignal("");
   const [sel, setSel] = createSignal(0);
   const [deleting, setDeleting] = createSignal<string | null>(null);
+  // Ignore mouse hover while typing/navigating with keyboard until the pointer actually moves.
+  let keyboardNav = true;
+  let lastMouse: { x: number; y: number } | null = null;
+  const trackMouse = (e: MouseEvent) => {
+    if (!keyboardNav) {
+      lastMouse = { x: e.clientX, y: e.clientY };
+      return;
+    }
+    if (lastMouse === null) {
+      lastMouse = { x: e.clientX, y: e.clientY };
+      return;
+    }
+    if (Math.hypot(e.clientX - lastMouse.x, e.clientY - lastMouse.y) >= 3) {
+      keyboardNav = false;
+      lastMouse = { x: e.clientX, y: e.clientY };
+    }
+  };
+  const onResultHover = (e: MouseEvent, idx: number) => {
+    trackMouse(e);
+    if (!keyboardNav) setSel(idx);
+  };
   const [items] = createResource(() => [query(), version()] as const, async ([q]): Promise<Item[]> => {
     const trimmed = q.trim();
     if (!trimmed) return [];
@@ -82,6 +103,7 @@ export function Search(props: { onClose: () => void }) {
       del(it);
     } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
+      keyboardNav = true;
       const n = Math.max(list.length, 1);
       setSel((s) => (s + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
     } else if (e.key === "Enter") {
@@ -92,13 +114,13 @@ export function Search(props: { onClose: () => void }) {
   };
 
   return (
-    <div class="overlay" onMouseDown={(e) => e.target === e.currentTarget && props.onClose()}>
+    <div class="overlay" onMouseMove={trackMouse} onMouseDown={(e) => e.target === e.currentTarget && props.onClose()}>
       <div class="search">
         <input
           ref={input}
           placeholder={tr("Search pages, boards, and text", "Поиск страниц, досок и текста")}
           value={query()}
-          onInput={(e) => setQuery(e.currentTarget.value)}
+          onInput={(e) => ((keyboardNav = true), setQuery(e.currentTarget.value))}
           onKeyDown={onKeyDown}
         />
         <div class="results">
@@ -108,7 +130,7 @@ export function Search(props: { onClose: () => void }) {
                 class="result"
                 classList={{ sel: i() === sel() }}
                 ref={(el) => createEffect(() => i() === sel() && el.scrollIntoView({ block: "nearest" }))}
-                onMouseEnter={() => setSel(i())}
+                onMouseMove={(e) => onResultHover(e, i())}
                 onClick={() => void open(it)}
               >
                 <Show when={it.kind === "page" || it.kind === "board"}>

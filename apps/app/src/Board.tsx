@@ -723,7 +723,10 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     window.addEventListener("pointerup", up);
   }
 
-  const elementAt = (target: EventTarget | null) => (target as HTMLElement | null)?.closest<HTMLElement>("[data-el]")?.dataset.el ?? null;
+  const elementAt = (target: EventTarget | null) => {
+    const node = target instanceof Element ? target : (target as Node | null)?.parentElement;
+    return node?.closest("[data-el]")?.getAttribute("data-el") ?? null;
+  };
 
   function onPointerDown(e: PointerEvent) {
     const target = e.target as HTMLElement;
@@ -1108,8 +1111,22 @@ export function BoardScreen(props: { name: string; focus?: string }) {
   }
 
   function onDblClick(e: MouseEvent) {
-    if ((e.target as HTMLElement).closest(".board-ui, .board-editing, button.code-copy")) return;
-    const id = elementAt(e.target);
+    // Pointer capture on `container` during click/move can retarget dblclick to `container`,
+    // so check both `e.target` and the DOM node under `(clientX, clientY)`.
+    const raw = e.target instanceof Element ? e.target : (e.target as Node | null)?.parentElement ?? null;
+    const atPoint = document.elementFromPoint(e.clientX, e.clientY);
+    const ignore = ".board-ui, .board-editing, button.code-copy";
+    if (raw?.closest(ignore) || atPoint?.closest(ignore)) return;
+    let id = elementAt(raw) ?? elementAt(atPoint);
+    if (!id) {
+      const p = toWorld(e.clientX, e.clientY);
+      const hit = [...elements()]
+        .filter((x) => !x.hidden && !isConnector(x) && x.type !== "overlay")
+        .sort((a, b) => (a.type === "frame" ? 0 : 1) - (b.type === "frame" ? 0 : 1) || n(a.z) - n(b.z))
+        .reverse()
+        .find((x) => p.x >= n(x.x) && p.x <= n(x.x) + n(x.w) && p.y >= n(x.y) && p.y <= n(x.y) + n(x.h));
+      id = hit?.id ?? null;
+    }
     const el = id ? byId().get(id) : undefined;
     if (el?.locked) return;
     if (el && isTextual(el)) {

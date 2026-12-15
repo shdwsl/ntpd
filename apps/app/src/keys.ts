@@ -35,6 +35,7 @@ import {
 } from "./state";
 import { api, type BlockKey, type BlockView, type EditCmd } from "./api";
 import { copyPage, copyRich, outlineHtml, outlineTexts } from "./clipboard";
+import { closePageFind, hasPageFindMatches, openPageFind, pageFindOpen, stepPageFind } from "./PageFind";
 
 /** `v`: j/k extend the selection instead of moving it. */
 const [visual, setVisual] = createSignal(false);
@@ -199,6 +200,10 @@ function toggleVisual() {
 }
 
 function clear() {
+  if (pageFindOpen()) {
+    closePageFind();
+    return;
+  }
   const s = selection();
   if (visual()) {
     setVisual(false);
@@ -304,6 +309,9 @@ registerCommands([
   sel({ id: "task.cycle", title: () => tr("Task: TODO → DOING → DONE", "Задача: TODO → DOING → DONE"), enabled: has, run: cycleTasks }),
   sel({ id: "edit.undo", title: () => tr("Undo", "Отменить"), run: () => void exec("undo", null) }),
   sel({ id: "edit.redo", title: () => tr("Redo", "Повторить"), run: () => void exec("redo", null) }),
+  sel({ id: "page.find", title: () => tr("Find in page", "Поиск по странице"), enabled: () => route().kind !== "board", run: openPageFind }),
+  sel({ id: "page.find-next", title: () => tr("Next match", "Следующее совпадение"), hidden: true, enabled: hasPageFindMatches, run: () => stepPageFind(1) }),
+  sel({ id: "page.find-prev", title: () => tr("Previous match", "Предыдущее совпадение"), hidden: true, enabled: hasPageFindMatches, run: () => stepPageFind(-1) }),
   glob({ id: "nav.journals", title: () => tr("Journals", "Журналы"), enabled: graphOpen, run: () => navigate({ kind: "journals" }) }),
   glob({ id: "nav.pages", title: () => tr("All pages", "Все страницы"), enabled: graphOpen, run: () => navigate({ kind: "pages" }) }),
   glob({ id: "nav.boards", title: () => tr("Boards", "Доски"), enabled: graphOpen, run: () => navigate({ kind: "boards" }) }),
