@@ -63,7 +63,7 @@ ntpd import logseq <path>        # import a Logseq DB graph
 ntpd completions zsh|bash|fish   # shell completions
 ```
 
-**MCP server:** `ntpd mcp` runs a stdio MCP server for AI agents (configured in `.mcp.json`) exposing `tagged_blocks`, `set_block_status`, `clear_closed`, `get_page`, `search`, `list_pages`, `create_page`, `add_blocks`, and `update_block`.
+**MCP server:** `ntpd mcp` runs a stdio MCP server for AI agents exposing `tagged_blocks`, `set_block_status`, `clear_closed`, `get_page`, `search`, `list_pages`, `create_page`, `add_blocks`, and `update_block`.
 
 ## Development
 

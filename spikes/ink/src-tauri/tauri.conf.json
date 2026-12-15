@@ -32,7 +32,6 @@
       "icons/icon.ico"
     ],
     "iOS": {
-      "developmentTeam": "WCYR2B32LQ",
       "minimumSystemVersion": "16.0"
     }
   }

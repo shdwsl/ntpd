@@ -12,7 +12,6 @@ settingGroups:
     base:
       PRODUCT_NAME: InkSpike
       PRODUCT_BUNDLE_IDENTIFIER: dev.ntpd.inkspike
-      DEVELOPMENT_TEAM: WCYR2B32LQ
 targetTemplates:
   app:
     type: application

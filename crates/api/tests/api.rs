@@ -853,11 +853,11 @@ fn type_properties_are_edited_from_the_type_page() {
     assert!(core.property_keys("ити", 10).unwrap().is_empty());
     assert_eq!(
         core.property_values("genre", "", 10).unwrap(),
-        ["sf", "drama", "Роман", "Фантастика", "фантастика"]
+        ["sf", "drama", "Роман", "Фантастика"]
     );
     assert_eq!(
         core.property_values("genre", "ФАН", 10).unwrap(),
-        ["Фантастика", "фантастика"]
+        ["Фантастика"]
     );
     assert_eq!(
         core.property_values("priority", "", 10).unwrap(),
