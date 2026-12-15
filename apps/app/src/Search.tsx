@@ -1,4 +1,4 @@
-import { createResource, createSignal, For, onMount, Show } from "solid-js";
+import { createEffect, createResource, createSignal, For, onMount, Show } from "solid-js";
 import { api } from "./api";
 import { mod, shortcut } from "./platform";
 import { deletePage, exec, navigate, openPage, version } from "./state";
@@ -103,7 +103,13 @@ export function Search(props: { onClose: () => void }) {
         <div class="results">
           <For each={items()}>
             {(it, i) => (
-              <div class="result" classList={{ sel: i() === sel() }} onMouseEnter={() => setSel(i())} onClick={() => void open(it)}>
+              <div
+                class="result"
+                classList={{ sel: i() === sel() }}
+                ref={(el) => createEffect(() => i() === sel() && el.scrollIntoView({ block: "nearest" }))}
+                onMouseEnter={() => setSel(i())}
+                onClick={() => void open(it)}
+              >
                 <Show when={it.kind === "page" || it.kind === "board"}>
                   {(() => {
                     const named = it as { kind: "page" | "board"; name: string; elements?: number };
