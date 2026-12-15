@@ -95,6 +95,7 @@ jobs:
           "$BIN" --version
 
       - name: Upload to GitHub Release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -108,8 +109,8 @@ jobs:
             exit 0
           fi
 
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --generate-notes || true
-          gh release upload "$TAG" dist/* --clobber
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes || true
+          gh release upload "$TAG" dist/* -R "$GITHUB_REPOSITORY" --clobber
 
   build-arch:
     name: ntpd (Arch Linux x86_64)
@@ -162,6 +163,7 @@ jobs:
           ls -lh dist/
 
       - name: Upload to GitHub Release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -175,8 +177,8 @@ jobs:
             exit 0
           fi
 
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --generate-notes || true
-          gh release upload "$TAG" dist/* --clobber
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes || true
+          gh release upload "$TAG" dist/* -R "$GITHUB_REPOSITORY" --clobber
 
   build-macos:
     name: ntpd (macOS arm64)
@@ -239,6 +241,7 @@ jobs:
           ls -lh dist/
 
       - name: Upload to GitHub Release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -252,5 +255,5 @@ jobs:
             exit 0
           fi
 
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --generate-notes || true
-          gh release upload "$TAG" dist/* --clobber
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes || true
+          gh release upload "$TAG" dist/* -R "$GITHUB_REPOSITORY" --clobber
