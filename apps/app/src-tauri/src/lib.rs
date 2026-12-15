@@ -387,6 +387,69 @@ async fn edit(state: State<'_, App>, cmd: EditCmd) -> Res<Outcome> {
     state.with(|c| c.run(cmd))
 }
 
+/// Supported image extensions for file drop / file paste.
+fn image_ext(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some("png"),
+        "jpg" | "jpeg" => Some("jpg"),
+        "gif" => Some("gif"),
+        "webp" => Some("webp"),
+        "svg" => Some("svg"),
+        "bmp" => Some("bmp"),
+        "ico" => Some("ico"),
+        "avif" => Some("avif"),
+        _ => None,
+    }
+}
+
+/// Converts a `file://` URI (with percent-encoding) or a plain local path to a `PathBuf`.
+fn local_file_path(raw: &str) -> Option<PathBuf> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let path_str = if let Some(rest) = s.strip_prefix("file://") {
+        // Strip optional `localhost` authority (`file://localhost/path` -> `/path`).
+        let without_host = if let Some(p) = rest.strip_prefix("localhost/") {
+            format!("/{p}")
+        } else if rest.starts_with('/') {
+            rest.to_owned()
+        } else {
+            return None;
+        };
+        // Percent-decode UTF-8 bytes.
+        let bytes = without_host.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'%' && i + 2 < bytes.len() {
+                if let (Some(h), Some(l)) = (
+                    (bytes[i + 1] as char).to_digit(16),
+                    (bytes[i + 2] as char).to_digit(16),
+                ) {
+                    out.push(((h << 4) | l) as u8);
+                    i += 3;
+                    continue;
+                }
+            }
+            out.push(bytes[i]);
+            i += 1;
+        }
+        String::from_utf8(out).ok()?
+    } else {
+        s.to_owned()
+    };
+    #[cfg(windows)]
+    let path_str = path_str
+        .strip_prefix('/')
+        .filter(|p| p.as_bytes().get(1) == Some(&b':'))
+        .unwrap_or(&path_str)
+        .to_owned();
+    let p = PathBuf::from(path_str);
+    p.is_absolute().then_some(p)
+}
+
 /// A pasted image into the graph's `assets/`: the bytes as the body, the extension in the
 /// `ext` header. Returns the path to link it by.
 #[tauri::command]
@@ -400,6 +463,71 @@ async fn save_asset(state: State<'_, App>, request: tauri::ipc::Request<'_>) -> 
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
     state.with(|c| c.save_asset(ext, data))
+}
+
+/// Copies a local image file (from drag-and-drop or a pasted file URI/path) into `assets/`.
+#[tauri::command]
+async fn save_asset_from_path(state: State<'_, App>, path: String) -> Res<String> {
+    let p = local_file_path(&path).ok_or_else(|| "invalid image path".to_owned())?;
+    let ext = image_ext(&p).ok_or_else(|| "unsupported image format".to_owned())?;
+    let meta = std::fs::metadata(&p).map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("not a regular file".to_owned());
+    }
+    let data = std::fs::read(&p).map_err(|e| e.to_string())?;
+    state.with(|c| c.save_asset(ext, &data))
+}
+
+/// Reads image files (`text/uri-list`) or raw image data directly from the system clipboard.
+/// Needed on Linux/Wayland where WebKitGTK often omits `text/uri-list` and copied image blobs
+/// from DOM `ClipboardEvent.clipboardData`.
+#[tauri::command]
+async fn save_clipboard_images(app: AppHandle, state: State<'_, App>) -> Res<Vec<String>> {
+    #[cfg(target_os = "linux")]
+    {
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<(String, Vec<u8>)>>();
+        app.run_on_main_thread(move || {
+            let mut items: Vec<(String, Vec<u8>)> = Vec::new();
+            if let Some(display) = gtk::gdk::Display::default() {
+                if let Some(cb) = gtk::Clipboard::default(&display) {
+                    if cb.wait_is_uris_available() {
+                        for uri in cb.wait_for_uris() {
+                            if let Some(p) = local_file_path(uri.as_str()) {
+                                if let Some(ext) = image_ext(&p) {
+                                    if p.is_file() {
+                                        if let Ok(bytes) = std::fs::read(&p) {
+                                            items.push((ext.to_owned(), bytes));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if items.is_empty() && cb.wait_is_image_available() {
+                        if let Some(pixbuf) = cb.wait_for_image() {
+                            if let Ok(bytes) = pixbuf.save_to_bufferv("png", &[]) {
+                                items.push(("png".to_owned(), bytes));
+                            }
+                        }
+                    }
+                }
+            }
+            let _ = tx.send(items);
+        })
+        .map_err(|e| e.to_string())?;
+
+        let items = rx.recv().map_err(|e| e.to_string())?;
+        let mut saved = Vec::with_capacity(items.len());
+        for (ext, bytes) in items {
+            saved.push(state.with(|c| c.save_asset(&ext, &bytes))?);
+        }
+        Ok(saved)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (app, state);
+        Ok(Vec::new())
+    }
 }
 
 #[tauri::command]
@@ -593,6 +721,8 @@ pub fn run() {
             recognize_shape,
             journal_name,
             save_asset,
+            save_asset_from_path,
+            save_clipboard_images,
             backlinks,
             schema,
             query,
@@ -641,5 +771,25 @@ mod tests {
             in_documents("/Users/me/notes", docs),
             Path::new("/Users/me/notes")
         );
+    }
+
+    #[test]
+    fn decodes_file_uris_and_image_exts() {
+        assert_eq!(
+            local_file_path("file:///home/user/My%20Pictures/shot%201.PNG"),
+            Some(PathBuf::from("/home/user/My Pictures/shot 1.PNG"))
+        );
+        assert_eq!(
+            local_file_path("file://localhost/tmp/a.jpg"),
+            Some(PathBuf::from("/tmp/a.jpg"))
+        );
+        assert_eq!(
+            local_file_path("/tmp/photo.webp"),
+            Some(PathBuf::from("/tmp/photo.webp"))
+        );
+        assert_eq!(local_file_path("relative/photo.png"), None);
+        assert_eq!(image_ext(Path::new("/tmp/a.JPEG")), Some("jpg"));
+        assert_eq!(image_ext(Path::new("/tmp/a.png")), Some("png"));
+        assert_eq!(image_ext(Path::new("/tmp/a.txt")), None);
     }
 }

@@ -440,6 +440,10 @@ export const api = {
   /** A pasted image into the graph's `assets/`; the path to link it by. */
   saveAsset: async (file: Blob, ext: string) =>
     invoke<string>("save_asset", new Uint8Array(await file.arrayBuffer()), { headers: { ext } }),
+  /** Copies a local image file (or `file://` URI) into the graph's `assets/`. */
+  saveAssetFromPath: (path: string) => invoke<string>("save_asset_from_path", { path }),
+  /** Reads copied image files or raw image data directly from the native clipboard (Linux/Wayland fallback). */
+  saveClipboardImages: () => invoke<string[]>("save_clipboard_images"),
   schema: () => invoke<Schema>("schema"),
   previewTransform: (block: BlockKey) => invoke<TransformPreview>("preview_transform", { block }),
   applyTransform: (block: BlockKey, token: string) => invoke<Outcome>("apply_transform", { block, token }),

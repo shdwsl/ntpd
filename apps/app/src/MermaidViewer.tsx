@@ -1,4 +1,4 @@
-// Full-screen zoomable & pannable viewer for Mermaid diagrams.
+// Full-screen zoomable & pannable viewer for Mermaid diagrams and images.
 // Pan: drag with pointer, 1-finger touch, or arrow keys.
 // Zoom: mouse wheel, trackpad pinch (WebKit gesture events / ctrl+wheel), 2-finger pinch, +/-/0/1 keys, or toolbar buttons.
 
@@ -12,15 +12,20 @@ const ZOOM_STEP = 1.25;
 const FIT_PADDING = 36;
 const PAN_STEP = 80;
 
-const [viewerSrc, setViewerSrc] = createSignal<string | null>(null);
+type ViewerItem =
+  | { kind: "mermaid"; src: string }
+  | { kind: "image"; src: string; alt?: string };
 
-export const mermaidViewerOpen = () => viewerSrc() !== null;
-export const openMermaidViewer = (src: string) => setViewerSrc(src);
-export const closeMermaidViewer = () => setViewerSrc(null);
+const [viewerItem, setViewerItem] = createSignal<ViewerItem | null>(null);
+
+export const mermaidViewerOpen = () => viewerItem() !== null;
+export const openMermaidViewer = (src: string) => setViewerItem({ kind: "mermaid", src });
+export const openImageViewer = (src: string, alt?: string) => setViewerItem({ kind: "image", src, alt });
+export const closeMermaidViewer = () => setViewerItem(null);
 
 const clampZoom = (z: number) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
 
-function ViewerDialog(props: { src: string; onClose: () => void }) {
+function ViewerDialog(props: { item: ViewerItem; onClose: () => void }) {
   let stageEl!: HTMLDivElement;
   let canvasEl!: HTMLDivElement;
 
@@ -52,13 +57,20 @@ function ViewerDialog(props: { src: string; onClose: () => void }) {
     });
   };
 
-  /** Fit the whole diagram inside the stage with comfortable padding. */
+  /** Compute the zoom level that fits the content inside the stage with comfortable padding. */
+  const fitZoom = () => {
+    const r = stageEl.getBoundingClientRect();
+    if (!natural.w || !natural.h || !r.width || !r.height) return 1;
+    const availW = Math.max(1, r.width - FIT_PADDING * 2);
+    const availH = Math.max(1, r.height - FIT_PADDING * 2);
+    return clampZoom(Math.min(availW / natural.w, availH / natural.h, 2));
+  };
+
+  /** Fit the whole content inside the stage with comfortable padding. */
   const fit = () => {
     const r = stageEl.getBoundingClientRect();
     if (!natural.w || !natural.h || !r.width || !r.height) return setCam({ x: 0, y: 0, z: 1 });
-    const availW = Math.max(1, r.width - FIT_PADDING * 2);
-    const availH = Math.max(1, r.height - FIT_PADDING * 2);
-    const z = clampZoom(Math.min(availW / natural.w, availH / natural.h, 2));
+    const z = fitZoom();
     setCam({
       x: (r.width - natural.w * z) / 2,
       y: (r.height - natural.h * z) / 2,
@@ -68,7 +80,9 @@ function ViewerDialog(props: { src: string; onClose: () => void }) {
 
   // Render the diagram freshly with a unique SVG ID whenever source or theme changes.
   createEffect(() => {
-    const src = props.src;
+    const item = props.item;
+    if (item.kind !== "mermaid") return;
+    const src = item.src;
     const isDark = dark();
     let cancelled = false;
     setError(null);
@@ -161,8 +175,13 @@ function ViewerDialog(props: { src: string; onClose: () => void }) {
   const onDblClick = (e: MouseEvent) => {
     if ((e.target as HTMLElement).closest(".mermaid-viewer-ui")) return;
     const c = cam();
-    if (c.z < 1) zoomAt(1 / c.z, e.clientX, e.clientY);
-    else fit();
+    const fz = fitZoom();
+    if (Math.abs(c.z - fz) < 0.05) {
+      const target = fz < 0.95 ? 1 : clampZoom(fz * 2);
+      zoomAt(target / c.z, e.clientX, e.clientY);
+    } else {
+      fit();
+    }
   };
 
   // Non-passive wheel, WebKit trackpad gesture, and keyboard shortcuts.
@@ -232,7 +251,7 @@ function ViewerDialog(props: { src: string; onClose: () => void }) {
       class="overlay centered mermaid-viewer-overlay"
       role="dialog"
       aria-modal="true"
-      aria-label="Просмотр диаграммы"
+      aria-label={props.item.kind === "image" ? (props.item.alt || "Просмотр изображения") : "Просмотр диаграммы"}
       onMouseDown={(e) => e.target === e.currentTarget && props.onClose()}
     >
       <div
@@ -249,7 +268,24 @@ function ViewerDialog(props: { src: string; onClose: () => void }) {
           ref={canvasEl}
           class="mermaid-viewer-canvas"
           style={{ transform: `translate(${cam().x}px, ${cam().y}px) scale(${cam().z})` }}
-        />
+        >
+          <Show when={props.item.kind === "image" ? props.item : null}>
+            {(img) => (
+              <img
+                src={img().src}
+                alt={img().alt ?? ""}
+                draggable={false}
+                onLoad={(e) => {
+                  const el = e.currentTarget;
+                  natural = { w: el.naturalWidth || 600, h: el.naturalHeight || 400 };
+                  setError(null);
+                  fit();
+                }}
+                onError={() => setError("Не удалось загрузить изображение")}
+              />
+            )}
+          </Show>
+        </div>
         <Show when={error()}>
           {(err) => <pre class="mermaid-viewer-error">{err()}</pre>}
         </Show>
@@ -289,8 +325,8 @@ function ViewerDialog(props: { src: string; onClose: () => void }) {
 
 export function MermaidViewer() {
   return (
-    <Show when={viewerSrc()}>
-      {(src) => <ViewerDialog src={src()} onClose={closeMermaidViewer} />}
+    <Show when={viewerItem()}>
+      {(item) => <ViewerDialog item={item()} onClose={closeMermaidViewer} />}
     </Show>
   );
 }

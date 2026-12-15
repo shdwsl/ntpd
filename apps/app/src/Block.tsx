@@ -4,6 +4,7 @@ import { dragging, drop, startDrag, takeSuppressedClick } from "./dnd";
 import { type Category, markerInfo, render, splitMarker, toggleMarker } from "./markdown";
 import { copyText, type MenuEntry, openMenu } from "./Menu";
 import { copyRich, outlineHtml, outlineText } from "./clipboard";
+import { extractClipboardImages, isPlainImageLabel, saveImageBlobs, saveImagePaths } from "./media";
 import { dispatch } from "./commands";
 import { findCommands, type SlashCommand } from "./slash";
 import { clickLink, Html } from "./html";
@@ -636,14 +637,24 @@ function Editor(props: { block: BlockView }) {
   };
 
   // Several lines: an outline or paragraphs become blocks (the core decides); one line is text.
-  // Images without text (a screenshot) go to `assets/` and are linked where the caret is; with
-  // text (cells from a spreadsheet carry a picture of themselves too) the text wins.
+  // Images without text (a screenshot) or copied image files go to `assets/` and are linked where
+  // the caret is; with non-image text (e.g. spreadsheet cells carrying a preview bitmap) text wins.
   const onPaste = (e: ClipboardEvent) => {
-    const t = e.clipboardData?.getData("text/plain") ?? "";
-    const images = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
-    if (images.length && !t) {
+    const clip = extractClipboardImages(e.clipboardData);
+    const t = clip.text;
+    if (clip.files.length && isPlainImageLabel(t)) {
       e.preventDefault();
-      void pasteImages(images);
+      void pasteAssetPaths(() => saveImageBlobs(clip.files), t);
+      return;
+    }
+    if (clip.paths.length) {
+      e.preventDefault();
+      void pasteAssetPaths(() => saveImagePaths(clip.paths), t);
+      return;
+    }
+    if (clip.tryNative) {
+      e.preventDefault();
+      void pasteAssetPaths(() => api.saveClipboardImages(), t);
       return;
     }
     if (!t.trim().includes("\n")) return;
@@ -651,22 +662,35 @@ function Editor(props: { block: BlockView }) {
     void exec({ cmd: "paste", block: key, at: ta.selectionStart, end: ta.selectionEnd, text: t });
   };
 
-  const pasteImages = async (images: File[]) => {
-    let links: string[];
-    try {
-      const ext = (f: File) => ({ jpeg: "jpg", "svg+xml": "svg" })[f.type.slice(6)] ?? f.type.slice(6);
-      links = await Promise.all(images.map(async (f) => `![](${await api.saveAsset(f, ext(f))})`));
-    } catch (err) {
-      return console.error("pasting an image:", err);
-    }
-    const md = links.join(" ");
-    // Saving takes a moment: the caret may have moved, or editing ended.
+  const insertAtCaret = (s: string) => {
     if (ta.isConnected) {
       const [a, b] = [ta.selectionStart, ta.selectionEnd];
-      change(ta.value.slice(0, a) + md + ta.value.slice(b), a + md.length);
+      change(ta.value.slice(0, a) + s + ta.value.slice(b), a + s.length);
     } else {
-      void exec({ cmd: "paste", block: key, at: text().length, text: md });
+      void exec({ cmd: "paste", block: key, at: text().length, text: s });
     }
+  };
+
+  const pasteAssetPaths = async (load: () => Promise<string[]>, fallbackText: string) => {
+    let paths: string[];
+    try {
+      paths = await load();
+    } catch (err) {
+      console.error("pasting an image:", err);
+      paths = [];
+    }
+    if (!paths.length) {
+      if (fallbackText) {
+        if (fallbackText.trim().includes("\n")) {
+          const [a, b] = ta.isConnected ? [ta.selectionStart, ta.selectionEnd] : [text().length, text().length];
+          void exec({ cmd: "paste", block: key, at: a, end: b, text: fallbackText });
+        } else {
+          insertAtCaret(fallbackText);
+        }
+      }
+      return;
+    }
+    insertAtCaret(paths.map((p) => `![](${p})`).join(" "));
   };
 
   const onBlur = () => {

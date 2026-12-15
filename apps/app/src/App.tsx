@@ -1,5 +1,7 @@
 import { createEffect, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js";
+import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, type GraphInfo, type SyncEvent } from "./api";
 import { GitScreen } from "./Git";
@@ -17,13 +19,17 @@ import { isMac, narrow, shortcut } from "./platform";
 import { IconBack, IconBoard, IconCalendar, IconFolder, IconGit, IconHand, IconHelp, IconPages, IconSearch, IconSidebar, IconSidebarRight, IconSync } from "./icons";
 import { AllPages, BlockScreen, Journals, PageScreen, RightSidebar } from "./Page";
 import { GuideScreen } from "./Guide";
-import { BoardList, BoardScreen } from "./Board";
+import { BoardList, BoardScreen, dropAssetsOnBoard } from "./Board";
+import { extractClipboardImages, extractImageFiles, isPlainImageLabel, saveImageBlobs, saveImagePaths } from "./media";
 import { Search } from "./Search";
 import {
   back,
+  contentOf,
   forward,
   editing,
   type Editing,
+  exec,
+  isEmptyRow,
   notice,
   setNotice,
   error,
@@ -43,6 +49,7 @@ import {
   refresh,
   rightOpen,
   route,
+  rowKey,
   saveNow,
   select,
   selection,
@@ -70,6 +77,74 @@ export default function App() {
     );
   const [graphMenu, setGraphMenu] = createSignal(false);
   const [graphDialog, setGraphDialog] = createSignal<GraphDialogMode | null>(null);
+  const [fileDragging, setFileDragging] = createSignal(false);
+
+  /** Inserts saved `assets/...` image paths at `(clientX, clientY)` (board, dropped block, editing block, selection, or current page). */
+  const insertAssets = async (assetPaths: string[], clientX?: number, clientY?: number) => {
+    if (!assetPaths.length || !graph()) return;
+    if (route().kind === "board" && clientX !== undefined && clientY !== undefined) {
+      if (await dropAssetsOnBoard(assetPaths, clientX, clientY)) return;
+    }
+    const md = assetPaths.map((p) => `![](${p})`).join(" ");
+    const row =
+      clientX !== undefined && clientY !== undefined
+        ? document.elementFromPoint(clientX, clientY)?.closest<HTMLElement>("[data-block]")
+        : null;
+    if (row) {
+      const targetKey = rowKey(row);
+      if (isEmptyRow(targetKey)) {
+        const page = row.dataset.page;
+        if (page) {
+          await exec({ cmd: "append", page, content: md });
+          return;
+        }
+      } else if (editing()?.block === targetKey) {
+        const ta = document.activeElement instanceof HTMLTextAreaElement ? document.activeElement : null;
+        if (ta) {
+          await exec({ cmd: "paste", block: targetKey, at: ta.selectionStart, end: ta.selectionEnd, text: md });
+        } else {
+          await exec({ cmd: "paste", block: targetKey, at: (contentOf.get(targetKey) ?? "").length, text: md });
+        }
+        return;
+      } else if (!(contentOf.get(targetKey) ?? "").trim()) {
+        await exec({ cmd: "set_content", block: targetKey, content: md });
+        return;
+      } else {
+        await exec({ cmd: "insert_after", block: targetKey, content: md });
+        return;
+      }
+    }
+    const ed = editing();
+    if (ed) {
+      await exec({ cmd: "paste", block: ed.block, at: (contentOf.get(ed.block) ?? "").length, text: md });
+      return;
+    }
+    const sel = selection();
+    if (sel) {
+      if (isEmptyRow(sel.head)) {
+        const page = document.querySelector<HTMLElement>(`[data-block="${sel.head}"]`)?.dataset.page;
+        if (page) {
+          await exec({ cmd: "append", page, content: md });
+          return;
+        }
+      } else if (!(contentOf.get(sel.head) ?? "").trim()) {
+        await exec({ cmd: "set_content", block: sel.head, content: md });
+        return;
+      } else {
+        await exec({ cmd: "insert_after", block: sel.head, content: md });
+        return;
+      }
+    }
+    const r = route();
+    if (r.kind === "page") {
+      await exec({ cmd: "append", page: r.name, content: md });
+    } else if (r.kind === "journals") {
+      const today = await api.journalName();
+      await exec({ cmd: "append", page: today, content: md });
+    } else if (r.kind === "block") {
+      await exec({ cmd: "insert_after", block: r.block, content: md });
+    }
+  };
 
   const openGraph = async (path: string | null) => {
     try {
@@ -120,6 +195,121 @@ export default function App() {
       if (ev.state !== "running") void loadGitStatus();
     });
     onCleanup(() => void unlistenSync.then((f) => f()));
+
+    // Native OS file drag-and-drop (Tauri webview).
+    if (isTauri()) {
+      const unlistenDrop = getCurrentWebview().onDragDropEvent((event) => {
+        if (!graph()) return;
+        const p = event.payload;
+        if (p.type === "enter" || p.type === "over") {
+          setFileDragging(true);
+        } else if (p.type === "leave") {
+          setFileDragging(false);
+        } else if (p.type === "drop") {
+          setFileDragging(false);
+          const dpr = window.devicePixelRatio || 1;
+          const x = p.position.x / dpr;
+          const y = p.position.y / dpr;
+          void saveImagePaths(p.paths).then(
+            (saved) => {
+              if (saved.length) void insertAssets(saved, x, y);
+              else if (p.paths.length) setNotice("Поддерживаются только изображения (PNG, JPG, GIF, WebP, SVG)", 2500);
+            },
+            (err) => setError(`Не удалось вставить изображение: ${err}`),
+          );
+        }
+      });
+      onCleanup(() => void unlistenDrop.then((f) => f()));
+    }
+
+    // HTML5 file drag-and-drop fallback (browser / dragging images from web pages).
+    let dragDepth = 0;
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+    const onDragEnter = (e: DragEvent) => {
+      if (!graph() || !hasFiles(e)) return;
+      e.preventDefault();
+      dragDepth++;
+      setFileDragging(true);
+    };
+    const onDragOver = (e: DragEvent) => {
+      if (!graph() || !hasFiles(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    };
+    const onDragLeave = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) setFileDragging(false);
+    };
+    const onDrop = (e: DragEvent) => {
+      if (!graph() || !hasFiles(e)) return;
+      e.preventDefault();
+      dragDepth = 0;
+      setFileDragging(false);
+      const files = extractImageFiles(e.dataTransfer);
+      if (files.length) {
+        void saveImageBlobs(files).then(
+          (saved) => void insertAssets(saved, e.clientX, e.clientY),
+          (err) => setError(`Не удалось вставить изображение: ${err}`),
+        );
+        return;
+      }
+      const paths = extractClipboardImages(e.dataTransfer).paths;
+      if (paths.length) {
+        void saveImagePaths(paths).then(
+          (saved) => {
+            if (saved.length) void insertAssets(saved, e.clientX, e.clientY);
+          },
+          (err) => setError(`Не удалось вставить изображение: ${err}`),
+        );
+      }
+    };
+    // Pasting images outside an editor (e.g. when a block is selected in normal mode).
+    const onWindowPaste = (e: ClipboardEvent) => {
+      if (
+        e.defaultPrevented ||
+        !graph() ||
+        route().kind === "board" ||
+        searching() ||
+        palette() ||
+        mermaidViewerOpen() ||
+        (e.target as HTMLElement | null)?.closest("input, textarea, select, [contenteditable]")
+      ) {
+        return;
+      }
+      const clip = extractClipboardImages(e.clipboardData);
+      if (clip.files.length && isPlainImageLabel(clip.text)) {
+        e.preventDefault();
+        void saveImageBlobs(clip.files).then(
+          (saved) => void insertAssets(saved),
+          (err) => setError(`Не удалось вставить изображение: ${err}`),
+        );
+      } else if (clip.paths.length) {
+        e.preventDefault();
+        void saveImagePaths(clip.paths).then(
+          (saved) => saved.length && void insertAssets(saved),
+          (err) => setError(`Не удалось вставить изображение: ${err}`),
+        );
+      } else if (clip.tryNative) {
+        e.preventDefault();
+        void api.saveClipboardImages().then(
+          (saved) => saved.length && void insertAssets(saved),
+          (err) => setError(`Не удалось вставить изображение: ${err}`),
+        );
+      }
+    };
+    window.addEventListener("dragenter", onDragEnter);
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("dragleave", onDragLeave);
+    window.addEventListener("drop", onDrop);
+    window.addEventListener("paste", onWindowPaste);
+    onCleanup(() => {
+      window.removeEventListener("dragenter", onDragEnter);
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("dragleave", onDragLeave);
+      window.removeEventListener("drop", onDrop);
+      window.removeEventListener("paste", onWindowPaste);
+    });
   });
 
   /** Sync indicator: what the header icon shows. */
@@ -217,6 +407,11 @@ export default function App() {
     <Gestures />
     <ContextMenu />
     <MermaidViewer />
+    <Show when={fileDragging()}>
+      <div class="file-drop-overlay" aria-hidden="true">
+        <div class="file-drop-badge">Отпустите, чтобы вставить изображение</div>
+      </div>
+    </Show>
     <Show when={graphDialog()}>{(m) => <GraphDialog mode={m()} onOpen={(p) => void openGraph(p)} onClose={() => setGraphDialog(null)} />}</Show>
     <Show
       when={graph()}

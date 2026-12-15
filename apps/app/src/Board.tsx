@@ -15,11 +15,13 @@
 // ctrl+wheel), two fingers on a touch screen, mod+wheel, mod+=/-/0.
 
 import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { api, type BoardElement, type BoardView, type EditCmd, type InkPoint, type InkTool, type StrokeView } from "./api";
 import { BoardItem, isTextual } from "./BoardItem";
 import { clickLink } from "./html";
 import { DryInk } from "./inkTiles";
 import { TOOL_ICONS } from "./icons";
+import { extractClipboardImages, imageExt, isPlainImageLabel, saveImagePaths } from "./media";
 import {
   INK,
   loadSettings,
@@ -45,6 +47,15 @@ import { dark } from "./theme";
 
 const ZOOM_IN = 1.1;
 const ZOOM_OUT = 1 / ZOOM_IN;
+
+let activeBoardDrop: ((paths: string[], x: number, y: number) => Promise<void>) | null = null;
+
+/** Inserts already-saved asset paths onto the active board at `(clientX, clientY)`. */
+export async function dropAssetsOnBoard(paths: string[], clientX: number, clientY: number): Promise<boolean> {
+  if (!activeBoardDrop) return false;
+  await activeBoardDrop(paths, clientX, clientY);
+  return true;
+}
 
 export type Tool = "select" | "hand" | "pen" | "marker" | "eraser" | "lasso" | "card" | "sticky" | "text" | "rect" | "ellipse" | "diamond" | "arrow" | "line" | "frame" | "query" | "page";
 
@@ -1032,21 +1043,51 @@ export function BoardScreen(props: { name: string; focus?: string }) {
   }
 
   let disposed = false;
-  onCleanup(() => (disposed = true));
+  onCleanup(() => {
+    disposed = true;
+    if (activeBoardDrop === onBoardDrop) activeBoardDrop = null;
+  });
 
-  function imageSize(blob: Blob): Promise<[number, number]> {
+  function imageSizeFromUrl(url: string): Promise<[number, number]> {
     return new Promise((resolve) => {
-      const url = URL.createObjectURL(blob);
       const image = new Image();
-      const done = (size: [number, number]) => {
-        URL.revokeObjectURL(url);
-        resolve(size);
-      };
-      image.onload = () => done([image.naturalWidth || 480, image.naturalHeight || 320]);
-      image.onerror = () => done([480, 320]);
+      image.onload = () => resolve([image.naturalWidth || 480, image.naturalHeight || 320]);
+      image.onerror = () => resolve([480, 320]);
       image.src = url;
     });
   }
+
+  function imageSize(blob: Blob): Promise<[number, number]> {
+    const url = URL.createObjectURL(blob);
+    return imageSizeFromUrl(url).finally(() => URL.revokeObjectURL(url));
+  }
+
+  async function insertAssetPaths(paths: string[], at?: { x: number; y: number }) {
+    if (!paths.length) return;
+    const name = board();
+    const root = graphRoot();
+    const r = container.getBoundingClientRect();
+    const centre = at && at.x >= r.left && at.x <= r.right && at.y >= r.top && at.y <= r.bottom
+      ? toWorld(at.x, at.y)
+      : toWorld(r.left + r.width / 2, r.top + r.height / 2);
+    const maxWidth = Math.max(20, Math.min(640, r.width * 0.75 / cam().z));
+    const maxHeight = Math.max(20, Math.min(480, r.height * 0.75 / cam().z));
+    try {
+      const cards = await Promise.all(paths.map(async (path, i) => {
+        const [iw, ih] = await imageSizeFromUrl(convertFileSrc(`${root}/${decodeURI(path)}`));
+        const scale = Math.min(1, maxWidth / iw, maxHeight / ih);
+        const w = Math.max(20, Math.round(iw * scale));
+        const h = Math.max(20, Math.round(ih * scale));
+        return { ...newElement("card", { x: centre.x - w / 2 + i * 24, y: centre.y - h / 2 + i * 24, w, h }), text: `![](${path})` };
+      }));
+      if (!disposed && board() === name && graphRoot() === root) await add(cards);
+    } catch (err) {
+      if (!disposed) setError(`Не удалось вставить изображение: ${err}`);
+    }
+  }
+
+  const onBoardDrop = (paths: string[], x: number, y: number) => insertAssetPaths(paths, { x, y });
+  activeBoardDrop = onBoardDrop;
 
   async function pasteImages(images: Blob[]) {
     const name = board();
@@ -1057,9 +1098,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     const maxHeight = Math.max(20, Math.min(480, r.height * 0.75 / cam().z));
     try {
       const cards = await Promise.all(images.map(async (image, i) => {
-        const mime = image.type.slice(6);
-        const ext = ({ jpeg: "jpg", "svg+xml": "svg" })[mime] ?? mime;
-        const path = await api.saveAsset(image, ext);
+        const path = await api.saveAsset(image, imageExt(image));
         const [iw, ih] = await imageSize(image);
         const scale = Math.min(1, maxWidth / iw, maxHeight / ih);
         const w = Math.max(20, Math.round(iw * scale));
@@ -1086,19 +1125,49 @@ export function BoardScreen(props: { name: string; focus?: string }) {
         return type ? [item.getType(type)] : [];
       }));
     } catch {
-      // Clipboard API unavailable or access denied: the internal board buffer still works.
+      // Clipboard API unavailable or access denied: try native fallback / internal board buffer.
     }
     if (disposed || board() !== name || graphRoot() !== root) return;
-    if (images.length) await pasteImages(images);
-    else pasteElements();
+    if (images.length) {
+      await pasteImages(images);
+      return;
+    }
+    try {
+      const nativePaths = await api.saveClipboardImages();
+      if (disposed || board() !== name || graphRoot() !== root) return;
+      if (nativePaths.length) {
+        await insertAssetPaths(nativePaths);
+        return;
+      }
+    } catch {
+      // Ignore native clipboard errors and fall back to internal board clipboard.
+    }
+    pasteElements();
   }
 
   const onPaste = (e: ClipboardEvent) => {
     if (e.defaultPrevented || picking() || (e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) return;
-    const images = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
-    if (images.length) {
+    const clip = extractClipboardImages(e.clipboardData);
+    if (clip.files.length && isPlainImageLabel(clip.text)) {
       e.preventDefault();
-      void pasteImages(images);
+      void pasteImages(clip.files);
+    } else if (clip.paths.length) {
+      e.preventDefault();
+      void saveImagePaths(clip.paths).then((saved) => {
+        if (saved.length) void insertAssetPaths(saved);
+        else if (clipboard.length) pasteElements();
+      });
+    } else if (clip.tryNative) {
+      e.preventDefault();
+      void api.saveClipboardImages().then(
+        (saved) => {
+          if (saved.length) void insertAssetPaths(saved);
+          else if (clipboard.length) pasteElements();
+        },
+        () => {
+          if (clipboard.length) pasteElements();
+        },
+      );
     } else if (clipboard.length) {
       e.preventDefault();
       pasteElements();

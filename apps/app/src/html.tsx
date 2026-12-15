@@ -6,7 +6,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type BlockView } from "./api";
 import { splitMarker } from "./markdown";
 import { copyText } from "./Menu";
-import { openMermaidViewer } from "./MermaidViewer";
+import { openImageViewer, openMermaidViewer } from "./MermaidViewer";
 import { navigate, openInSidebar, openPage, setError, setNotice } from "./state";
 import { dark } from "./theme";
 
@@ -196,6 +196,16 @@ export function clickLink(e: MouseEvent): boolean {
     e.stopPropagation();
     openUrl(a.href).catch((err) => setError(`Не удалось открыть ссылку: ${err}`));
     return true;
+  }
+  const img = t.closest<HTMLImageElement>("img");
+  if (img && !img.closest(".board-el") && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !window.getSelection()?.toString()) {
+    const src = img.currentSrc || img.src;
+    if (src) {
+      e.preventDefault();
+      e.stopPropagation();
+      openImageViewer(src, img.alt || undefined);
+      return true;
+    }
   }
   const code = t.closest<HTMLElement>("code.inline-code");
   if (code && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !window.getSelection()?.toString()) {

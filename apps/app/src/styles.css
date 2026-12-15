@@ -597,6 +597,7 @@ code.inline-code.copied {
   border-radius: 6px;
   display: block;
   margin: 4px 0;
+  cursor: zoom-in;
 }
 .md ul,
 .md ol {
@@ -1589,6 +1590,27 @@ mark {
 .mermaid-viewer-overlay {
   background: rgb(0 0 0 / 0.5);
 }
+.file-drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(0 0 0 / 0.18);
+  border: 2px dashed var(--accent);
+  pointer-events: none;
+}
+.file-drop-badge {
+  padding: 12px 20px;
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  font-size: 14px;
+  font-weight: 500;
+}
 .mermaid-viewer-stage {
   position: relative;
   width: calc(100vw - 32px);
@@ -1611,8 +1633,14 @@ mark {
   left: 0;
   transform-origin: 0 0;
 }
-.mermaid-viewer-canvas svg {
+.mermaid-viewer-canvas svg,
+.mermaid-viewer-canvas img {
   display: block;
+  max-width: none;
+  max-height: none;
+  user-select: none;
+  -webkit-user-drag: none;
+  pointer-events: none;
 }
 .mermaid-viewer-close {
   position: absolute;
