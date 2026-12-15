@@ -16,6 +16,10 @@ on:
         description: "Build ntpd-bot (Debian 13)"
         type: boolean
         default: true
+      build_arch:
+        description: "Build Arch Linux package (.pkg.tar.zst, 1x minutes)"
+        type: boolean
+        default: true
       build_macos:
         description: "Build ntpd.app + CLI (macOS Apple Silicon, 10x minutes)"
         type: boolean
@@ -89,6 +93,73 @@ jobs:
           ls -lh dist/
           ldd "$BIN"
           "$BIN" --version
+
+      - name: Upload to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          elif [[ -n "${{ inputs.release_tag }}" ]]; then
+            TAG="${{ inputs.release_tag }}"
+          else
+            echo "No release tag specified; skipping release upload."
+            exit 0
+          fi
+
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --generate-notes || true
+          gh release upload "$TAG" dist/* --clobber
+
+  build-arch:
+    name: ntpd (Arch Linux x86_64)
+    if: github.event_name == 'push' || inputs.build_arch
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    container:
+      image: archlinux:base-devel
+    env:
+      CARGO_TARGET_DIR: target/makepkg
+    steps:
+      - name: Install Arch build dependencies
+        run: |
+          set -euo pipefail
+          pacman -Syu --noconfirm --needed \
+            webkit2gtk-4.1 gtk3 libsoup3 glib2 cairo pango gdk-pixbuf2 \
+            openssl libssh2 zlib dbus hicolor-icon-theme \
+            rust nodejs npm git pkgconf github-cli
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Cache Cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: app-arch-x86_64
+          cache-on-failure: false
+
+      - name: Build Arch package with makepkg
+        run: |
+          set -euo pipefail
+          id -u builder >/dev/null 2>&1 || useradd -m builder
+          mkdir -p "$GITHUB_WORKSPACE/target/makepkg" "$HOME/.cargo"
+          chown builder:builder "$HOME"
+          chown -R builder:builder "$GITHUB_WORKSPACE" "$HOME/.cargo"
+
+          su -s /bin/bash builder -c "
+            set -euo pipefail
+            export HOME='$HOME'
+            export CARGO_HOME='$HOME/.cargo'
+            git config --global --add safe.directory '*'
+            cd '$GITHUB_WORKSPACE/packaging/arch'
+            makepkg --noconfirm
+          "
+
+          mkdir -p dist
+          cp packaging/arch/ntpd-*.pkg.tar.zst dist/
+          (cd dist && for f in *.pkg.tar.zst; do sha256sum "$f" > "${f}.sha256"; done)
+          ls -lh dist/
 
       - name: Upload to GitHub Release
         env:
