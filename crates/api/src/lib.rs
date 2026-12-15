@@ -1004,25 +1004,63 @@ impl Core {
     /// Values for `key`: an enum's own (any type's or the property page's) first, then those
     /// used on blocks; containing `query`.
     pub fn property_values(&self, key: &str, query: &str, limit: usize) -> Result<Vec<String>> {
-        let q = query.trim().to_lowercase();
+        let q = query
+            .trim()
+            .trim_start_matches("[[")
+            .trim_end_matches("]]")
+            .to_lowercase();
         let mut out: Vec<String> = Vec::new();
-        let specs = self.schema.property(key).into_iter().chain(
-            self.schema
-                .types()
-                .flat_map(|t| t.properties.iter())
-                .filter(|p| p.key == key),
-        );
-        for p in specs {
+        let mut seen = std::collections::HashSet::<String>::new();
+        let mut push_unique = |val: String| {
+            let norm = val
+                .trim()
+                .trim_start_matches("[[")
+                .trim_end_matches("]]")
+                .to_lowercase();
+            if seen.insert(norm) {
+                out.push(val);
+            }
+        };
+        let specs: Vec<_> = self
+            .schema
+            .property(key)
+            .into_iter()
+            .chain(
+                self.schema
+                    .types()
+                    .flat_map(|t| t.properties.iter())
+                    .filter(|p| p.key == key),
+            )
+            .collect();
+        for p in &specs {
             for v in &p.values {
-                if v.name.to_lowercase().contains(&q) && !out.contains(&v.name) {
-                    out.push(v.name.clone());
+                if v.name.to_lowercase().contains(&q) {
+                    push_unique(v.name.clone());
+                }
+            }
+            // Typed ref (`to: Project`): suggest all pages of that type (including subtypes).
+            if let Some(target) = &p.to {
+                let mut matched: Vec<String> = self
+                    .graph
+                    .pages()
+                    .filter_map(|(_, page)| {
+                        let types = self.schema.page_types(page.frontmatter.as_ref());
+                        let is_target = types.iter().any(|t| self.schema.is_a(t, target));
+                        if is_target && page.name.to_lowercase().contains(&q) {
+                            Some(page.name.clone())
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                matched.sort_by_key(|n| (!n.to_lowercase().starts_with(&q), n.to_lowercase()));
+                for name in matched {
+                    push_unique(format!("[[{name}]]"));
                 }
             }
         }
         for v in self.index.property_values(key, query, limit)? {
-            if !out.contains(&v) {
-                out.push(v);
-            }
+            push_unique(v);
         }
         out.truncate(limit);
         Ok(out)

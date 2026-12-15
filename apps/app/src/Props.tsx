@@ -384,6 +384,10 @@ function Value(props: {
   const suggestValues = async (q: string) => {
     if (type() === "ref") {
       const clean = q.trim().replace(/^\[\[|\]\]$/g, "");
+      if (spec()?.to) {
+        // Typed ref (`to: Project`): `propertyValues` returns all objects of that type first.
+        return api.propertyValues(props.row.key, clean, 12);
+      }
       const [vals, pages] = await Promise.all([api.propertyValues(props.row.key, clean, 6), api.findPages(clean, 8)]);
       const seen = new Set<string>();
       const out: string[] = [];
