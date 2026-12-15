@@ -531,3 +531,134 @@ fn views_build_ui_trees_and_run_handlers() {
     );
     assert!(css.contains("color: red") && css.contains("top:0"), "{css}");
 }
+
+#[test]
+fn current_refs_linking_nested_and_implicit_return() {
+    let dir = tempfile::tempdir().unwrap();
+    for (p, t) in [
+        ("pages/Ticket.md", "---\nkind: type\n---\n"),
+        ("pages/UK.md", "---\nregion: Europe\n---\n"),
+        ("pages/Orwell.md", "---\ncountry: \"[[UK]]\"\n---\n"),
+        (
+            "pages/Alpha.md",
+            "- TODO local task\n- query placeholder\n",
+        ),
+        (
+            "pages/Beta.md",
+            "- TODO other task\n  project:: [[Beta]]\n",
+        ),
+        (
+            "pages/T-1.md",
+            "---\ntags: [Ticket]\nproject: \"[[Alpha]]\"\n---\n- details\n",
+        ),
+        (
+            "pages/T-2.md",
+            "---\ntags: [Ticket]\n---\n- mentions [[Alpha]] in body\n",
+        ),
+        (
+            "pages/T-3.md",
+            "---\ntags: [Ticket]\nproject: \"[[Beta]]\"\n---\n- unrelated\n",
+        ),
+        (
+            "pages/Inbox.md",
+            "- TODO prop wiki\n  project:: [[Alpha]]\n- TODO prop tag\n  project:: #Alpha\n- TODO prop plain\n  project:: Alpha\n- TODO body link [[Alpha]]\n- note mentioning [[Alpha]]\n- block ticket #Ticket\n  project:: [[Alpha]]\n- 1984\n  author:: [[Orwell]]\n- Dune\n  author:: Herbert\n",
+        ),
+    ] {
+        let path = dir.path().join(p);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, t).unwrap();
+    }
+    let (g, _) = Graph::open(dir.path()).unwrap();
+    let s = Schema::build(&g);
+    let none = |_: &str| -> Vec<BlockKey> { vec![] };
+
+    let run_on = |page_name: &str, src: &str| {
+        let pk = g.page_by_name(page_name).unwrap();
+        let this = g.blocks_in_order(pk).unwrap().into_iter().last();
+        let env = Env {
+            graph: &g,
+            schema: &s,
+            this,
+            search: &none,
+        };
+        match run(&env, src, Limits::default()).unwrap() {
+            Output::Text { text } => text,
+            Output::Items { items } => items
+                .iter()
+                .map(|r| name(&g, *r))
+                .collect::<Vec<_>>()
+                .join(","),
+            other => panic!("{other:?}"),
+        }
+    };
+
+    // Implicit `return` (single-line, multi-line, leading comment) + `current` + smart ref `eq`.
+    assert_eq!(
+        run_on("Alpha", "tasks():where{ project = current }:sort('name')"),
+        "TODO prop plain,TODO prop tag,TODO prop wiki"
+    );
+    assert_eq!(
+        run_on(
+            "Alpha",
+            "-- multiline without return\ntasks()\n  :where{ page = current }"
+        ),
+        "TODO local task"
+    );
+    assert_eq!(
+        run_on("Alpha", "tasks():where{ project = 'Alpha' }:count()"),
+        "3"
+    );
+
+    // `:linking(current)` works for tasks (blocks) and objects (both pages and blocks).
+    assert_eq!(
+        run_on("Alpha", "tasks():linking(current):sort('name')"),
+        "TODO body link [[Alpha]],TODO prop tag,TODO prop wiki"
+    );
+    assert_eq!(
+        run_on("Alpha", "objects('Ticket'):linking(current):sort('name')"),
+        "block ticket #Ticket,T-1,T-2"
+    );
+
+    // From inside a Ticket page: find sibling tickets of the same project.
+    assert_eq!(
+        run_on(
+            "T-1",
+            "objects('Ticket'):where{ project = current.project, name = { ne = current } }:sort('name')"
+        ),
+        "block ticket #Ticket"
+    );
+    assert_eq!(
+        run_on("T-2", "tasks():linking(current.project):count()"),
+        "0"
+    );
+
+    // Direct item traversal methods + `:tasks()`.
+    assert_eq!(
+        run_on("Alpha", "current:backlinks():tasks():sort('name')"),
+        "TODO body link [[Alpha]],TODO prop tag,TODO prop wiki"
+    );
+    assert_eq!(
+        run_on("Alpha", "this:parent():children():count()"),
+        "2"
+    );
+
+    // Nested tables in `where` (1 and 2 hops, plus operators on target page).
+    assert_eq!(
+        run_on("Alpha", "blocks():where{ author = { country = 'UK' } }"),
+        "1984"
+    );
+    assert_eq!(
+        run_on(
+            "Alpha",
+            "blocks():where{ author = { country = { region = 'Europe' } } }"
+        ),
+        "1984"
+    );
+    assert_eq!(
+        run_on(
+            "Alpha",
+            "blocks():where{ author = { country = { ne = 'US' } } }"
+        ),
+        "1984"
+    );
+}

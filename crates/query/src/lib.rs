@@ -126,7 +126,15 @@ fn run_with(
     edits: Option<&std::cell::RefCell<Recorder>>,
 ) -> Result<Output, String> {
     session(env, limits, edits, &Access::FULL, |lua| {
-        let v: Value = lua.load(source).set_name("query").eval()?;
+        let v: Value = if edits.is_none() {
+            let expr = format!("return {source}");
+            match lua.load(&expr).set_name("query").into_function() {
+                Ok(f) => f.call(())?,
+                Err(_) => lua.load(source).set_name("query").eval()?,
+            }
+        } else {
+            lua.load(source).set_name("query").eval()?
+        };
         output(env, &v)
     })
 }
@@ -161,6 +169,7 @@ const READ_FNS: &[&str] = &[
     "__parent",
     "__refs",
     "__backlinks",
+    "__linking",
     "__page",
 ];
 
@@ -274,6 +283,49 @@ pub(crate) fn session<T>(
             scope.create_function(move |lua, t| traverse(lua, env, t, backlinks))?,
         )?;
         g.set(
+            "__linking",
+            scope.create_function(move |lua, target: Value| {
+                let set = lua.create_table()?;
+                let r = match target {
+                    Value::Table(t) => item_ref(env, &t),
+                    Value::String(s) => {
+                        let name = s.to_str()?;
+                        env.graph
+                            .page_by_name(ntpd_schema::clean_name(&name))
+                            .map(ItemRef::Page)
+                    }
+                    _ => None,
+                };
+                let Some(r) = r else {
+                    return Ok(set);
+                };
+                for b in backlinks(r) {
+                    if let ItemRef::Block(bk) = b {
+                        set.set(format!("b{}", bk.0), true)?;
+                        if let Some(blk) = env.graph.block(bk)
+                            && r != ItemRef::Page(blk.page)
+                        {
+                            set.set(format!("p{}", blk.page.0), true)?;
+                        }
+                    }
+                }
+                if let ItemRef::Page(target_pk) = r
+                    && let Some(target_page) = env.graph.page(target_pk)
+                {
+                    let target_lc = target_page.name.to_lowercase();
+                    for (pk, p) in env.graph.pages() {
+                        if pk == target_pk {
+                            continue;
+                        }
+                        if page_links_to(p, &target_lc) {
+                            set.set(format!("p{}", pk.0), true)?;
+                        }
+                    }
+                }
+                Ok(set)
+            })?,
+        )?;
+        g.set(
             "__page",
             scope.create_function(|lua, name: String| {
                 match env.graph.page_by_name(ntpd_schema::clean_name(&name)) {
@@ -292,6 +344,9 @@ pub(crate) fn session<T>(
         lua.load(view::PRELUDE).set_name("ui").exec()?;
         if let Some(b) = env.this {
             g.set("this", item(&lua, env, ItemRef::Block(b))?)?;
+            if let Some(blk) = env.graph.block(b) {
+                g.set("current", item(&lua, env, ItemRef::Page(blk.page))?)?;
+            }
         }
         if !access.read {
             let refuse = lua.create_function(|_, ()| -> mlua::Result<()> {
@@ -555,11 +610,44 @@ pub(crate) fn item(lua: &Lua, env: &Env, r: ItemRef) -> mlua::Result<Table> {
             if let Some(m) = m {
                 t.set("status", m.word)?;
                 t.set("category", category(m.category))?;
+                if m.task {
+                    t.set("__task", true)?;
+                }
             }
             t.set("__ref", format!("b{}", bk.0))?;
         }
     }
+    if let Ok(mt) = lua.globals().raw_get::<Table>("__item_mt") {
+        t.set_metatable(Some(mt))?;
+    }
     Ok(t)
+}
+
+/// Whether a page's frontmatter references `target_lc` (lowercased page name) via `[[…]]`, `#…`,
+/// or `tags`.
+fn page_links_to(p: &ntpd_model::Page, target_lc: &str) -> bool {
+    if page_tags(p.frontmatter.as_ref())
+        .iter()
+        .any(|t| t.to_lowercase() == target_lc)
+    {
+        return true;
+    }
+    let Some(ntpd_model::Frontmatter::Map(m)) = &p.frontmatter else {
+        return false;
+    };
+    for (_, v) in m {
+        let Some(s) = scalar(v) else { continue };
+        for x in ntpd_syntax::refs(&s) {
+            if !matches!(
+                x.kind,
+                ntpd_syntax::RefKind::Board | ntpd_syntax::RefKind::Block
+            ) && x.target.to_lowercase() == target_lc
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Frontmatter `tags` as names.

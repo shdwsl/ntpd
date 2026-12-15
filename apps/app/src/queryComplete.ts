@@ -43,6 +43,7 @@ const GLOBALS: Fn[] = [
   ["search", 'search("")', 8, "полнотекстовый поиск"],
   ["from", "from()", 5, "начать с объекта: from(this)"],
   ["page", 'page("")', 6, "страница по имени"],
+  ["current", "current", 7, "текущая страница (где стоит запрос)"],
   ["this", "this", 4, "блок, где выполняется запрос"],
   ["any", "any{ {  } }", 7, "ИЛИ для where"],
   ["none", "none{ {  } }", 8, "НЕ для where"],
@@ -83,6 +84,8 @@ const METHODS: Fn[] = [
   ["parent", "parent()", 8, "родитель"],
   ["refs", "refs()", 6, "на кого ссылаются"],
   ["backlinks", "backlinks()", 11, "кто ссылается"],
+  ["linking", "linking()", 8, "оставить ссылающихся на объект"],
+  ["tasks", "tasks()", 7, "оставить только задачи"],
 ];
 
 const OPS: [string, string][] = [

@@ -38,14 +38,36 @@ local function str(v)
 	return string.lower(tostring(v))
 end
 
+local function clean_ref(v)
+	if type(v) ~= "string" then
+		return nil
+	end
+	local wiki = string.match(v, "^%s*%[%[(.-)%]%]%s*$")
+	if wiki then
+		return string.lower(wiki)
+	end
+	local tag = string.match(v, "^%s*#([^%s#].-)%s*$")
+	if tag then
+		return string.lower(tag)
+	end
+	return nil
+end
+
 local function eq(a, b)
 	if type(a) == "table" then
-		for _, x in ipairs(a) do
-			if eq(x, b) then
-				return true
+		if a.__ref then
+			a = a.name
+		else
+			for _, x in ipairs(a) do
+				if eq(x, b) then
+					return true
+				end
 			end
+			return false
 		end
-		return false
+	end
+	if type(b) == "table" and b.__ref then
+		b = b.name
 	end
 	local na, nb = num(a), num(b)
 	if na and nb then
@@ -54,7 +76,10 @@ local function eq(a, b)
 	if type(b) == "boolean" then
 		return (str(a) == "true") == b
 	end
-	return a ~= nil and str(a) == str(b)
+	if a == nil or b == nil then
+		return false
+	end
+	return (clean_ref(a) or str(a)) == (clean_ref(b) or str(b))
 end
 
 -- -1 / 0 / 1, or nil when either side is missing.
@@ -87,9 +112,9 @@ end
 
 local function field(item, key)
 	if key == "type" then
-		return item.types
+		return rawget(item, "types")
 	end
-	return item[key]
+	return rawget(item, key)
 end
 
 -- `author.country`: follows ref properties (page names) up to three steps.
@@ -237,10 +262,22 @@ local ops = {
 	end,
 }
 
-local function test(item, cond)
+local function all_ops(t)
+	local any_key = false
+	for op in pairs(t) do
+		any_key = true
+		if not ops[op] then
+			return false
+		end
+	end
+	return any_key
+end
+
+local function test(item, cond, depth)
+	depth = depth or 0
 	if cond.__any then
 		for _, c in ipairs(cond.__any) do
-			if test(item, c) then
+			if test(item, c, depth) then
 				return true
 			end
 		end
@@ -248,7 +285,7 @@ local function test(item, cond)
 	end
 	if cond.__none then
 		for _, c in ipairs(cond.__none) do
-			if test(item, c) then
+			if test(item, c, depth) then
 				return false
 			end
 		end
@@ -266,14 +303,26 @@ local function test(item, cond)
 			if not found then
 				return false
 			end
-		elseif type(want) == "table" then
+		elseif type(want) == "table" and not want.__ref then
 			local v = get(item, k)
-			for op, x in pairs(want) do
-				local f = ops[op]
-				if not f then
-					error("unknown condition '" .. tostring(op) .. "' for " .. tostring(k), 0)
+			if all_ops(want) then
+				for op, x in pairs(want) do
+					if not ops[op](v, x) then
+						return false
+					end
 				end
-				if not f(v, x) then
+			elseif type(v) == "number" or type(v) == "boolean" then
+				for op in pairs(want) do
+					if not ops[op] then
+						error("unknown condition '" .. tostring(op) .. "' for " .. tostring(k), 0)
+					end
+				end
+			else
+				if depth >= 3 then
+					error("path for " .. tostring(k) .. " is deeper than 3 refs", 0)
+				end
+				local target = follow(v)
+				if not target or not test(target, want, depth + 1) then
 					return false
 				end
 			end
@@ -459,6 +508,46 @@ end
 function Query:backlinks()
 	return expand(self, __backlinks)
 end
+
+function Query:linking(target)
+	if target == nil then
+		return q({})
+	end
+	local set = __linking(target)
+	local out = {}
+	for _, it in ipairs(self.items) do
+		if set[it.__ref] then
+			out[#out + 1] = it
+		end
+	end
+	return q(out)
+end
+
+function Query:tasks()
+	local out = {}
+	for _, it in ipairs(self.items) do
+		if it.__task then
+			out[#out + 1] = it
+		end
+	end
+	return q(out)
+end
+
+-- Traversal methods directly on page/block items: `current:backlinks()`, `this:parent()`.
+local Item = {}
+function Item:children()
+	return from(self):children()
+end
+function Item:parent()
+	return from(self):parent()
+end
+function Item:refs()
+	return from(self):refs()
+end
+function Item:backlinks()
+	return from(self):backlinks()
+end
+__item_mt = { __index = Item }
 
 -- An item (like `this`), a list of items or a query → a query.
 function from(x)
