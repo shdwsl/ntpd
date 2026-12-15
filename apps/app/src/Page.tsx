@@ -2,6 +2,7 @@ import { createEffect, createResource, createSignal, For, on, Show, useContext }
 import { createStore, reconcile } from "solid-js/store";
 import { api, type BlockKey, type BlockView, type EditCmd, type PageView } from "./api";
 import { Block } from "./Block";
+import { locale, tr } from "./i18n";
 import { PropsBox } from "./Props";
 import { TypeSchema } from "./TypeSchema";
 import { metaQuietKeys, metaSpecs } from "./meta";
@@ -103,7 +104,7 @@ function EmptyRow(props: { page: string }) {
           <span />
         </span>
         <div class="content placeholder" onClick={() => startEmptyRow(key())}>
-          Нажмите, чтобы начать писать…
+          {tr("Click to start writing…", "Нажмите, чтобы начать писать…")}
         </div>
       </div>
     </div>
@@ -151,10 +152,10 @@ function PageProps(props: { page: PageView }) {
         {(t) => (
           <section class="type-schema">
             <div class="type-head">
-              {typeIcon(t().name) ? `${typeIcon(t().name)} ` : ""}Тип
+              {typeIcon(t().name) ? `${typeIcon(t().name)} ` : ""}{tr("Type", "Тип")}
               <Show when={t().ancestors.length}>
                 {" "}
-                · наследует{" "}
+                · {tr("extends", "наследует")}{" "}
                 <For each={t().ancestors}>
                   {(a, i) => (
                     <>
@@ -180,7 +181,7 @@ function PageProps(props: { page: PageView }) {
       <Show when={tasks()}>
         {(q) => (
           <section class="type-schema">
-            <TypeObjects type={props.page.name} query={q()} title="Задачи" baseType="Task" />
+            <TypeObjects type={props.page.name} query={q()} title={tr("Tasks", "Задачи")} baseType="Task" />
           </section>
         )}
       </Show>
@@ -196,12 +197,20 @@ function ViewPageInfo(props: { name: string }) {
   return (
     <section class="type-schema view-page-info">
       <div class="type-head">
-        Представление
+        {tr("View", "Представление")}
         <Show
           when={cardOf().length}
-          fallback={<span class="muted"> · вид запросов: {inSwitcher() ? "в переключателе графа" : "view=" + props.name + " у запроса или «⋯» в его переключателе"}</span>}
+          fallback={
+            <span class="muted">
+              {" "}
+              · {tr("query view", "вид запросов")}:{" "}
+              {inSwitcher()
+                ? tr("in graph switcher", "в переключателе графа")
+                : tr(`view=${props.name} on a query or "⋯" in its switcher`, "view=" + props.name + " у запроса или «⋯» в его переключателе")}
+            </span>
+          }
         >
-          <span class="muted"> · карточка типа </span>
+          <span class="muted"> · {tr("card for type", "карточка типа")} </span>
           <For each={cardOf()}>
             {(t, i) => (
               <>
@@ -215,10 +224,15 @@ function ViewPageInfo(props: { name: string }) {
         </Show>
         <span class="spacer" />
         <a class="inherited" onClick={() => navigate({ kind: "guide", id: "views" })}>
-          Справка: представления
+          {tr("Guide: views", "Справка: представления")}
         </a>
       </div>
-      <div class="muted">Первый блок ```lua — код, первый ```css — стиль. Блоки создаются через /Lua-код и /CSS.</div>
+      <div class="muted">
+        {tr(
+          "First ```lua block is the code, first ```css block is the style. Create them with /Lua code and /CSS.",
+          "Первый блок ```lua — код, первый ```css — стиль. Блоки создаются через /Lua-код и /CSS.",
+        )}
+      </div>
     </section>
   );
 }
@@ -229,7 +243,7 @@ export function Backlinks(props: { name: string }) {
   return (
     <Show when={count() > 0}>
       <section class="backlinks">
-        <h3>Ссылки на страницу · {count()}</h3>
+        <h3>{tr("Linked references", "Ссылки на страницу")} · {count()}</h3>
         <For each={groups()}>
           {(g) => (
             <div class="ref-group">
@@ -251,7 +265,7 @@ export function OnBoards(props: { name: string }) {
   return (
     <Show when={boards()?.length}>
       <section class="on-boards">
-        <span class="muted">Есть на досках:</span>
+        <span class="muted">{tr("On boards:", "Есть на досках:")}</span>
         <For each={boards()}>
           {(b) => <a onClick={() => navigate({ kind: "board", name: b.board, focus: b.elements[0] })}>{b.board}</a>}
         </For>
@@ -310,25 +324,30 @@ export function PageScreen(props: { name: string }) {
           fallback={
             <h1
               class="title"
-              title="Нажмите, чтобы переименовать"
+              title={tr("Click to rename", "Нажмите, чтобы переименовать")}
               onClick={() => setRenaming(true)}
               onContextMenu={(e) =>
                 openMenu(e, [
-                  { label: "Переименовать", run: () => setRenaming(true) },
-                  { label: linkedBoard() ? `Открыть доску «${linkedBoard()}»` : "Создать и привязать доску", run: () => void openOrCreateBoard() },
-                  { label: "Добавить свойство", run: () => setAddingPageProp(props.name) },
-                  { label: "Открыть справа", run: () => openInSidebar({ kind: "page", name: props.name }) },
-                  { label: "Скопировать ссылку", run: () => copyText(`[[${props.name}]]`) },
+                  { label: tr("Rename", "Переименовать"), run: () => setRenaming(true) },
                   {
-                    label: "Скопировать страницу",
+                    label: linkedBoard()
+                      ? tr(`Open board "${linkedBoard()}"`, `Открыть доску «${linkedBoard()}»`)
+                      : tr("Create and link board", "Создать и привязать доску"),
+                    run: () => void openOrCreateBoard(),
+                  },
+                  { label: tr("Add property", "Добавить свойство"), run: () => setAddingPageProp(props.name) },
+                  { label: tr("Open in right sidebar", "Открыть справа"), run: () => openInSidebar({ kind: "page", name: props.name }) },
+                  { label: tr("Copy link", "Скопировать ссылку"), run: () => copyText(`[[${props.name}]]`) },
+                  {
+                    label: tr("Copy page", "Скопировать страницу"),
                     run: () =>
                       void copyPage(props.name)
-                        .then((ok) => setNotice(ok ? "Скопирована страница" : "На странице пока нет блоков"))
+                        .then((ok) => setNotice(ok ? tr("Page copied", "Скопирована страница") : tr("Page has no blocks yet", "На странице пока нет блоков")))
                         .catch((e) => setError(String(e))),
                   },
-                  { label: "Напечатать", run: () => void api.print().catch((e) => setError(String(e))) },
+                  { label: tr("Print", "Напечатать"), run: () => void api.print().catch((e) => setError(String(e))) },
                   "separator",
-                  { label: "Удалить страницу", hint: shortcut("Z") + " — отменить", danger: true, run: () => deletePage(props.name) },
+                  { label: tr("Delete page", "Удалить страницу"), hint: shortcut("Z") + tr(" — undo", " — отменить"), danger: true, run: () => deletePage(props.name) },
                 ])
               }
             >
@@ -349,10 +368,14 @@ export function PageScreen(props: { name: string }) {
         </Show>
         <button
           class="view-button page-board-btn"
-          title={linkedBoard() ? `Открыть привязанную доску «${linkedBoard()}»` : `Создать доску «${props.name}» и привязать к документу`}
+          title={
+            linkedBoard()
+              ? tr(`Open linked board "${linkedBoard()}"`, `Открыть привязанную доску «${linkedBoard()}»`)
+              : tr(`Create board "${props.name}" and link to page`, `Создать доску «${props.name}» и привязать к документу`)
+          }
           onClick={() => void openOrCreateBoard()}
         >
-          {linkedBoard() ? "Доска" : "+ Доска"}
+          {linkedBoard() ? tr("Board", "Доска") : tr("+ Board", "+ Доска")}
         </button>
       </div>
       <PageBody name={props.name} />
@@ -395,7 +418,7 @@ const isDay = (name: string) => /^\d{4}-\d{2}-\d{2}$/.test(name);
 function formatDay(day: string) {
   const d = new Date(`${day}T00:00:00`);
   if (Number.isNaN(d.getTime())) return day;
-  return d.toLocaleDateString("ru-RU", { weekday: "short", day: "numeric", month: "long", year: "numeric" });
+  return d.toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "long", year: "numeric" });
 }
 
 export function AllPages() {
@@ -414,10 +437,10 @@ export function AllPages() {
   };
   return (
     <article class="page">
-      <h1 class="title">Все страницы</h1>
+      <h1 class="title">{tr("All pages", "Все страницы")}</h1>
       <input
         class="filter"
-        placeholder="Фильтр или имя новой страницы"
+        placeholder={tr("Filter or new page name", "Фильтр или имя новой страницы")}
         value={filter()}
         onInput={(e) => setFilter(e.currentTarget.value)}
         onKeyDown={(e) => e.key === "Enter" && shown().length === 0 && void create()}
@@ -432,7 +455,7 @@ export function AllPages() {
         </For>
       </ul>
       <Show when={filter().trim() && shown().length === 0}>
-        <button onClick={() => void create()}>Создать «{filter().trim()}»</button>
+        <button onClick={() => void create()}>{tr(`Create "${filter().trim()}"`, `Создать «${filter().trim()}»`)}</button>
       </Show>
     </article>
   );
@@ -470,7 +493,7 @@ export function BlockScreen(props: { page: string; block: BlockKey }) {
           )}
         </For>
       </nav>
-      <Show when={path()} fallback={<Show when={page()}><p class="muted">Блок больше не существует.</p></Show>}>
+      <Show when={path()} fallback={<Show when={page()}><p class="muted">{tr("Block no longer exists.", "Блок больше не существует.")}</p></Show>}>
         {(p) => (
           <div class="outline zoomed">
             <Block block={p()[p().length - 1]} page={props.page} />
@@ -507,7 +530,7 @@ function SideBlock(props: { id: number; page: string; block: BlockKey | null; pa
     setSidePath(props.id, path);
   });
   return (
-    <Show when={block()} fallback={<Show when={page()}><p class="muted">Блок больше не существует.</p></Show>}>
+    <Show when={block()} fallback={<Show when={page()}><p class="muted">{tr("Block no longer exists.", "Блок больше не существует.")}</p></Show>}>
       {(b) => (
         <div class="outline">
           <Block block={b()} page={props.page} />
@@ -523,7 +546,7 @@ export function RightSidebar() {
     <aside class="right-sidebar">
       <Show
         when={sideItems().length > 0}
-        fallback={<p class="side-hint">Shift+клик по ссылке или буллету открывает страницу или блок здесь.</p>}
+        fallback={<p class="side-hint">{tr("Shift+click a link or bullet to open a page or block here.", "Shift+клик по ссылке или буллету открывает страницу или блок здесь.")}</p>}
       >
         <For each={sideItems()}>
           {(item) => (
@@ -531,9 +554,9 @@ export function RightSidebar() {
               <section class="side-item pane">
                 <header class="side-item-head">
                   <a onClick={() => openPage(item.kind === "page" ? item.name : item.page)}>
-                    {item.kind === "page" ? item.name : `${item.page} › блок`}
+                    {item.kind === "page" ? item.name : `${item.page} › ${tr("block", "блок")}`}
                   </a>
-                  <button class="icon-button" title="Закрыть" onClick={() => closeSideItem(item.id)}>
+                  <button class="icon-button" title={tr("Close", "Закрыть")} onClick={() => closeSideItem(item.id)}>
                     ×
                   </button>
                 </header>

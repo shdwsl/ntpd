@@ -4,17 +4,24 @@
 
 import { createSignal, For, Show } from "solid-js";
 import type { PluginInfo } from "./api";
+import { tr } from "./i18n";
 import { decline, distrust, plugins, trust, waiting } from "./plugins";
 
-const PERMISSIONS: Record<string, string> = {
-  read: "читать весь граф",
-  write: "менять заметки",
-  fs: "читать файлы в папке графа, писать в свою папку",
-  net: "ходить в сеть",
-};
+function permissionLabel(x: string): string {
+  return (
+    {
+      read: tr("read the entire graph", "читать весь граф"),
+      write: tr("edit notes", "менять заметки"),
+      fs: tr("read files in the graph folder, write to its own folder", "читать файлы в папке графа, писать в свою папку"),
+      net: tr("access the network", "ходить в сеть"),
+    }[x] ?? x
+  );
+}
 
 function permissions(p: PluginInfo): string[] {
-  return p.permissions.map((x) => (x === "net" ? `${PERMISSIONS.net}: ${p.hosts.length ? p.hosts.join(", ") : "куда угодно"}` : PERMISSIONS[x] ?? x));
+  return p.permissions.map((x) =>
+    x === "net" ? `${permissionLabel("net")}: ${p.hosts.length ? p.hosts.join(", ") : tr("anywhere", "куда угодно")}` : permissionLabel(x),
+  );
 }
 
 function About(props: { p: PluginInfo }) {
@@ -23,14 +30,14 @@ function About(props: { p: PluginInfo }) {
       <div class="plugin-name">
         {props.p.name} <span class="muted">{[props.p.id, props.p.version].filter(Boolean).join(" · ")}</span>
         <Show when={props.p.changed}>
-          <span class="plugin-badge">изменён</span>
+          <span class="plugin-badge">{tr("changed", "изменён")}</span>
         </Show>
       </div>
       <Show when={props.p.description}>
         <div class="muted">{props.p.description}</div>
       </Show>
       <div class="plugin-perms">
-        <Show when={props.p.permissions.length} fallback={<span class="muted">Без прав: только то, что ему передают</span>}>
+        <Show when={props.p.permissions.length} fallback={<span class="muted">{tr("No permissions: only what is passed to it", "Без прав: только то, что ему передают")}</span>}>
           <For each={permissions(props.p)}>{(t) => <span class="plugin-perm">{t}</span>}</For>
         </Show>
       </div>
@@ -65,8 +72,8 @@ export function PluginsDialog(props: { mode: "trust" | "manage"; onClose: () => 
           when={props.mode === "trust"}
           fallback={
             <>
-              <div class="nav-header">Плагины графа</div>
-              <Show when={plugins().length} fallback={<p class="muted dialog-note">В графе нет плагинов (.ntpd/plugins/).</p>}>
+              <div class="nav-header">{tr("Graph plugins", "Плагины графа")}</div>
+              <Show when={plugins().length} fallback={<p class="muted dialog-note">{tr("No plugins in this graph (.ntpd/plugins/).", "В графе нет плагинов (.ntpd/plugins/).")}</p>}>
                 <For each={plugins()}>
                   {(p) => (
                     <label class="plugin-row">
@@ -78,16 +85,18 @@ export function PluginsDialog(props: { mode: "trust" | "manage"; onClose: () => 
               </Show>
               <div class="dialog-actions">
                 <button class="view-button" onClick={() => props.onClose()}>
-                  Готово
+                  {tr("Done", "Готово")}
                 </button>
               </div>
             </>
           }
         >
-          <div class="nav-header">{changed ? "Плагины изменились после синхронизации" : "В графе есть плагины"}</div>
+          <div class="nav-header">{changed ? tr("Plugins changed after sync", "Плагины изменились после синхронизации") : tr("This graph has plugins", "В графе есть плагины")}</div>
           <p class="dialog-note muted">
-            Плагины приходят вместе с графом и работают с вашими данными. Включайте только те, которым доверяете; на этом
-            устройстве выбор запоминается, пока файлы плагина не изменятся.
+            {tr(
+              "Plugins come with the graph and work with your data. Enable only those you trust; your choice is remembered on this device until the plugin files change.",
+              "Плагины приходят вместе с графом и работают с вашими данными. Включайте только те, которым доверяете; на этом устройстве выбор запоминается, пока файлы плагина не изменятся.",
+            )}
           </p>
           <For each={asked}>
             {(p) => (
@@ -99,10 +108,10 @@ export function PluginsDialog(props: { mode: "trust" | "manage"; onClose: () => 
           </For>
           <div class="dialog-actions">
             <button class="view-button" onClick={later}>
-              Не сейчас
+              {tr("Not now", "Не сейчас")}
             </button>
             <button class="view-button primary" onClick={() => void enable()}>
-              {chosen().size ? "Включить выбранные" : "Не включать"}
+              {chosen().size ? tr("Enable selected", "Включить выбранные") : tr("Don't enable", "Не включать")}
             </button>
           </div>
         </Show>

@@ -4,6 +4,7 @@
 import { createSignal } from "solid-js";
 import { cycleMarker } from "./markdown";
 import { type Command, registerCommands, resetSequence } from "./commands";
+import { tr } from "./i18n";
 import {
   contentOf,
   deletePage,
@@ -135,7 +136,7 @@ async function yankSelection(): Promise<boolean> {
   if (!blocks.length) return false;
   const text = outlineTexts(blocks);
   await copyRich(text, outlineHtml(text));
-  setNotice(blocks.length === 1 ? "Скопирован блок" : `Скопировано блоков: ${blocks.length}`);
+  setNotice(blocks.length === 1 ? tr("Block copied", "Скопирован блок") : tr(`Copied ${blocks.length} blocks`, `Скопировано блоков: ${blocks.length}`));
   return true;
 }
 
@@ -261,64 +262,64 @@ async function addFrontmatterProp() {
 
 // Keys in keymap order are in commands.ts (DEFAULTS.selection, .global).
 registerCommands([
-  sel({ id: "selection.down", title: "Следующий блок", hidden: true, run: () => step(1, visual()) }),
-  sel({ id: "selection.up", title: "Предыдущий блок", hidden: true, run: () => step(-1, visual()) }),
-  sel({ id: "selection.extend-down", title: "Расширить выделение вниз", hidden: true, run: () => step(1, true) }),
-  sel({ id: "selection.extend-up", title: "Расширить выделение вверх", hidden: true, run: () => step(-1, true) }),
-  sel({ id: "selection.parent", title: "К родителю (или свернуть)", hidden: true, enabled: has, run: parentOrCollapse }),
-  sel({ id: "selection.child", title: "К первому вложенному (или развернуть)", hidden: true, enabled: has, run: childOrExpand }),
-  sel({ id: "selection.first", title: "К первому блоку", hidden: true, run: () => moveTo(edgeRows()[0], visual()) }),
-  sel({ id: "selection.last", title: "К последнему блоку", hidden: true, run: () => moveTo(edgeRows().at(-1), visual()) }),
-  sel({ id: "page.props", title: "Свойства страницы (frontmatter)", run: () => void focusFrontmatter() }),
-  sel({ id: "page.add-prop", title: "Добавить свойство страницы", run: () => void addFrontmatterProp() }),
-  sel({ id: "selection.visual", title: "Визуальный режим: j/k расширяют выделение", enabled: has, run: toggleVisual }),
-  sel({ id: "selection.clear", title: "Снять выделение", hidden: true, run: clear }),
-  sel({ id: "block.edit-start", title: "Редактировать с начала", enabled: has, run: () => edit(false) }),
-  sel({ id: "block.edit-end", title: "Редактировать с конца", enabled: has, run: () => edit(true) }),
-  sel({ id: "block.insert-after", title: "Новый блок ниже", enabled: has, run: () => insert(false) }),
-  sel({ id: "block.insert-before", title: "Новый блок выше", enabled: has, run: () => insert(true) }),
-  sel({ id: "block.indent", title: "Вложить", enabled: has, run: () => forSelection((block) => ({ cmd: "indent", block })) }),
-  sel({ id: "block.outdent", title: "Выше по уровню", enabled: has, run: () => forSelection((block) => ({ cmd: "outdent", block }), true) }),
-  sel({ id: "block.move-up", title: "Переместить вверх", enabled: has, run: () => forSelection((block) => ({ cmd: "move_up", block })) }),
-  sel({ id: "block.move-down", title: "Переместить вниз", enabled: has, run: () => forSelection((block) => ({ cmd: "move_down", block }), true) }),
-  sel({ id: "block.delete", title: "Удалить блоки", enabled: has, run: () => void deleteSelection() }),
+  sel({ id: "selection.down", title: () => tr("Next block", "Следующий блок"), hidden: true, run: () => step(1, visual()) }),
+  sel({ id: "selection.up", title: () => tr("Previous block", "Предыдущий блок"), hidden: true, run: () => step(-1, visual()) }),
+  sel({ id: "selection.extend-down", title: () => tr("Extend selection down", "Расширить выделение вниз"), hidden: true, run: () => step(1, true) }),
+  sel({ id: "selection.extend-up", title: () => tr("Extend selection up", "Расширить выделение вверх"), hidden: true, run: () => step(-1, true) }),
+  sel({ id: "selection.parent", title: () => tr("To parent (or collapse)", "К родителю (или свернуть)"), hidden: true, enabled: has, run: parentOrCollapse }),
+  sel({ id: "selection.child", title: () => tr("To first child (or expand)", "К первому вложенному (или развернуть)"), hidden: true, enabled: has, run: childOrExpand }),
+  sel({ id: "selection.first", title: () => tr("To first block", "К первому блоку"), hidden: true, run: () => moveTo(edgeRows()[0], visual()) }),
+  sel({ id: "selection.last", title: () => tr("To last block", "К последнему блоку"), hidden: true, run: () => moveTo(edgeRows().at(-1), visual()) }),
+  sel({ id: "page.props", title: () => tr("Page properties (frontmatter)", "Свойства страницы (frontmatter)"), run: () => void focusFrontmatter() }),
+  sel({ id: "page.add-prop", title: () => tr("Add page property", "Добавить свойство страницы"), run: () => void addFrontmatterProp() }),
+  sel({ id: "selection.visual", title: () => tr("Visual mode: j/k extend selection", "Визуальный режим: j/k расширяют выделение"), enabled: has, run: toggleVisual }),
+  sel({ id: "selection.clear", title: () => tr("Clear selection", "Снять выделение"), hidden: true, run: clear }),
+  sel({ id: "block.edit-start", title: () => tr("Edit from start", "Редактировать с начала"), enabled: has, run: () => edit(false) }),
+  sel({ id: "block.edit-end", title: () => tr("Edit from end", "Редактировать с конца"), enabled: has, run: () => edit(true) }),
+  sel({ id: "block.insert-after", title: () => tr("New block below", "Новый блок ниже"), enabled: has, run: () => insert(false) }),
+  sel({ id: "block.insert-before", title: () => tr("New block above", "Новый блок выше"), enabled: has, run: () => insert(true) }),
+  sel({ id: "block.indent", title: () => tr("Indent", "Вложить"), enabled: has, run: () => forSelection((block) => ({ cmd: "indent", block })) }),
+  sel({ id: "block.outdent", title: () => tr("Outdent", "Выше по уровню"), enabled: has, run: () => forSelection((block) => ({ cmd: "outdent", block }), true) }),
+  sel({ id: "block.move-up", title: () => tr("Move up", "Переместить вверх"), enabled: has, run: () => forSelection((block) => ({ cmd: "move_up", block })) }),
+  sel({ id: "block.move-down", title: () => tr("Move down", "Переместить вниз"), enabled: has, run: () => forSelection((block) => ({ cmd: "move_down", block }), true) }),
+  sel({ id: "block.delete", title: () => tr("Delete blocks", "Удалить блоки"), enabled: has, run: () => void deleteSelection() }),
   sel({
     id: "block.copy",
-    title: "Скопировать блоки (янк)",
+    title: () => tr("Copy blocks (yank)", "Скопировать блоки (янк)"),
     enabled: yankable,
     run: () => void yankSelection().catch((e) => setError(String(e))),
   }),
   sel({
     id: "block.cut",
-    title: "Вырезать блоки",
+    title: () => tr("Cut blocks", "Вырезать блоки"),
     enabled: yankable,
     run: () => void cutSelection().catch((e) => setError(String(e))),
   }),
-  sel({ id: "block.collapse", title: "Свернуть", enabled: has, run: () => setCollapsedSel(true) }),
-  sel({ id: "block.expand", title: "Развернуть", enabled: has, run: () => setCollapsedSel(false) }),
-  sel({ id: "block.toggle", title: "Свернуть или развернуть", enabled: has, run: () => setCollapsedSel("toggle") }),
-  sel({ id: "block.toggle-fields", title: "Показать или скрыть скрытые и пустые поля", enabled: has, run: toggleFieldsSel }),
-  sel({ id: "block.menu", title: "Меню блока", enabled: has, run: openBlockMenu }),
-  sel({ id: "block.open", title: "Открыть блок", enabled: has, run: () => bullet()?.click() }),
-  sel({ id: "task.cycle", title: "Задача: TODO → DOING → DONE", enabled: has, run: cycleTasks }),
-  sel({ id: "edit.undo", title: "Отменить", run: () => void exec("undo", null) }),
-  sel({ id: "edit.redo", title: "Повторить", run: () => void exec("redo", null) }),
-  glob({ id: "nav.journals", title: "Журналы", enabled: graphOpen, run: () => navigate({ kind: "journals" }) }),
-  glob({ id: "nav.pages", title: "Все страницы", enabled: graphOpen, run: () => navigate({ kind: "pages" }) }),
-  glob({ id: "nav.boards", title: "Доски", enabled: graphOpen, run: () => navigate({ kind: "boards" }) }),
-  glob({ id: "page.delete", title: "Удалить эту страницу", enabled: () => !!pageOnScreen(), run: () => void deletePage(pageOnScreen()!) }),
+  sel({ id: "block.collapse", title: () => tr("Collapse", "Свернуть"), enabled: has, run: () => setCollapsedSel(true) }),
+  sel({ id: "block.expand", title: () => tr("Expand", "Развернуть"), enabled: has, run: () => setCollapsedSel(false) }),
+  sel({ id: "block.toggle", title: () => tr("Collapse or expand", "Свернуть или развернуть"), enabled: has, run: () => setCollapsedSel("toggle") }),
+  sel({ id: "block.toggle-fields", title: () => tr("Show or hide hidden and empty fields", "Показать или скрыть скрытые и пустые поля"), enabled: has, run: toggleFieldsSel }),
+  sel({ id: "block.menu", title: () => tr("Block menu", "Меню блока"), enabled: has, run: openBlockMenu }),
+  sel({ id: "block.open", title: () => tr("Open block", "Открыть блок"), enabled: has, run: () => bullet()?.click() }),
+  sel({ id: "task.cycle", title: () => tr("Task: TODO → DOING → DONE", "Задача: TODO → DOING → DONE"), enabled: has, run: cycleTasks }),
+  sel({ id: "edit.undo", title: () => tr("Undo", "Отменить"), run: () => void exec("undo", null) }),
+  sel({ id: "edit.redo", title: () => tr("Redo", "Повторить"), run: () => void exec("redo", null) }),
+  glob({ id: "nav.journals", title: () => tr("Journals", "Журналы"), enabled: graphOpen, run: () => navigate({ kind: "journals" }) }),
+  glob({ id: "nav.pages", title: () => tr("All pages", "Все страницы"), enabled: graphOpen, run: () => navigate({ kind: "pages" }) }),
+  glob({ id: "nav.boards", title: () => tr("Boards", "Доски"), enabled: graphOpen, run: () => navigate({ kind: "boards" }) }),
+  glob({ id: "page.delete", title: () => tr("Delete this page", "Удалить эту страницу"), enabled: () => !!pageOnScreen(), run: () => void deletePage(pageOnScreen()!) }),
   glob({
     id: "page.copy",
-    title: "Скопировать страницу",
+    title: () => tr("Copy page", "Скопировать страницу"),
     enabled: () => !!pageOnScreen(),
     run: () =>
       void copyPage(pageOnScreen()!)
-        .then((ok) => setNotice(ok ? "Скопирована страница" : "На странице пока нет блоков"))
+        .then((ok) => setNotice(ok ? tr("Page copied", "Скопирована страница") : tr("No blocks on this page yet", "На странице пока нет блоков")))
         .catch((e) => setError(String(e))),
   }),
-  glob({ id: "page.print", title: "Напечатать", enabled: () => !!pageOnScreen() || route().kind === "journals", run: () => void api.print().catch((e) => setError(String(e))) }),
-  glob({ id: "ui.toggle-left", title: "Левая панель", run: () => setLeftOpen(!leftOpen()) }),
-  glob({ id: "ui.toggle-right", title: "Правая панель", run: () => setRightOpen(!rightOpen()) }),
+  glob({ id: "page.print", title: () => tr("Print", "Напечатать"), enabled: () => !!pageOnScreen() || route().kind === "journals", run: () => void api.print().catch((e) => setError(String(e))) }),
+  glob({ id: "ui.toggle-left", title: () => tr("Left sidebar", "Левая панель"), run: () => setLeftOpen(!leftOpen()) }),
+  glob({ id: "ui.toggle-right", title: () => tr("Right sidebar", "Правая панель"), run: () => setRightOpen(!rightOpen()) }),
 ]);
 
 export const resetNormalMode = () => {

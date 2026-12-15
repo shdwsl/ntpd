@@ -5,6 +5,7 @@
 import { createEffect, createSignal, For, Match, Show, Switch } from "solid-js";
 import { api, type PropSpec } from "./api";
 import { clickLink, Html } from "./html";
+import { tr } from "./i18n";
 import { render } from "./markdown";
 import { propertyRenderers } from "./plugins";
 import { openMenuAt } from "./Menu";
@@ -117,7 +118,7 @@ export function PropsBox(props: {
     setEditing(null);
     key = key.trim();
     if (key === row.key || row.at < 0) return;
-    if (key && !PROPERTY_KEY.test(key)) return setError(`Недопустимое имя свойства: «${key}» (буквы, цифры, _ и -)`);
+    if (key && !PROPERTY_KEY.test(key)) return setError(tr(`Invalid property name: “${key}” (letters, digits, _ and -)`, `Недопустимое имя свойства: «${key}» (буквы, цифры, _ и -)`));
     props.onChange(withProperty(props.entries, row.at, key, row.value));
   };
 
@@ -129,7 +130,7 @@ export function PropsBox(props: {
     if (!key) return setAdding(null);
     if (!PROPERTY_KEY.test(key)) {
       setAdding(null);
-      return setError(`Недопустимое имя свойства: «${key}» (буквы, цифры, _ и -)`);
+      return setError(tr(`Invalid property name: “${key}” (letters, digits, _ and -)`, `Недопустимое имя свойства: «${key}» (буквы, цифры, _ и -)`));
     }
     setAdding(key);
     const row = rows().find((r) => r.key === key);
@@ -212,8 +213,8 @@ export function PropsBox(props: {
                 <button
                   type="button"
                   class="prop-edit"
-                  title="Изменить значение"
-                  aria-label={`Изменить ${row.key}`}
+                  title={tr("Edit value", "Изменить значение")}
+                  aria-label={tr(`Edit ${row.key}`, `Изменить ${row.key}`)}
                   onClick={(e) => (e.stopPropagation(), edit(row, "value"))}
                 >
                   ✎
@@ -242,12 +243,12 @@ export function PropsBox(props: {
                   }
                 }}
               >
-                + свойство
+                {tr("+ property", "+ свойство")}
               </button>
             }
           >
             <div class="prop">
-              <TextInput class="prop-key" value="" placeholder="ключ" suggest={suggestKeys} onDone={added} />
+              <TextInput class="prop-key" value="" placeholder={tr("key", "ключ")} suggest={suggestKeys} onDone={added} />
             </div>
           </Show>
         </Show>
@@ -276,16 +277,20 @@ export function problem(row: { value: string; spec?: PropSpec }): string | null 
   if (!s || !v) return null;
   if (s.type === "number") {
     const n = Number(v);
-    if (Number.isNaN(n)) return `«${v}» — не число`;
-    if (s.min !== null && n < s.min) return `меньше минимума (${s.min})`;
-    if (s.max !== null && n > s.max) return `больше максимума (${s.max})`;
+    if (Number.isNaN(n)) return tr(`“${v}” is not a number`, `«${v}» — не число`);
+    if (s.min !== null && n < s.min) return tr(`below minimum (${s.min})`, `меньше минимума (${s.min})`);
+    if (s.max !== null && n > s.max) return tr(`above maximum (${s.max})`, `больше максимума (${s.max})`);
   }
   if (s.type === "enum" && s.values.length) {
     const bad = (s.many ? v.split(",").map((x) => x.trim()) : [v]).filter((x) => !s.values.some((e) => e.name === x));
-    if (bad.length) return `не из списка: ${bad.join(", ")} (допустимо: ${s.values.map((e) => e.name).join(", ")})`;
+    if (bad.length)
+      return tr(
+        `not in list: ${bad.join(", ")} (allowed: ${s.values.map((e) => e.name).join(", ")})`,
+        `не из списка: ${bad.join(", ")} (допустимо: ${s.values.map((e) => e.name).join(", ")})`,
+      );
   }
-  if (s.type === "bool" && !/^(true|false|yes|no|1|0|да|нет)$/i.test(v)) return `«${v}» — не да/нет`;
-  if (s.type === "url" && !/^(https?:|mailto:)/i.test(v)) return "не ссылка http(s)";
+  if (s.type === "bool" && !/^(true|false|yes|no|1|0|да|нет)$/i.test(v)) return tr(`“${v}” is not yes/no`, `«${v}» — не да/нет`);
+  if (s.type === "url" && !/^(https?:|mailto:)/i.test(v)) return tr("not an http(s) link", "не ссылка http(s)");
   return null;
 }
 
@@ -408,7 +413,7 @@ function Value(props: {
       fallback={
         <Show
           when={props.editing}
-          fallback={<Html class="prop-text" html={v() ? render(display(v(), type(), spec()?.many)) : '<span class="empty">пусто</span>'} onClick={textClick} />}
+          fallback={<Html class="prop-text" html={v() ? render(display(v(), type(), spec()?.many)) : `<span class="empty">${tr("empty", "пусто")}</span>`} onClick={textClick} />}
         >
           <TextInput
             class="prop-value"
@@ -454,11 +459,11 @@ function Value(props: {
             openMenuAt(e.currentTarget, [
               ...names.map((name) => ({ label: name, checked: name === v(), run: () => props.onSet(name) })),
               "separator" as const,
-              { label: "Очистить", run: () => props.onSet("") },
+              { label: tr("Clear", "Очистить"), run: () => props.onSet("") },
             ]);
           }}
         >
-          <Show when={v()} fallback={<span class="empty">пусто</span>}>
+          <Show when={v()} fallback={<span class="empty">{tr("empty", "пусто")}</span>}>
             <For each={spec()?.many ? v().split(",").map((x) => x.trim()) : [v()]}>
               {(x) => (
                 <span class="badge" style={{ "--badge": color(spec()?.values.find((e) => e.name === x)?.color) }}>

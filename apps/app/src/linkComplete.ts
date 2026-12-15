@@ -1,4 +1,5 @@
 import { api, type BlockKey } from "./api";
+import { tr } from "./i18n";
 
 export interface LinkSuggestion {
   label: string;
@@ -19,7 +20,7 @@ export async function completeLink(before: string, excludeBlock?: BlockKey) {
   if (kind === "board") {
     items = (await api.boards())
       .filter((b) => b.name.toLowerCase().includes(query.toLowerCase()))
-      .slice(0, 8).map((b) => ({ label: b.name, detail: "Доска" }));
+      .slice(0, 8).map((b) => ({ label: b.name, detail: tr("Board", "Доска") }));
   } else if (kind === "page") {
     const found = await api.findPages(query, 8);
     const names = query && !found.some((name) => name.toLowerCase() === query.toLowerCase()) ? [...found, query] : found;

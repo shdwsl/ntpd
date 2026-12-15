@@ -8,6 +8,7 @@ import { createResource, createSignal, For, Match, onCleanup, onMount, Show, Swi
 import { render as mount } from "solid-js/web";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type BlockView, type UiItem, type ViewTarget } from "./api";
+import { tr } from "./i18n";
 import { clickLink, enhanceCode } from "./html";
 import { render } from "./markdown";
 import { colorOf, PropsBox } from "./Props";
@@ -256,7 +257,7 @@ export function PluginCode(props: { block: BlockView; onEdit: () => void }) {
   );
   return (
     <div class="plugin-code" onClick={(e) => e.stopPropagation()}>
-      <button class="icon-button small plugin-code-edit" title="Изменить текст блока" onClick={() => props.onEdit()}>
+      <button class="icon-button small plugin-code-edit" title={tr("Edit block text", "Изменить текст блока")} onClick={() => props.onEdit()}>
         ✎
       </button>
       <Show when={view()} keyed>

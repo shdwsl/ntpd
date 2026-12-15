@@ -4,24 +4,25 @@
 // and text fields keep theirs.
 
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
-import { type Command, type Context, command, commands, registerCommands } from "./commands";
+import { cmdTitle, type Command, type Context, command, commands, registerCommands } from "./commands";
+import { tr } from "./i18n";
 import { visual } from "./keys";
 import { editing, graphRoot, isEmptyRow, isSelected, rowKey, select } from "./state";
 
 type Scope = "block" | "screen";
 
 const GESTURES = [
-  { id: "swipe-right", scope: "block", title: "Смахнуть вправо", action: "block.indent" },
-  { id: "swipe-left", scope: "block", title: "Смахнуть влево", action: "block.outdent" },
-  { id: "long-swipe-right", scope: "block", title: "Длинно смахнуть вправо", action: "task.cycle" },
-  { id: "long-swipe-left", scope: "block", title: "Длинно смахнуть влево", action: "block.toggle" },
-  { id: "long-press", scope: "block", title: "Долгое нажатие", action: "block.menu" },
-  { id: "edge-left", scope: "screen", title: "От левого края", action: "ui.toggle-left" },
-  { id: "edge-right", scope: "screen", title: "От правого края", action: "ui.toggle-right" },
-  { id: "two-tap", scope: "screen", title: "Касание двумя пальцами", action: "edit.undo" },
-  { id: "two-swipe-right", scope: "screen", title: "Двумя пальцами вправо", action: "nav.back" },
-  { id: "two-swipe-left", scope: "screen", title: "Двумя пальцами влево", action: "palette.open" },
-] as const satisfies readonly { id: string; scope: Scope; title: string; action: string }[];
+  { id: "swipe-right", scope: "block", title: () => tr("Swipe right", "Смахнуть вправо"), action: "block.indent" },
+  { id: "swipe-left", scope: "block", title: () => tr("Swipe left", "Смахнуть влево"), action: "block.outdent" },
+  { id: "long-swipe-right", scope: "block", title: () => tr("Long swipe right", "Длинно смахнуть вправо"), action: "task.cycle" },
+  { id: "long-swipe-left", scope: "block", title: () => tr("Long swipe left", "Длинно смахнуть влево"), action: "block.toggle" },
+  { id: "long-press", scope: "block", title: () => tr("Long press", "Долгое нажатие"), action: "block.menu" },
+  { id: "edge-left", scope: "screen", title: () => tr("From left edge", "От левого края"), action: "ui.toggle-left" },
+  { id: "edge-right", scope: "screen", title: () => tr("From right edge", "От правого края"), action: "ui.toggle-right" },
+  { id: "two-tap", scope: "screen", title: () => tr("Two-finger tap", "Касание двумя пальцами"), action: "edit.undo" },
+  { id: "two-swipe-right", scope: "screen", title: () => tr("Two-finger swipe right", "Двумя пальцами вправо"), action: "nav.back" },
+  { id: "two-swipe-left", scope: "screen", title: () => tr("Two-finger swipe left", "Двумя пальцами влево"), action: "palette.open" },
+] as const satisfies readonly { id: string; scope: Scope; title: () => string; action: string }[];
 type Gesture = (typeof GESTURES)[number]["id"];
 
 /** What's on a gesture: a command id, or `null` for nothing. */
@@ -120,7 +121,8 @@ function follow(t: Track) {
   const id = g && actionOf(g);
   row.style.transition = "none";
   row.style.transform = `translateX(${Math.max(-FOLLOW, Math.min(FOLLOW, t.dx))}px)`;
-  const title = id && find(blockContexts, id)?.title;
+  const cmd = id && find(blockContexts, id);
+  const title = cmd ? cmdTitle(cmd) : undefined;
   const r = row.getBoundingClientRect();
   setHint(title ? { title, top: r.top + r.height / 2, side: t.dx > 0 ? "left" : "right" } : null);
 }
@@ -279,7 +281,7 @@ function useGestures() {
 const [setup, setSetup] = createSignal(false);
 export const openGestures = () => setSetup(true);
 
-registerCommands([{ id: "gestures.setup", context: "global", title: "Настроить жесты…", enabled: () => !!graphRoot(), run: openGestures }]);
+registerCommands([{ id: "gestures.setup", context: "global", title: () => tr("Configure gestures…", "Настроить жесты…"), enabled: () => !!graphRoot(), run: openGestures }]);
 
 /** What can go on a gesture: on a block its commands too, on the screen those working anywhere. */
 function choices(scope: Scope): Command[] {
@@ -303,10 +305,10 @@ function Row(props: { gesture: (typeof GESTURES)[number] }) {
   };
   return (
     <label class="gesture-row">
-      <span>{g.title}</span>
+      <span>{g.title()}</span>
       <select value={actionOf(g.id) ?? ""} onChange={(e) => setBindings({ ...bindings(), [g.id]: e.currentTarget.value || null })}>
-        <option value="">Ничего</option>
-        <For each={list()}>{(c) => <option value={c.id} selected={c.id === actionOf(g.id)}>{c.title}</option>}</For>
+        <option value="">{tr("None", "Ничего")}</option>
+        <For each={list()}>{(c) => <option value={c.id} selected={c.id === actionOf(g.id)}>{cmdTitle(c)}</option>}</For>
       </select>
     </label>
   );
@@ -317,16 +319,16 @@ function Dialog() {
   return (
     <div class="overlay centered" onMouseDown={(e) => e.target === e.currentTarget && setSetup(false)}>
       <div class="dialog gestures-dialog">
-        <div class="nav-header">Жесты на блоке</div>
+        <div class="nav-header">{tr("Block gestures", "Жесты на блоке")}</div>
         <For each={part("block")}>{(g) => <Row gesture={g} />}</For>
-        <div class="nav-header">Жесты на экране</div>
+        <div class="nav-header">{tr("Screen gestures", "Жесты на экране")}</div>
         <For each={part("screen")}>{(g) => <Row gesture={g} />}</For>
         <div class="dialog-actions">
           <button class="view-button" onClick={() => setBindings({})}>
-            Как было
+            {tr("Reset", "Как было")}
           </button>
           <button class="view-button primary" onClick={() => setSetup(false)}>
-            Готово
+            {tr("Done", "Готово")}
           </button>
         </div>
       </div>

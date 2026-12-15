@@ -7,6 +7,7 @@
 import { createContext, createSignal } from "solid-js";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { tr } from "./i18n";
 import { narrow, shortcut } from "./platform";
 import {
   api,
@@ -521,7 +522,7 @@ export function exec(cmd: EditCmd | "undo" | "redo", keep?: Editing | null): Pro
 /** Deletes a page (one undo step): it leaves the recent list and the right sidebar, and if
  * it's on screen, the journals come instead. */
 export async function deletePage(name: string) {
-  if (!(await api.page(name)).exists) return setNotice(`Страницы «${name}» нет`);
+  if (!(await api.page(name)).exists) return setNotice(tr(`Page "${name}" does not exist`, `Страницы «${name}» нет`));
   if (!(await exec({ cmd: "delete_page", name }))) return;
   const same = (n: string) => n.toLowerCase() === name.toLowerCase();
   setRecent(recent().filter((n) => !same(n)));
@@ -533,7 +534,7 @@ export async function deletePage(name: string) {
   setSideItems(sideItems().filter((i) => !same(i.kind === "page" ? i.name : i.page)));
   const r = route();
   if ((r.kind === "page" && same(r.name)) || (r.kind === "block" && same(r.page))) navigate({ kind: "journals" });
-  setNotice(`Страница «${name}» удалена. Отменить — ${shortcut("Z")}`);
+  setNotice(tr(`Page "${name}" deleted. Undo — ${shortcut("Z")}`, `Страница «${name}» удалена. Отменить — ${shortcut("Z")}`));
 }
 
 /** Runs a plugin's command (after saving what was typed); its edits are one undo step. */
@@ -650,7 +651,7 @@ export async function toggleAlwaysOnTop() {
     try {
       await getCurrentWindow().setAlwaysOnTop(next);
     } catch (e) {
-      setError(`Не удалось закрепить окно поверх остальных: ${e}`);
+      setError(tr(`Failed to pin window on top: ${e}`, `Не удалось закрепить окно поверх остальных: ${e}`));
       return;
     }
   }

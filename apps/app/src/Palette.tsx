@@ -2,7 +2,8 @@
 // block being edited, it gives the block its focus back before the command runs.
 
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
-import { available, type Command, type Context, keyLabel, keymapProblems, keysOf } from "./commands";
+import { available, cmdTitle, type Command, type Context, keyLabel, keymapProblems, keysOf } from "./commands";
+import { tr } from "./i18n";
 
 export function Palette(props: { contexts: Context[]; onClose: () => void; onRun: (c: Command) => void }) {
   let input!: HTMLInputElement;
@@ -12,7 +13,7 @@ export function Palette(props: { contexts: Context[]; onClose: () => void; onRun
   const problems = keymapProblems();
   const shown = createMemo(() => {
     const words = query().toLowerCase().split(/\s+/).filter(Boolean);
-    return all.filter((c) => words.every((w) => c.title.toLowerCase().includes(w) || c.id.includes(w)));
+    return all.filter((c) => words.every((w) => cmdTitle(c).toLowerCase().includes(w) || c.id.includes(w)));
   });
   onMount(() => input.focus());
 
@@ -36,7 +37,7 @@ export function Palette(props: { contexts: Context[]; onClose: () => void; onRun
       <div class="search palette">
         <input
           ref={input}
-          placeholder="Команда"
+          placeholder={tr("Command", "Команда")}
           value={query()}
           onInput={(e) => (setQuery(e.currentTarget.value), setSel(0))}
           onKeyDown={onKeyDown}
@@ -45,7 +46,7 @@ export function Palette(props: { contexts: Context[]; onClose: () => void; onRun
           <For each={shown()}>
             {(c, i) => (
               <div class="result palette-item" classList={{ sel: i() === sel() }} data-command={c.id} onMouseEnter={() => setSel(i())} onClick={() => props.onRun(c)}>
-                <span>{c.title}</span>
+                <span>{cmdTitle(c)}</span>
                 <span class="palette-keys">
                   <For each={keysOf(c.context, c.id).slice(0, 2)}>{(k) => <kbd>{keyLabel(k)}</kbd>}</For>
                 </span>
@@ -53,12 +54,12 @@ export function Palette(props: { contexts: Context[]; onClose: () => void; onRun
             )}
           </For>
           <Show when={!shown().length}>
-            <div class="result muted">Нет такой команды</div>
+            <div class="result muted">{tr("No matching command", "Нет такой команды")}</div>
           </Show>
         </div>
         <Show when={problems.length}>
           <div class="palette-problems">
-            <div class="nav-header">Раскладка клавиш</div>
+            <div class="nav-header">{tr("Keymap", "Раскладка клавиш")}</div>
             <For each={problems}>{(p) => <div>{p}</div>}</For>
           </div>
         </Show>

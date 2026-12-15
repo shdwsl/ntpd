@@ -5,6 +5,7 @@
 // layered: defaults → the graph's `.ntpd/keymap.toml` → the user's `~/.config/ntpd/keymap.toml`.
 
 import { createSignal } from "solid-js";
+import { tr } from "./i18n";
 import { isMac } from "./platform";
 
 export type Context = "global" | "editing" | "selection" | "board" | "ink";
@@ -12,7 +13,7 @@ export type Context = "global" | "editing" | "selection" | "board" | "ink";
 export interface Command {
   id: string;
   context: Context;
-  title: string;
+  title: string | (() => string);
   /** Short, a glyph or a word: for the bar over the on-screen keyboard (editing). */
   label?: string;
   /** Not now (nothing selected…): its key falls through and the palette leaves it out. */
@@ -23,6 +24,9 @@ export interface Command {
   nativeKey?: string;
   run: () => unknown;
 }
+
+export const cmdTitle = (c: { title: string | (() => string) }): string =>
+  typeof c.title === "function" ? c.title() : c.title;
 
 const [registry, setRegistry] = createSignal<Command[]>([]);
 export const commands = registry;
@@ -289,18 +293,18 @@ export function keymapProblems(): string[] {
       for (const [k, id] of Object.entries(keys ?? {})) {
         const key = normalize(k);
         const t = key && taken(ctx as Context, key);
-        if (t && t !== id) out.push(`${l.path}: [${ctx}] «${k}» занята (${t}) — у плагина не работает`);
+        if (t && t !== id) out.push(tr(`${l.path}: [${ctx}] "${k}" is already bound (${t}) — ignored for plugin`, `${l.path}: [${ctx}] «${k}» занята (${t}) — у плагина не работает`));
       }
   for (const l of [...pluginLayers(), ...layers()])
     for (const [ctx, keys] of Object.entries(l.keymap))
       for (const [k, id] of Object.entries(keys ?? {})) {
-        if (!normalize(k)) out.push(`${l.path}: [${ctx}] «${k}» — не клавиша`);
-        else if (id !== false && !command(ctx as Context, id)) out.push(`${l.path}: [${ctx}] «${k}» → ${id} — нет такой команды`);
+        if (!normalize(k)) out.push(tr(`${l.path}: [${ctx}] "${k}" is not a valid key`, `${l.path}: [${ctx}] «${k}» — не клавиша`));
+        else if (id !== false && !command(ctx as Context, id)) out.push(tr(`${l.path}: [${ctx}] "${k}" → ${id} — unknown command`, `${l.path}: [${ctx}] «${k}» → ${id} — нет такой команды`));
       }
   for (const [ctx, m] of keymap())
     for (const k of m.keys())
       for (const other of m.keys())
-        if (other.startsWith(k + " ")) out.push(`[${ctx}] «${k}» (${m.get(k)}) закрывает «${other}» (${m.get(other)})`);
+        if (other.startsWith(k + " ")) out.push(tr(`[${ctx}] "${k}" (${m.get(k)}) shadows "${other}" (${m.get(other)})`, `[${ctx}] «${k}» (${m.get(k)}) закрывает «${other}» (${m.get(other)})`));
   return out;
 }
 

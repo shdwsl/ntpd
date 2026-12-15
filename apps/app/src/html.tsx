@@ -4,6 +4,7 @@
 import { createEffect } from "solid-js";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type BlockView } from "./api";
+import { tr } from "./i18n";
 import { splitMarker } from "./markdown";
 import { copyText } from "./Menu";
 import { openImageViewer, openMermaidViewer } from "./MermaidViewer";
@@ -51,15 +52,15 @@ export function enhanceCode(el: HTMLElement) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "code-copy";
-    btn.title = "Копировать";
-    btn.setAttribute("aria-label", "Копировать");
+    btn.title = tr("Copy", "Копировать");
+    btn.setAttribute("aria-label", tr("Copy", "Копировать"));
     btn.innerHTML = COPY_SVG;
     wrap.append(btn);
   }
   for (const code of el.querySelectorAll("code")) {
     if (code.closest("pre") || code.closest("a.ext, [data-page], [data-board]")) continue;
     code.classList.add("inline-code");
-    code.title = "Нажмите, чтобы скопировать";
+    code.title = tr("Click to copy", "Нажмите, чтобы скопировать");
   }
 }
 
@@ -69,13 +70,13 @@ function flashCopyButton(btn: HTMLButtonElement) {
   clearTimeout(copyTimers.get(btn));
   btn.classList.add("copied");
   btn.innerHTML = CHECK_SVG;
-  btn.title = "Скопировано";
+  btn.title = tr("Copied", "Скопировано");
   copyTimers.set(
     btn,
     window.setTimeout(() => {
       btn.classList.remove("copied");
       btn.innerHTML = COPY_SVG;
-      btn.title = "Копировать";
+      btn.title = tr("Copy", "Копировать");
     }, 1500),
   );
 }
@@ -136,8 +137,8 @@ function drawDiagrams(el: HTMLElement, dark: boolean) {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "mermaid-zoom";
-        btn.title = "Увеличить диаграмму";
-        btn.setAttribute("aria-label", "Увеличить диаграмму");
+        btn.title = tr("Expand diagram", "Увеличить диаграмму");
+        btn.setAttribute("aria-label", tr("Expand diagram", "Увеличить диаграмму"));
         btn.innerHTML = EXPAND_SVG;
         div.append(btn);
         div.classList.add("drawn");
@@ -171,7 +172,7 @@ export function clickLink(e: MouseEvent): boolean {
     const text = (pre?.querySelector("code")?.textContent ?? pre?.textContent ?? "").replace(/\n$/, "");
     void copyText(text);
     flashCopyButton(copyBtn);
-    setNotice("Скопировано", 1500);
+    setNotice(tr("Copied", "Скопировано"), 1500);
     return true;
   }
   const board = t.closest<HTMLElement>("[data-board]");
@@ -194,7 +195,7 @@ export function clickLink(e: MouseEvent): boolean {
   if (a) {
     e.preventDefault();
     e.stopPropagation();
-    openUrl(a.href).catch((err) => setError(`Не удалось открыть ссылку: ${err}`));
+    openUrl(a.href).catch((err) => setError(tr(`Failed to open link: ${err}`, `Не удалось открыть ссылку: ${err}`)));
     return true;
   }
   const img = t.closest<HTMLImageElement>("img");
@@ -213,7 +214,7 @@ export function clickLink(e: MouseEvent): boolean {
     e.stopPropagation();
     void copyText(code.textContent ?? "");
     flashInlineCode(code);
-    setNotice("Скопировано", 1500);
+    setNotice(tr("Copied", "Скопировано"), 1500);
     return true;
   }
   return false;

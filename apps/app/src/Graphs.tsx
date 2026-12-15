@@ -5,6 +5,7 @@
 import { createResource, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api } from "./api";
+import { tr } from "./i18n";
 
 export const graphName = (root: string) => root.split(/[\\/]/).filter(Boolean).pop() ?? root;
 
@@ -42,10 +43,10 @@ export function GraphMenu(props: {
       <div class="menu-backdrop" onClick={() => props.onClose()} />
       <div class="graph-menu popup">
         <Show when={graphs().length}>
-          <div class="nav-header">Графы</div>
+          <div class="nav-header">{tr("Graphs", "Графы")}</div>
           <For each={graphs()}>
             {(g) => (
-              <div class="item graph-item" classList={{ missing: !g.exists }} title={g.exists ? g.path : `${g.path}\nПапки больше нет`}>
+              <div class="item graph-item" classList={{ missing: !g.exists }} title={g.exists ? g.path : `${g.path}\n${tr("Folder no longer exists", "Папки больше нет")}`}>
                 <a onClick={() => g.exists && props.onOpen(g.path)}>
                   <span class="graph-avatar small">{graphName(g.path).slice(0, 1).toUpperCase()}</span>
                   {graphName(g.path)}
@@ -53,7 +54,7 @@ export function GraphMenu(props: {
                 </a>
                 <button
                   class="icon-button small"
-                  title="Убрать из списка (папка останется)"
+                  title={tr("Remove from list (folder stays on disk)", "Убрать из списка (папка останется)")}
                   onClick={async () => {
                     await api.forgetGraph(g.path);
                     void load();
@@ -67,20 +68,20 @@ export function GraphMenu(props: {
           <hr class="ui-divider" />
         </Show>
         <a class="item" onClick={() => props.onDialog("new")}>
-          Новый граф…
+          {tr("New graph…", "Новый граф…")}
         </a>
         <a class="item" onClick={() => props.onDialog("clone")}>
-          Клонировать репозиторий…
+          {tr("Clone repository…", "Клонировать репозиторий…")}
         </a>
         <Show when={!where()?.mobile}>
           <a class="item" onClick={() => props.onPick()}>
-            Открыть папку…
+            {tr("Open folder…", "Открыть папку…")}
           </a>
         </Show>
         <Show when={props.current}>
           <hr class="ui-divider" />
           <a class="item" onClick={() => props.onPlugins()}>
-            Плагины графа…
+            {tr("Graph plugins…", "Плагины графа…")}
           </a>
         </Show>
       </div>
@@ -109,7 +110,7 @@ export function GraphDialog(props: { mode: GraphDialogMode; onOpen: (path: strin
   const ready = () => !!shownName().trim() && !!parent() && (mode() === "new" || !!url().trim());
 
   const pickDir = async () => {
-    const d = await open({ directory: true, title: "Где создать папку графа" });
+    const d = await open({ directory: true, title: tr("Where to create the graph folder", "Где создать папку графа") });
     if (typeof d === "string") setDir(d);
   };
   const submit = async (e: Event) => {
@@ -128,7 +129,14 @@ export function GraphDialog(props: { mode: GraphDialogMode; onOpen: (path: strin
       props.onClose();
     } catch (err) {
       const msg = String(err);
-      setErr(msg.startsWith("auth:") ? `Нет доступа к ${msg.slice(5)}: ${isHttps(url()) ? "проверьте пользователя и токен" : "нужен SSH-ключ (ssh-agent или ~/.ssh) или HTTPS-адрес с токеном"}.` : msg);
+      setErr(
+        msg.startsWith("auth:")
+          ? tr(
+              `No access to ${msg.slice(5)}: ${isHttps(url()) ? "check username and token" : "requires an SSH key (ssh-agent or ~/.ssh) or an HTTPS URL with a token"}.`,
+              `Нет доступа к ${msg.slice(5)}: ${isHttps(url()) ? "проверьте пользователя и токен" : "нужен SSH-ключ (ssh-agent или ~/.ssh) или HTTPS-адрес с токеном"}.`,
+            )
+          : msg,
+      );
     } finally {
       setBusy(false);
     }
@@ -142,35 +150,35 @@ export function GraphDialog(props: { mode: GraphDialogMode; onOpen: (path: strin
       <form class="dialog graph-dialog" onSubmit={submit}>
         <div class="dialog-tabs">
           <button type="button" class="view-button" classList={{ active: mode() === "new" }} onClick={() => (setMode("new"), setErr(null))}>
-            Новый граф
+            {tr("New graph", "Новый граф")}
           </button>
           <button type="button" class="view-button" classList={{ active: mode() === "clone" }} onClick={() => (setMode("clone"), setErr(null))}>
-            Клонировать
+            {tr("Clone", "Клонировать")}
           </button>
         </div>
         <Show when={mode() === "clone"}>
           <label class="dialog-field">
-            <span>Репозиторий</span>
-            <input class="git-input" autofocus placeholder="https://github.com/me/notes.git или git@github.com:me/notes.git" value={url()} onInput={(e) => setUrl(e.currentTarget.value)} />
+            <span>{tr("Repository", "Репозиторий")}</span>
+            <input class="git-input" autofocus placeholder={tr("https://github.com/me/notes.git or git@github.com:me/notes.git", "https://github.com/me/notes.git или git@github.com:me/notes.git")} value={url()} onInput={(e) => setUrl(e.currentTarget.value)} />
           </label>
         </Show>
         <label class="dialog-field">
-          <span>Имя</span>
+          <span>{tr("Name", "Имя")}</span>
           <input
             class="git-input"
             autofocus={mode() === "new"}
-            placeholder={mode() === "new" ? "notes" : "по имени репозитория"}
+            placeholder={mode() === "new" ? "notes" : tr("from repository name", "по имени репозитория")}
             value={shownName()}
             onInput={(e) => (setName(e.currentTarget.value), setNamed(true))}
           />
         </label>
         <div class="dialog-field">
-          <span>Папка</span>
+          <span>{tr("Folder", "Папка")}</span>
           <div class="dialog-path">
             <code title={dest()}>{shownName().trim() ? dest() : parent()}</code>
             <Show when={!where()?.mobile}>
               <button type="button" class="view-button" onClick={() => void pickDir()}>
-                Изменить…
+                {tr("Change…", "Изменить…")}
               </button>
             </Show>
           </div>
@@ -178,17 +186,19 @@ export function GraphDialog(props: { mode: GraphDialogMode; onOpen: (path: strin
         <Show when={mode() === "clone" && url().trim()}>
           <Show
             when={isHttps(url())}
-            fallback={<p class="muted dialog-note">SSH: ключ из ssh-agent или ~/.ssh. На iPad проще HTTPS-адрес с токеном.</p>}
+            fallback={<p class="muted dialog-note">{tr("SSH: key from ssh-agent or ~/.ssh. On iPad, an HTTPS URL with a token is easier.", "SSH: ключ из ssh-agent или ~/.ssh. На iPad проще HTTPS-адрес с токеном.")}</p>}
           >
             <div class="dialog-field">
-              <span>Доступ</span>
+              <span>{tr("Access", "Доступ")}</span>
               <div class="git-line">
-                <input class="git-input narrow" placeholder="Пользователь" value={user()} onInput={(e) => setUser(e.currentTarget.value)} />
-                <input class="git-input wide" type="password" placeholder="Токен (для приватного репозитория)" value={token()} onInput={(e) => setToken(e.currentTarget.value)} />
+                <input class="git-input narrow" placeholder={tr("Username", "Пользователь")} value={user()} onInput={(e) => setUser(e.currentTarget.value)} />
+                <input class="git-input wide" type="password" placeholder={tr("Token (for private repository)", "Токен (для приватного репозитория)")} value={token()} onInput={(e) => setToken(e.currentTarget.value)} />
               </div>
               <p class="muted dialog-note">
-                Сохраняется в связке ключей для {hostOf(url()) || "хоста"} и используется при синхронизации. GitHub: Settings → Developer settings → Personal access
-                tokens, доступ к содержимому репозитория.
+                {tr(
+                  `Saved in the keyring for ${hostOf(url()) || "host"} and used for syncing. GitHub: Settings → Developer settings → Personal access tokens, repository contents access.`,
+                  `Сохраняется в связке ключей для ${hostOf(url()) || "хоста"} и используется при синхронизации. GitHub: Settings → Developer settings → Personal access tokens, доступ к содержимому репозитория.`,
+                )}
               </p>
             </div>
           </Show>
@@ -196,10 +206,10 @@ export function GraphDialog(props: { mode: GraphDialogMode; onOpen: (path: strin
         <Show when={error()}>{(e) => <pre class="query-error">{e()}</pre>}</Show>
         <div class="dialog-actions">
           <button type="button" class="view-button" disabled={busy()} onClick={() => props.onClose()}>
-            Отмена
+            {tr("Cancel", "Отмена")}
           </button>
           <button class="view-button primary" type="submit" disabled={busy() || !ready()}>
-            {busy() ? (mode() === "new" ? "Создание…" : "Клонирование…") : mode() === "new" ? "Создать" : "Клонировать"}
+            {busy() ? (mode() === "new" ? tr("Creating…", "Создание…") : tr("Cloning…", "Клонирование…")) : mode() === "new" ? tr("Create", "Создать") : tr("Clone", "Клонировать")}
           </button>
         </div>
       </form>

@@ -4,19 +4,21 @@
 
 import { createSignal, For, Show } from "solid-js";
 import type { BlockView, ChangeView, TransformPreview } from "./api";
+import { tr } from "./i18n";
 import { shortcut } from "./platform";
 import { applyTransform, openPage, previewTransform } from "./state";
 
 export const isTransform = (content: string) => /^```transform(\s|$)/.test(content);
 
-const KIND_NAMES: Record<ChangeView["kind"], string> = {
-  edit: "изменение",
-  delete: "удаление",
-  add: "новый блок",
-  page: "свойство страницы",
-  create: "новая страница",
-  rename: "переименование",
-};
+const kindName = (kind: ChangeView["kind"]): string =>
+  ({
+    edit: tr("edit", "изменение"),
+    delete: tr("delete", "удаление"),
+    add: tr("new block", "новый блок"),
+    page: tr("page property", "свойство страницы"),
+    create: tr("new page", "новая страница"),
+    rename: tr("rename", "переименование"),
+  })[kind];
 
 /** The script: the fence's body. */
 const sourceOf = (content: string) => content.split("\n").slice(1).join("\n").replace(/\n?```\s*$/, "");
@@ -24,11 +26,11 @@ const sourceOf = (content: string) => content.split("\n").slice(1).join("\n").re
 export function TransformBlock(props: { block: BlockView; onEdit: () => void }) {
   const [preview, setPreview] = createSignal<TransformPreview | null>(null);
   const [busy, setBusy] = createSignal(false);
-  const [done, setDone] = createSignal<string | null>(null);
+  const [doneCount, setDoneCount] = createSignal<number | null>(null);
 
   const look = async () => {
     setBusy(true);
-    setDone(null);
+    setDoneCount(null);
     setPreview(await previewTransform(props.block.key));
     setBusy(false);
   };
@@ -40,34 +42,36 @@ export function TransformBlock(props: { block: BlockView; onEdit: () => void }) 
     setBusy(false);
     if (out) {
       setPreview(null);
-      setDone(`Применено изменений: ${p.changes.length}. ${shortcut("Z")} отменит всё сразу.`);
+      setDoneCount(p.changes.length);
     }
   };
 
   return (
     <div class="query transform" onClick={(e) => e.stopPropagation()}>
       <div class="query-head">
-        <span class="query-title editable" title="Нажмите, чтобы изменить скрипт" onClick={() => props.onEdit()}>
-          Трансформация
+        <span class="query-title editable" title={tr("Click to edit script", "Нажмите, чтобы изменить скрипт")} onClick={() => props.onEdit()}>
+          {tr("Transform", "Трансформация")}
         </span>
         <span class="spacer" />
         <Show when={preview()?.changes.length}>
           <button class="view-button primary" disabled={busy()} onClick={apply}>
-            Применить ({preview()!.changes.length})
+            {tr(`Apply (${preview()!.changes.length})`, `Применить (${preview()!.changes.length})`)}
           </button>
         </Show>
         <Show when={preview()}>
           <button class="view-button" disabled={busy()} onClick={() => setPreview(null)}>
-            Закрыть
+            {tr("Close", "Закрыть")}
           </button>
         </Show>
         <button class="view-button" classList={{ active: !preview() }} disabled={busy()} onClick={look}>
-          {preview() ? "Обновить" : "Предпросмотр"}
+          {preview() ? tr("Refresh", "Обновить") : tr("Preview", "Предпросмотр")}
         </button>
       </div>
       <pre class="transform-source">{sourceOf(props.block.content)}</pre>
-      <Show when={done()}>
-        <div class="transform-done">{done()}</div>
+      <Show when={doneCount() !== null}>
+        <div class="transform-done">
+          {tr(`Applied changes: ${doneCount()}. ${shortcut("Z")} undoes all at once.`, `Применено изменений: ${doneCount()}. ${shortcut("Z")} отменит всё сразу.`)}
+        </div>
       </Show>
       <Show when={preview()}>
         {(p) => (
@@ -79,7 +83,7 @@ export function TransformBlock(props: { block: BlockView; onEdit: () => void }) 
               <div class="transform-message">{p().message}</div>
             </Show>
             <Show when={!p().error && !p().changes.length}>
-              <div class="query-empty">Скрипт ничего не меняет.</div>
+              <div class="query-empty">{tr("The script makes no changes.", "Скрипт ничего не меняет.")}</div>
             </Show>
             <For each={p().changes}>{(c) => <Change change={c} />}</For>
           </div>
@@ -93,7 +97,7 @@ function Change(props: { change: ChangeView }) {
   return (
     <div class={`change change-${props.change.kind}`}>
       <div class="change-head">
-        <span class="change-kind">{KIND_NAMES[props.change.kind]}</span>
+        <span class="change-kind">{kindName(props.change.kind)}</span>
         <a class="ref" onClick={() => openPage(props.change.page)}>
           {props.change.page}
         </a>

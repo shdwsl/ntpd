@@ -10,7 +10,8 @@ import { clickLink, enhanceCode, Html } from "./html";
 import { render } from "./markdown";
 import { copyText } from "./Menu";
 import { Collection, type View } from "./Query";
-import { GUIDES, guide } from "./guides";
+import { GUIDES, guide, guides } from "./guides";
+import { tr } from "./i18n";
 import { exec, graphRoot, navigate, openPage, schema, version } from "./state";
 
 type Lang = "query" | "transform" | "view";
@@ -52,9 +53,9 @@ export function GuideScreen(props: { id?: string }) {
         when={props.id ? guide(props.id) : undefined}
         fallback={
           <>
-            <h1 class="title">Справка</h1>
+            <h1 class="title">{tr("Help", "Справка")}</h1>
             <ul class="page-list">
-              <For each={GUIDES}>
+              <For each={guides()}>
                 {(g) => (
                   <li>
                     <a onClick={() => openGuide(g.id)}>{g.title}</a>
@@ -69,11 +70,11 @@ export function GuideScreen(props: { id?: string }) {
         {(g) => (
           <>
             <div class="guide-crumbs">
-              <a onClick={() => openGuide()}>Справка</a>
+              <a onClick={() => openGuide()}>{tr("Help", "Справка")}</a>
             </div>
             <h1 class="title">{g().title}</h1>
             <For each={parts(g().md)}>
-              {(p) => ("text" in p ? <Html class="md guide-text" html={render(p.text)} onClick={clickLink} /> : p.lang === "view" ? <ViewExample name={p.name ?? "Представление"} source={p.source} /> : <Example lang={p.lang} source={p.source} view={p.view} />)}
+              {(p) => ("text" in p ? <Html class="md guide-text" html={render(p.text)} onClick={clickLink} /> : p.lang === "view" ? <ViewExample name={p.name ?? tr("View", "Представление")} source={p.source} /> : <Example lang={p.lang} source={p.source} view={p.view} />)}
             </For>
           </>
         )}
@@ -113,8 +114,12 @@ function ViewExample(props: { name: string; source: string }) {
         </Show>
       </div>
       <div class="guide-actions">
-        <button class="view-button" title={`Страница «${props.name}» с kind: view и этим кодом`} onClick={() => void create()}>
-          {exists() ? `Открыть «${props.name}»` : `Создать страницу «${props.name}»`}
+        <button
+          class="view-button"
+          title={tr(`Page "${props.name}" with kind: view and this code`, `Страница «${props.name}» с kind: view и этим кодом`)}
+          onClick={() => void create()}
+        >
+          {exists() ? tr(`Open "${props.name}"`, `Открыть «${props.name}»`) : tr(`Create page "${props.name}"`, `Создать страницу «${props.name}»`)}
         </button>
       </div>
     </div>
@@ -145,19 +150,23 @@ function Example(props: { lang: "query" | "transform"; source: string; view: Vie
       <div class="guide-actions">
         <Show when={props.lang === "query"}>
           <button class="view-button" classList={{ active: run() }} onClick={() => setRun(!run())}>
-            {run() ? "Скрыть результат" : "Выполнить"}
+            {run() ? tr("Hide result", "Скрыть результат") : tr("Run", "Выполнить")}
           </button>
         </Show>
         <button
           class="view-button"
-          title={props.lang === "query" ? "Блок-запрос: вставьте его в любую страницу" : "Блок-трансформация: вставьте его в страницу, затем «Предпросмотр»"}
+          title={
+            props.lang === "query"
+              ? tr("Query block: paste it into any page", "Блок-запрос: вставьте его в любую страницу")
+              : tr('Transform block: paste it into a page, then click "Preview"', "Блок-трансформация: вставьте его в страницу, затем «Предпросмотр»")
+          }
           onClick={() => void copy()}
         >
-          {copied() ? "Скопировано" : "Копировать"}
+          {copied() ? tr("Copied", "Скопировано") : tr("Copy", "Копировать")}
         </button>
       </div>
       <Show when={run()}>
-        <Collection title="Результат" result={result()?.result} custom={result()?.custom ?? null} source={props.source} view={view()} onView={(v) => setView(v)} />
+        <Collection title={tr("Result", "Результат")} result={result()?.result} custom={result()?.custom ?? null} source={props.source} view={view()} onView={(v) => setView(v)} />
       </Show>
     </div>
   );
@@ -165,6 +174,15 @@ function Example(props: { lang: "query" | "transform"; source: string; view: Vie
 
 const graphOpen = () => !!graphRoot();
 registerCommands([
-  { id: "help.open", context: "global", title: "Справка", enabled: graphOpen, run: () => openGuide() },
-  ...GUIDES.map((g) => ({ id: `help.${g.id}`, context: "global" as const, title: `Справка: ${g.title.toLowerCase()}`, enabled: graphOpen, run: () => openGuide(g.id) })),
+  { id: "help.open", context: "global", title: () => tr("Help", "Справка"), enabled: graphOpen, run: () => openGuide() },
+  ...GUIDES.map(({ id }) => ({
+    id: `help.${id}`,
+    context: "global" as const,
+    title: () => {
+      const t = guide(id)?.title ?? id;
+      return tr(`Help: ${t.toLowerCase()}`, `Справка: ${t.toLowerCase()}`);
+    },
+    enabled: graphOpen,
+    run: () => openGuide(id),
+  })),
 ]);

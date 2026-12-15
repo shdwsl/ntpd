@@ -3,6 +3,7 @@
 // operators, relative dates. The guide (guides.ts, «Справка: запросы») explains them in full.
 
 import { api } from "./api";
+import { tr } from "./i18n";
 import { schema } from "./state";
 
 export interface LuaSuggestion {
@@ -33,116 +34,117 @@ export function codeStart(before: string): number | null {
   return /(?:^|\n)```\s*(?:\n|$)/.test(before.slice(start)) ? null : start;
 }
 
-type Fn = [name: string, insert: string, caret: number, detail: string];
+type Fn = [name: string, insert: string, caret: number, en: string, ru: string];
+type Entry = [name: string, en: string, ru: string];
 
 const GLOBALS: Fn[] = [
-  ["objects", 'objects("")', 9, "объекты типа (с подтипами)"],
-  ["tasks", "tasks()", 7, "блоки-задачи (TODO, DOING…)"],
-  ["pages", "pages()", 7, "все страницы"],
-  ["blocks", "blocks()", 8, "все блоки"],
-  ["search", 'search("")', 8, "полнотекстовый поиск"],
-  ["from", "from()", 5, "начать с объекта: from(this)"],
-  ["page", 'page("")', 6, "страница по имени"],
-  ["current", "current", 7, "текущая страница (где стоит запрос)"],
-  ["this", "this", 4, "блок, где выполняется запрос"],
-  ["any", "any{ {  } }", 7, "ИЛИ для where"],
-  ["none", "none{ {  } }", 8, "НЕ для where"],
-  ["return", "return ", 7, "что показать"],
+  ["objects", 'objects("")', 9, "objects of type (with subtypes)", "объекты типа (с подтипами)"],
+  ["tasks", "tasks()", 7, "task blocks (TODO, DOING…)", "блоки-задачи (TODO, DOING…)"],
+  ["pages", "pages()", 7, "all pages", "все страницы"],
+  ["blocks", "blocks()", 8, "all blocks", "все блоки"],
+  ["search", 'search("")', 8, "full-text search", "полнотекстовый поиск"],
+  ["from", "from()", 5, "start from an object: from(this)", "начать с объекта: from(this)"],
+  ["page", 'page("")', 6, "page by name", "страница по имени"],
+  ["current", "current", 7, "current page (containing the query)", "текущая страница (где стоит запрос)"],
+  ["this", "this", 4, "block containing the query", "блок, где выполняется запрос"],
+  ["any", "any{ {  } }", 7, "OR for where", "ИЛИ для where"],
+  ["none", "none{ {  } }", 8, "NOT for where", "НЕ для where"],
+  ["return", "return ", 7, "what to display", "что показать"],
 ];
 
 const TRANSFORM: Fn[] = [
-  ["set", "set(, )", 4, "свойство (nil — убрать)"],
-  ["set_status", 'set_status(, "DONE")', 11, "маркер задачи"],
-  ["add_tag", 'add_tag(, "")', 8, "добавить тег"],
-  ["remove_tag", 'remove_tag(, "")', 11, "убрать тег"],
-  ["replace", 'replace(, "", "")', 8, "замена по тексту блока"],
-  ["set_content", "set_content(, )", 12, "текст блока целиком"],
-  ["content", "content()", 8, "текст блока"],
-  ["delete", "delete()", 7, "удалить блок"],
-  ["append", 'append("", "")', 8, "блок в конец страницы"],
-  ["insert_after", 'insert_after(, "")', 13, "блок после этого"],
-  ["create_page", 'create_page("")', 13, "новая страница"],
-  ["rename", 'rename(, "")', 7, "переименовать страницу"],
+  ["set", "set(, )", 4, "set property (nil removes)", "свойство (nil — убрать)"],
+  ["set_status", 'set_status(, "DONE")', 11, "task marker", "маркер задачи"],
+  ["add_tag", 'add_tag(, "")', 8, "add tag", "добавить тег"],
+  ["remove_tag", 'remove_tag(, "")', 11, "remove tag", "убрать тег"],
+  ["replace", 'replace(, "", "")', 8, "replace in block text", "замена по тексту блока"],
+  ["set_content", "set_content(, )", 12, "replace full block text", "текст блока целиком"],
+  ["content", "content()", 8, "block text", "текст блока"],
+  ["delete", "delete()", 7, "delete block", "удалить блок"],
+  ["append", 'append("", "")', 8, "append block to page", "блок в конец страницы"],
+  ["insert_after", 'insert_after(, "")', 13, "insert block after this one", "блок после этого"],
+  ["create_page", 'create_page("")', 13, "create new page", "новая страница"],
+  ["rename", 'rename(, "")', 7, "rename page", "переименовать страницу"],
 ];
 
 const METHODS: Fn[] = [
-  ["where", "where{  }", 7, "условия: { status = \"DOING\" }"],
-  ["sort", 'sort("")', 6, "по полю, \"-поле\" — по убыванию"],
-  ["limit", "limit()", 6, "первые N"],
-  ["filter", "filter(function(x) return  end)", 26, "своя функция-условие"],
-  ["map", "map(function(x) return  end)", 23, "преобразовать каждый"],
-  ["group", 'group("")', 7, "группы → канбан"],
-  ["count", "count()", 7, "число"],
-  ["first", "first()", 7, "первый объект"],
-  ["collect", "collect()", 9, "список объектов"],
-  ["each", "each(function(x)  end)", 17, "для каждого"],
-  ["sum", 'sum("")', 5, "сумма поля"],
-  ["avg", 'avg("")', 5, "среднее поля"],
-  ["min", 'min("")', 5, "минимум поля"],
-  ["max", 'max("")', 5, "максимум поля"],
-  ["children", "children()", 10, "вложенные блоки"],
-  ["parent", "parent()", 8, "родитель"],
-  ["refs", "refs()", 6, "на кого ссылаются"],
-  ["backlinks", "backlinks()", 11, "кто ссылается"],
-  ["linking", "linking()", 8, "оставить ссылающихся на объект"],
-  ["tasks", "tasks()", 7, "оставить только задачи"],
+  ["where", "where{  }", 7, 'conditions: { status = "DOING" }', 'условия: { status = "DOING" }'],
+  ["sort", 'sort("")', 6, 'by field, "-field" for descending', 'по полю, "-поле" — по убыванию'],
+  ["limit", "limit()", 6, "first N", "первые N"],
+  ["filter", "filter(function(x) return  end)", 26, "custom predicate function", "своя функция-условие"],
+  ["map", "map(function(x) return  end)", 23, "transform each item", "преобразовать каждый"],
+  ["group", 'group("")', 7, "groups → kanban", "группы → канбан"],
+  ["count", "count()", 7, "count", "число"],
+  ["first", "first()", 7, "first object", "первый объект"],
+  ["collect", "collect()", 9, "list of objects", "список объектов"],
+  ["each", "each(function(x)  end)", 17, "for each item", "для каждого"],
+  ["sum", 'sum("")', 5, "sum of field", "сумма поля"],
+  ["avg", 'avg("")', 5, "average of field", "среднее поля"],
+  ["min", 'min("")', 5, "minimum of field", "минимум поля"],
+  ["max", 'max("")', 5, "maximum of field", "максимум поля"],
+  ["children", "children()", 10, "nested blocks", "вложенные блоки"],
+  ["parent", "parent()", 8, "parent", "родитель"],
+  ["refs", "refs()", 6, "referenced targets", "на кого ссылаются"],
+  ["backlinks", "backlinks()", 11, "referencing blocks", "кто ссылается"],
+  ["linking", "linking()", 8, "keep items linking to object", "оставить ссылающихся на объект"],
+  ["tasks", "tasks()", 7, "keep only tasks", "оставить только задачи"],
 ];
 
-const OPS: [string, string][] = [
-  ["eq", "равно"],
-  ["ne", "не равно"],
-  ["gt", "больше"],
-  ["gte", "больше или равно"],
-  ["lt", "меньше"],
-  ["lte", "меньше или равно"],
-  ["any", "одно из { \"a\", \"b\" }"],
-  ["has", "список содержит"],
-  ["contains", "текст содержит (без регистра)"],
-  ["exists", "заполнено: true / false"],
-  ["after", "дата позже"],
-  ["before", "дата раньше"],
-  ["on", "дата в этот день"],
+const OPS: Entry[] = [
+  ["eq", "equals", "равно"],
+  ["ne", "not equals", "не равно"],
+  ["gt", "greater than", "больше"],
+  ["gte", "greater than or equal", "больше или равно"],
+  ["lt", "less than", "меньше"],
+  ["lte", "less than or equal", "меньше или равно"],
+  ["any", 'one of { "a", "b" }', 'одно из { "a", "b" }'],
+  ["has", "list contains", "список содержит"],
+  ["contains", "text contains (case-insensitive)", "текст содержит (без регистра)"],
+  ["exists", "is set: true / false", "заполнено: true / false"],
+  ["after", "date after", "дата позже"],
+  ["before", "date before", "дата раньше"],
+  ["on", "date on this day", "дата в этот день"],
 ];
 const DATE_OPS = new Set(["after", "before", "on"]);
 
 /** Fields every object has (besides its properties). */
-const FIELDS: [string, string][] = [
-  ["name", "название (первая строка блока)"],
-  ["page", "страница"],
-  ["status", "маркер задачи: TODO, DOING…"],
-  ["category", "todo / active / done / canceled"],
-  ["tags", "теги"],
-  ["type", "тип (с подтипами)"],
-  ["types", "типы"],
-  ["kind", "page / block"],
-  ["content", "текст блока"],
-  ["journal", "страница — журнал"],
-  ["id", "id блока (^id)"],
+const FIELDS: Entry[] = [
+  ["name", "title (first line of block)", "название (первая строка блока)"],
+  ["page", "page", "страница"],
+  ["status", "task marker: TODO, DOING…", "маркер задачи: TODO, DOING…"],
+  ["category", "todo / active / done / canceled", "todo / active / done / canceled"],
+  ["tags", "tags", "теги"],
+  ["type", "type (with subtypes)", "тип (с подтипами)"],
+  ["types", "types", "типы"],
+  ["kind", "page / block", "page / block"],
+  ["content", "block text", "текст блока"],
+  ["journal", "is journal page", "страница — журнал"],
+  ["id", "block id (^id)", "id блока (^id)"],
 ];
 
-const DATES: [string, string][] = [
-  ["today", "сегодня"],
-  ["yesterday", "вчера"],
-  ["tomorrow", "завтра"],
-  ["-7d", "неделю назад"],
-  ["+7d", "через неделю"],
-  ["-1m", "месяц назад"],
-  ["start_of_week", "начало недели"],
-  ["start_of_month", "начало месяца"],
-  ["start_of_year", "начало года"],
+const DATES: Entry[] = [
+  ["today", "today", "сегодня"],
+  ["yesterday", "yesterday", "вчера"],
+  ["tomorrow", "tomorrow", "завтра"],
+  ["-7d", "a week ago", "неделю назад"],
+  ["+7d", "in a week", "через неделю"],
+  ["-1m", "a month ago", "месяц назад"],
+  ["start_of_week", "start of week", "начало недели"],
+  ["start_of_month", "start of month", "начало месяца"],
+  ["start_of_year", "start of year", "начало года"],
 ];
 
 const starts = (label: string, q: string) => label.toLowerCase().startsWith(q.toLowerCase());
 const includes = (label: string, q: string) => label.toLowerCase().includes(q.toLowerCase());
 
 const fns = (list: Fn[], q: string): LuaSuggestion[] =>
-  list.filter(([n]) => starts(n, q) && n !== q).map(([label, insert, caret, detail]) => ({ label, insert, caret, detail }));
+  list.filter(([n]) => starts(n, q) && n !== q).map(([label, insert, caret, en, ru]) => ({ label, insert, caret, detail: tr(en, ru) }));
 
 /** Fields and property keys matching `q`. */
 async function keys(q: string): Promise<LuaSuggestion[]> {
   const own = FIELDS.filter(([k]) => starts(k, q));
   const props = (await api.propertyKeys(q, 16)).filter((k) => !FIELDS.some(([f]) => f === k));
-  return [...own.map(([label, detail]) => ({ label, detail, insert: label })), ...props.map((label) => ({ label, insert: label }))].filter((s) => s.label !== q);
+  return [...own.map(([label, en, ru]) => ({ label, detail: tr(en, ru), insert: label })), ...props.map((label) => ({ label, insert: label }))].filter((s) => s.label !== q);
 }
 
 async function values(key: string, q: string): Promise<LuaSuggestion[]> {
@@ -210,7 +212,7 @@ export async function luaComplete(before: string, transform = false): Promise<Lu
       // A value in `where`: `key = "…"` or `key = { op = "…" }`.
       const op = /([\p{L}\p{N}_.-]+)\s*=\s*\{[^{}]*?\b(\w+)\s*=\s*$/u.exec(head);
       const eq = op ? null : /([\p{L}\p{N}_.-]+)\s*=\s*$/u.exec(head);
-      if (op && DATE_OPS.has(op[2])) items = DATES.filter(([d]) => starts(d, q) && d !== q).map(([label, detail]) => ({ label, detail, insert: label }));
+      if (op && DATE_OPS.has(op[2])) items = DATES.filter(([d]) => starts(d, q) && d !== q).map(([label, en, ru]) => ({ label, detail: tr(en, ru), insert: label }));
       else if (op || eq) items = await values(op ? op[1] : eq![1], q);
     }
     return items.length ? { start: at(q), items: items.slice(0, 12).map((s) => ({ ...s, quote: str[1] })), eager: true } : null;
@@ -241,7 +243,7 @@ export async function luaComplete(before: string, transform = false): Promise<Lu
     const op = /([\p{L}\p{N}_.-]+|\])\s*=\s*$/u.exec(head);
     if (op && OPS.some(([o]) => o === op[1])) return null; // a list of values: `any = { … }`
     if (op) {
-      const items = OPS.filter(([o]) => starts(o, q) && o !== q).map(([label, detail]) => ({ label, detail, insert: `${label} = ` }));
+      const items = OPS.filter(([o]) => starts(o, q) && o !== q).map(([label, en, ru]) => ({ label, detail: tr(en, ru), insert: `${label} = ` }));
       return items.length ? { start: at(q), items, eager: !!q } : null;
     }
     const items = (await keys(q)).map((s) => ({ ...s, insert: /^[\p{L}_][\p{L}\p{N}_]*$/u.test(s.label) ? `${s.label} = ` : `["${s.label}"] = ` }));

@@ -11,6 +11,7 @@ import { ContextMenu, menuOpen } from "./Menu";
 import { MermaidViewer, mermaidViewerOpen } from "./MermaidViewer";
 import { GraphDialog, type GraphDialogMode, GraphMenu, graphName } from "./Graphs";
 import { chordOf, type Command, type Context, dispatch, registerCommands, screenContexts, setKeymapLayers } from "./commands";
+import { lang, setLang, toggleLang, tr } from "./i18n";
 import { resetNormalMode, visual } from "./keys";
 import { Palette } from "./Palette";
 import { asking, loadPlugins, setAsking } from "./plugins";
@@ -163,7 +164,7 @@ export default function App() {
       if (info) void loadGitStatus();
       void loadKeymap();
       if (info) void loadPlugins();
-      if (info?.warnings.length) setError(`Предупреждения при загрузке:\n${info.warnings.join("\n")}`);
+      if (info?.warnings.length) setError(`${tr("Warnings while loading", "Предупреждения при загрузке")}:\n${info.warnings.join("\n")}`);
       navigate({ kind: "journals" });
       refresh();
     } catch (e) {
@@ -173,7 +174,7 @@ export default function App() {
     }
   };
   const pickGraph = async () => {
-    const dir = await open({ directory: true, title: "Папка графа" });
+    const dir = await open({ directory: true, title: tr("Graph folder", "Папка графа") });
     if (typeof dir === "string") await openGraph(dir);
   };
 
@@ -182,7 +183,12 @@ export default function App() {
     const unlisten = listen<{ conflicts: string[] }>("graph-changed", (e) => {
       refresh();
       if (e.payload.conflicts.length)
-        setError(`Изменены на диске, пока здесь были несохранённые правки (оставлены правки): ${e.payload.conflicts.join(", ")}`);
+        setError(
+          tr(
+            `Changed on disk while unsaved edits were present (kept local edits): ${e.payload.conflicts.join(", ")}`,
+            `Изменены на диске, пока здесь были несохранённые правки (оставлены правки): ${e.payload.conflicts.join(", ")}`,
+          ),
+        );
     });
     onCleanup(() => void unlisten.then((f) => f()));
     const unlistenSync = listen<SyncEvent>("git-sync", (e) => {
@@ -217,9 +223,9 @@ export default function App() {
           void saveImagePaths(p.paths).then(
             (saved) => {
               if (saved.length) void insertAssets(saved, x, y);
-              else if (p.paths.length) setNotice("Поддерживаются только изображения (PNG, JPG, GIF, WebP, SVG)", 2500);
+              else if (p.paths.length) setNotice(tr("Only images are supported (PNG, JPG, GIF, WebP, SVG)", "Поддерживаются только изображения (PNG, JPG, GIF, WebP, SVG)"), 2500);
             },
-            (err) => setError(`Не удалось вставить изображение: ${err}`),
+            (err) => setError(tr(`Failed to insert image: ${err}`, `Не удалось вставить изображение: ${err}`)),
           );
         }
       });
@@ -254,7 +260,7 @@ export default function App() {
       if (files.length) {
         void saveImageBlobs(files).then(
           (saved) => void insertAssets(saved, e.clientX, e.clientY),
-          (err) => setError(`Не удалось вставить изображение: ${err}`),
+          (err) => setError(tr(`Failed to insert image: ${err}`, `Не удалось вставить изображение: ${err}`)),
         );
         return;
       }
@@ -264,7 +270,7 @@ export default function App() {
           (saved) => {
             if (saved.length) void insertAssets(saved, e.clientX, e.clientY);
           },
-          (err) => setError(`Не удалось вставить изображение: ${err}`),
+          (err) => setError(tr(`Failed to insert image: ${err}`, `Не удалось вставить изображение: ${err}`)),
         );
       }
     };
@@ -286,19 +292,19 @@ export default function App() {
         e.preventDefault();
         void saveImageBlobs(clip.files).then(
           (saved) => void insertAssets(saved),
-          (err) => setError(`Не удалось вставить изображение: ${err}`),
+          (err) => setError(tr(`Failed to insert image: ${err}`, `Не удалось вставить изображение: ${err}`)),
         );
       } else if (clip.paths.length) {
         e.preventDefault();
         void saveImagePaths(clip.paths).then(
           (saved) => saved.length && void insertAssets(saved),
-          (err) => setError(`Не удалось вставить изображение: ${err}`),
+          (err) => setError(tr(`Failed to insert image: ${err}`, `Не удалось вставить изображение: ${err}`)),
         );
       } else if (clip.tryNative) {
         e.preventDefault();
         void api.saveClipboardImages().then(
           (saved) => saved.length && void insertAssets(saved),
-          (err) => setError(`Не удалось вставить изображение: ${err}`),
+          (err) => setError(tr(`Failed to insert image: ${err}`, `Не удалось вставить изображение: ${err}`)),
         );
       }
     };
@@ -328,12 +334,15 @@ export default function App() {
   };
   const syncTitle = () =>
     ({
-      running: "Синхронизация…",
-      error: `Ошибка синхронизации: ${syncError()?.startsWith("auth:") ? "нужен доступ (нажмите, чтобы открыть настройки)" : syncError()}`,
-      off: "Граф не в git",
-      conflict: "Есть конфликты слияния — нажмите, чтобы разрешить",
-      pending: "Есть незакоммиченные или неотправленные изменения — нажмите, чтобы синхронизировать",
-      ok: "Всё синхронизировано — нажмите, чтобы синхронизировать сейчас",
+      running: tr("Syncing…", "Синхронизация…"),
+      error: tr(
+        `Sync error: ${syncError()?.startsWith("auth:") ? "authentication required (click to open settings)" : syncError()}`,
+        `Ошибка синхронизации: ${syncError()?.startsWith("auth:") ? "нужен доступ (нажмите, чтобы открыть настройки)" : syncError()}`,
+      ),
+      off: tr("Graph is not a git repository", "Граф не в git"),
+      conflict: tr("Merge conflicts present — click to resolve", "Есть конфликты слияния — нажмите, чтобы разрешить"),
+      pending: tr("Uncommitted or unpushed changes — click to sync", "Есть незакоммиченные или неотправленные изменения — нажмите, чтобы синхронизировать"),
+      ok: tr("Everything synced — click to sync now", "Всё синхронизировано — нажмите, чтобы синхронизировать сейчас"),
     })[syncState()];
 
   const triggerHeaderSync = async () => {
@@ -344,7 +353,7 @@ export default function App() {
       return;
     }
     const report = await syncNow();
-    if (report) setNotice(`Синхронизация: ${describeSync(report)}`, 2500);
+    if (report) setNotice(`${tr("Sync", "Синхронизация")}: ${describeSync(report)}`, 2500);
   };
 
   /** Where keys go, the most specific first (commands.ts). A block being edited runs its own
@@ -358,33 +367,39 @@ export default function App() {
     registerCommands(
       (
         [
-          { id: "search.open", title: "Поиск", run: () => setSearching(true) },
-          { id: "palette.open", title: "Команды", hidden: true, run: () => setPalette({ contexts: contexts(), editing: editing() }) },
-          { id: "nav.back", title: "Назад", run: back },
-          { id: "nav.forward", title: "Вперёд", run: forward },
-          { id: "keymap.reload", title: "Перечитать раскладку клавиш", run: () => void loadKeymap() },
-          { id: "graph.save", title: "Сохранить (и синхронизировать, если она автоматическая)", enabled: () => !!graph(), run: () => void saveNow() },
+          { id: "search.open", title: () => tr("Search", "Поиск"), run: () => setSearching(true) },
+          { id: "palette.open", title: () => tr("Commands", "Команды"), hidden: true, run: () => setPalette({ contexts: contexts(), editing: editing() }) },
+          { id: "nav.back", title: () => tr("Back", "Назад"), run: back },
+          { id: "nav.forward", title: () => tr("Forward", "Вперёд"), run: forward },
+          { id: "keymap.reload", title: () => tr("Reload keymap", "Перечитать раскладку клавиш"), run: () => void loadKeymap() },
+          { id: "graph.save", title: () => tr("Save (and sync if automatic)", "Сохранить (и синхронизировать, если она автоматическая)"), enabled: () => !!graph(), run: () => void saveNow() },
           {
             id: "assets.prune",
-            title: "Очистить неиспользуемые файлы в assets/",
+            title: () => tr("Prune unused files in assets/", "Очистить неиспользуемые файлы в assets/"),
             enabled: () => !!graph(),
             run: async () => {
               try {
                 const unused = await api.unusedAssets();
-                if (!unused.length) return setNotice("Неиспользуемых файлов в assets/ нет", 2500);
+                if (!unused.length) return setNotice(tr("No unused files in assets/", "Неиспользуемых файлов в assets/ нет"), 2500);
                 const bytes = unused.reduce((a, x) => a + x.bytes, 0);
-                const size = bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} КБ` : `${(bytes / (1024 * 1024)).toFixed(2)} МБ`;
+                const size =
+                  bytes < 1024 * 1024
+                    ? `${(bytes / 1024).toFixed(1)} ${tr("KB", "КБ")}`
+                    : `${(bytes / (1024 * 1024)).toFixed(2)} ${tr("MB", "МБ")}`;
                 const n = await api.deleteAssets(unused.map((x) => x.path));
-                setNotice(`Удалено неиспользуемых файлов: ${n} (${size})`, 3000);
+                setNotice(tr(`Deleted unused files: ${n} (${size})`, `Удалено неиспользуемых файлов: ${n} (${size})`), 3000);
                 void loadGitStatus();
               } catch (e) {
-                setError(`Не удалось очистить assets/: ${e}`);
+                setError(tr(`Failed to prune assets/: ${e}`, `Не удалось очистить assets/: ${e}`));
               }
             },
           },
-          { id: "plugins.manage", title: "Плагины графа…", enabled: () => !!graph(), run: () => setManaging(true) },
-          { id: "window.always_on_top", title: "Закрепить окно поверх всех (Always on Top)", run: () => void toggleAlwaysOnTop() },
-          { id: "window.ref_mode", title: "Режим референсов (скрыть панели)", run: () => setRefMode((v) => !v) },
+          { id: "plugins.manage", title: () => tr("Graph plugins…", "Плагины графа…"), enabled: () => !!graph(), run: () => setManaging(true) },
+          { id: "window.always_on_top", title: () => tr("Pin window on top (Always on Top)", "Закрепить окно поверх всех (Always on Top)"), run: () => void toggleAlwaysOnTop() },
+          { id: "window.ref_mode", title: () => tr("Reference mode (hide panels)", "Режим референсов (скрыть панели)"), run: () => setRefMode((v) => !v) },
+          { id: "lang.toggle", title: () => tr("Switch language (English / Русский)", "Переключить язык (Русский / English)"), run: toggleLang },
+          { id: "lang.en", title: () => tr("Language: English", "Язык: English"), run: () => setLang("en") },
+          { id: "lang.ru", title: () => tr("Language: Русский", "Язык: Русский"), run: () => setLang("ru") },
         ] satisfies Omit<Command, "context">[]
       ).map((c) => ({ ...c, context: "global" as const })),
     ),
@@ -444,7 +459,7 @@ export default function App() {
     <MermaidViewer />
     <Show when={fileDragging()}>
       <div class="file-drop-overlay" aria-hidden="true">
-        <div class="file-drop-badge">Отпустите, чтобы вставить изображение</div>
+        <div class="file-drop-badge">{tr("Drop to insert image", "Отпустите, чтобы вставить изображение")}</div>
       </div>
     </Show>
     <Show when={graphDialog()}>{(m) => <GraphDialog mode={m()} onOpen={(p) => void openGraph(p)} onClose={() => setGraphDialog(null)} />}</Show>
@@ -454,12 +469,15 @@ export default function App() {
         <div class="welcome">
           <Show when={!loading()}>
             <h1>ntpd</h1>
-            <p>Граф — это папка с markdown-файлами (обычно git-репозиторий).</p>
+            <p>{tr("A graph is a folder with Markdown files (usually a git repository).", "Граф — это папка с markdown-файлами (обычно git-репозиторий).")}</p>
             <div class="welcome-actions">
-              <button onClick={() => setGraphDialog("new")}>Новый граф</button>
-              <button onClick={() => setGraphDialog("clone")}>Клонировать репозиторий</button>
-              <button onClick={() => void pickGraph()}>Открыть папку</button>
+              <button onClick={() => setGraphDialog("new")}>{tr("New graph", "Новый граф")}</button>
+              <button onClick={() => setGraphDialog("clone")}>{tr("Clone repository", "Клонировать репозиторий")}</button>
+              <button onClick={() => void pickGraph()}>{tr("Open folder", "Открыть папку")}</button>
             </div>
+            <button class="text-button" style={{ "margin-top": "12px" }} onClick={toggleLang}>
+              {lang() === "ru" ? "Language: Русский → English" : "Language: English → Русский"}
+            </button>
           </Show>
           <Show when={error()}>
             <pre class="error">{error()}</pre>
@@ -471,7 +489,7 @@ export default function App() {
         <div class="app" classList={{ "sidebar-closed": !leftOpen() || refMode(), "right-open": rightOpen() && !refMode(), "ref-mode": refMode() }}>
           <div class="drawer-backdrop" onClick={() => (setLeftOpen(false), setRightOpen(false))} />
           <nav class="sidebar">
-            <div class="graph-name" title={`${g().root}\nДругие графы`} onClick={() => setGraphMenu(!graphMenu())}>
+            <div class="graph-name" title={`${g().root}\n${tr("Other graphs", "Другие графы")}`} onClick={() => setGraphMenu(!graphMenu())}>
               <span class="graph-avatar">{graphName(g().root).slice(0, 1).toUpperCase()}</span>
               <span class="graph-title">{graphName(g().root)}</span>
               <IconFolder />
@@ -488,35 +506,35 @@ export default function App() {
             </Show>
             <a class="nav-item" classList={{ active: route().kind === "journals" }} onClick={() => navigate({ kind: "journals" })}>
               <IconCalendar />
-              Журналы
+              {tr("Journals", "Журналы")}
             </a>
             <a class="nav-item" classList={{ active: route().kind === "pages" }} onClick={() => navigate({ kind: "pages" })}>
               <IconPages />
-              Все страницы
+              {tr("All pages", "Все страницы")}
             </a>
             <a class="nav-item" classList={{ active: route().kind === "boards" || route().kind === "board" }} onClick={() => navigate({ kind: "boards" })}>
               <IconBoard />
-              Доски
+              {tr("Boards", "Доски")}
             </a>
             <a class="nav-item" classList={{ active: route().kind === "git" }} onClick={() => navigate({ kind: "git" })}>
               <IconGit />
-              Синхронизация
+              {tr("Sync", "Синхронизация")}
               <Show when={gitStatus()?.conflicts.length}>
                 <span class="nav-badge">{gitStatus()!.conflicts.length}</span>
               </Show>
             </a>
             <a class="nav-item" classList={{ active: route().kind === "guide" }} onClick={() => navigate({ kind: "guide" })}>
               <IconHelp />
-              Справка
+              {tr("Guide", "Справка")}
             </a>
             <Show when={matchMedia("(pointer: coarse)").matches}>
               <a class="nav-item" onClick={() => (narrow() && setLeftOpen(false), openGestures())}>
                 <IconHand />
-                Жесты
+                {tr("Gestures", "Жесты")}
               </a>
             </Show>
             <Show when={recent().length > 0}>
-              <div class="nav-header">Недавние</div>
+              <div class="nav-header">{tr("Recent", "Недавние")}</div>
               <For each={recent()}>
                 {(name) => (
                   <a
@@ -529,13 +547,22 @@ export default function App() {
                 )}
               </For>
             </Show>
+            <div class="sidebar-lang" style={{ "margin-top": "auto", "padding-top": "8px" }}>
+              <button
+                class="text-button"
+                title={tr("Switch interface language", "Переключить язык интерфейса")}
+                onClick={toggleLang}
+              >
+                {lang() === "ru" ? "Язык: RU" : "Lang: EN"}
+              </button>
+            </div>
           </nav>
           <div class="main-col">
             <header class="header">
-              <button class="icon-button" title="Левая панель (t l)" onClick={() => setLeftOpen(!leftOpen())}>
+              <button class="icon-button" title={tr("Left sidebar (t l)", "Левая панель (t l)")} onClick={() => setLeftOpen(!leftOpen())}>
                 <IconSidebar />
               </button>
-              <button class="icon-button" title={`Поиск (${shortcut("K")})`} onClick={() => setSearching(true)}>
+              <button class="icon-button" title={`${tr("Search", "Поиск")} (${shortcut("K")})`} onClick={() => setSearching(true)}>
                 <IconSearch />
               </button>
               <span class="spacer" />
@@ -549,10 +576,10 @@ export default function App() {
                   <IconSync />
                 </button>
               </Show>
-              <button class="icon-button" title={`Назад (${isMac ? "⌘[" : "Alt+←"})`} onClick={back}>
+              <button class="icon-button" title={`${tr("Back", "Назад")} (${isMac ? "⌘[" : "Alt+←"})`} onClick={back}>
                 <IconBack />
               </button>
-              <button class="icon-button" title="Правая панель (t r)" onClick={() => setRightOpen(!rightOpen())}>
+              <button class="icon-button" title={tr("Right sidebar (t r)", "Правая панель (t r)")} onClick={() => setRightOpen(!rightOpen())}>
                 <IconSidebarRight />
               </button>
             </header>

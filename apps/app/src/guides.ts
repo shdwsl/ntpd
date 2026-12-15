@@ -1,6 +1,8 @@
-// Built-in guides («Справка»): what isn't seen from the UI alone, shipped with the app, not in the
+// Built-in guides (Help / «Справка»): what isn't seen from the UI alone, shipped with the app, not in the
 // graph. Markdown; a ```query fence is a live example (Guide.tsx runs it on the graph). Add a
-// guide here and it is in the list, the palette and the left panel's «Справка».
+// guide here and it is in the list, the palette and the left panel's Help section.
+
+import { lang } from "./i18n";
 
 export interface Guide {
   id: string;
@@ -9,7 +11,7 @@ export interface Guide {
   md: string;
 }
 
-const QUERIES = `
+const QUERIES_RU = `
 Запрос — блок \`\` \`\`\`query \`\` с кодом на Lua. Он собирает страницы и блоки графа и показывает их таблицей,
 списком, канбаном или галереей. Создать: \`/Запрос\` в блоке. Результат пересчитывается при каждом
 изменении графа. Клик по «Запрос» над результатом открывает код.
@@ -325,7 +327,7 @@ end
 показывается вместо результата.
 `;
 
-const VIEWS = `
+const VIEWS_RU = `
 Как объекты и результаты запросов выглядят на экране. Три уровня: **авто** — таблица, список,
 канбан, галерея из схемы, ничего настраивать не надо; **карточка типа** — какие свойства где, без
 кода; **своё представление** — страница с кодом на Lua, которая рисует карточку или весь результат.
@@ -460,7 +462,7 @@ end
 карточка, страница с тем же именем важнее.
 `;
 
-const TYPES = `
+const TYPES_RU = `
 Любой тег — уже тип: у блока с \`#Book\` тип \`Book\`, даже если о нём больше ничего не сказано. Чтобы у
 типа были свои поля, иконка, статусы, предки, его **объявляют** — страница с тем же именем и \`kind: type\`
 во frontmatter. Всё это — обычный YAML в начале файла страницы, его можно писать руками.
@@ -623,10 +625,637 @@ properties:
 после каждого изменения страницы, перезапуск не нужен.
 `;
 
-export const GUIDES: Guide[] = [
-  { id: "types", title: "Типы и свойства", summary: "Frontmatter, kind, страницы типов и свойств, наследование через extends, статусы", md: TYPES },
-  { id: "queries", title: "Запросы", summary: "Блоки ```query: источники, where, даты, сортировка, группы, трансформации", md: QUERIES },
-  { id: "views", title: "Представления", summary: "Карточки типов, переключатель видов, свои виды на Lua: элементы, обработчики, CSS", md: VIEWS },
+const QUERIES_EN = `
+A query is a \`\` \`\`\`query \`\` block containing Lua code. It collects pages and blocks from the graph and
+displays them as a table, list, kanban board, or gallery. Create one with \`/Query\` in a block.
+Results recalculate whenever the graph changes. Click "Query" above the result to open the code.
+
+The examples below are live: "Run" shows what they return on your graph, and "Copy" copies a block
+you can paste into any page.
+
+## Code suggestions
+
+Inside \`\` \`\`\`query \`\`, the editor suggests functions (\`obj\` → \`objects("")\`), methods after \`:\`,
+types inside \`objects("…")\`, keys in \`where{ … }\` and \`sort("…")\`, property values and statuses in
+quotes, operators (\`{ gte = … }\`), and dates (\`today\`, \`-7d\`). Use ↑↓ to choose, Tab or Enter to
+insert, and Esc to close.
+
+## Sources
+
+| Function | Returns |
+|---|---|
+| \`tasks()\` | blocks with a task marker: TODO, DOING, DONE… |
+| \`objects("Book")\` | objects of a type, including subtypes; \`objects("Book", { exact = true })\` excludes subtypes |
+| \`pages()\` / \`blocks()\` | all pages / all blocks |
+| \`search("text")\` | full-text search |
+| \`page("Name")\` | a single page |
+| \`from(x)\` | start from an object or list: \`from(this)\`, \`from(page("Orwell"))\` |
+| \`current\` | the current page containing the query (not available in Help) |
+| \`this\` | the block containing the query (not available in Help) |
+
+For a simple single-expression query, you can omit \`return\`:
+\`tasks():where{ category = "active" }\` works the same as with \`return\`. If the script has multiple
+statements with \`local\` or loops, \`return\` is required.
+
+\`\`\`query
+return tasks():where{ category = "active" }
+\`\`\`
+
+## Object fields
+
+Every object has \`name\` (title; for a block, its first line without the marker), \`page\`, \`tags\`,
+\`types\`, and \`kind\` (\`page\` or \`block\`). Blocks also have \`content\` (full text) and \`id\`; tasks
+have \`status\` (marker: \`TODO\`, \`DOING\`…) and \`category\` (\`todo\`, \`active\`, \`done\`, \`canceled\` —
+independent of status names). Pages have \`journal\`. Plus all properties: \`priority:: high\` on a
+block or \`rating: 5\` in page frontmatter are accessible as \`priority\` and \`rating\`.
+
+## Filtering: where
+
+Keys in the same table are combined with AND. A plain value checks equality (case-insensitive); a
+table specifies operators.
+
+\`\`\`query
+return tasks():where{ category = "todo", priority = "high" }
+\`\`\`
+
+| Operator | Condition |
+|---|---|
+| \`eq\`, \`ne\` | equals, not equals |
+| \`gt\`, \`gte\`, \`lt\`, \`lte\` | greater / less than (numbers, dates, text) |
+| \`any = { "a", "b" }\` | matches any of the values |
+| \`has = "x"\` | list contains (tags, comma-separated values) |
+| \`contains = "x"\` | text contains |
+| \`exists = true\` | is set (\`false\` — empty) |
+| \`after\`, \`before\`, \`on\` | dates |
+
+\`\`\`query
+return blocks():where{ content = { contains = "http" } }:limit(20)
+\`\`\`
+
+Tags: \`where{ tags = { has = "idea" } }\`.
+
+The special key \`type\` matches a type and its subtypes: \`where{ type = "Book" }\`.
+
+**Reference properties.** Comparisons in \`where\` automatically strip \`[[…]]\` and \`#\`, and also
+accept a page object directly — so \`project:: [[Project]]\`, \`project:: #Project\`, and
+\`project:: Project\` all match \`where{ project = "Project" }\` and \`where{ project = current }\`.
+
+**Linked page fields** (up to three hops) can be checked with a nested table:
+\`where{ author = { country = "UK" } }\` or \`where{ author = { country = { ne = "US" } } }\`.
+You can also write this as a dotted path \`["author.country"] = "UK"\` (brackets and quotes are
+required by Lua syntax; this is useful if the linked page has a field named like an operator such
+as \`on\` or \`any\`).
+
+**OR and NOT:**
+
+\`\`\`query
+return tasks()
+  :where(any{ { status = "DOING" }, { priority = "high" } })
+  :where(none{ { category = "done" } })
+\`\`\`
+
+## Dates
+
+Values are \`2026-10-30\` or \`[[2026-10-30]]\` (the format inserted by \`/Deadline\` and \`/Scheduled\`),
+compared by day. Relative dates: \`today\`, \`yesterday\`, \`tomorrow\`, \`-7d\`, \`+2w\`, \`-1m\`, \`+1y\`,
+\`start_of_week\`, \`start_of_month\`, \`start_of_year\`.
+
+\`\`\`query
+return tasks():where{ category = "todo", deadline = { before = "+7d" } }:sort("deadline")
+\`\`\`
+
+## Sorting and limits
+
+\`:sort("field")\`, \`"-field"\` for descending; multiple fields are supported: \`:sort("page", "-name")\`.
+\`:limit(10)\` keeps the first ten items.
+
+\`\`\`query
+return pages():where{ journal = true }:sort("-name"):limit(7)
+\`\`\`
+
+## Grouping and kanban
+
+\`:group("field")\` produces kanban columns; dragging a card into another column updates its status
+or property.
+
+\`\`\`query
+return tasks():where{ category = { ne = "canceled" } }:group("status")
+\`\`\`
+
+## Graph traversal
+
+\`:children()\` — nested blocks, \`:parent()\` — parents, \`:refs()\` — referenced targets,
+\`:backlinks()\` — referencing blocks. Each object appears once in the result. The same methods can
+be called directly on a page or block: \`page("Name"):backlinks()\`, \`this:parent():children()\`.
+
+\`:linking(x)\` keeps only objects linking to \`x\` (a page, block, or page name); for pages, it checks
+links in both frontmatter and blocks. \`:tasks()\` keeps only task blocks.
+
+\`\`\`query
+return tasks():where{ category = "active" }:parent()
+\`\`\`
+
+## Querying the current page (\`current\` and \`this\`)
+
+Inside a page, \`current\` is the page itself (with all its frontmatter fields, e.g. \`current.project\`),
+and \`this\` is the query block. They are not available in Help, so paste the examples below into a
+page as a \`\` \`\`\`query \`\` block.
+
+Tasks written on the current page:
+
+\`\`\`lua
+tasks():where{ page = current }
+\`\`\`
+
+Tasks with \`project:: [[Project]]\` (also works for \`#Project\` or plain \`Project\`):
+
+\`\`\`lua
+tasks():where{ project = current }
+\`\`\`
+
+All tasks in the graph that reference the current page (via \`[[…]]\`, \`#…\`, or any property):
+
+\`\`\`lua
+tasks():linking(current)
+-- or equivalently: current:backlinks():tasks()
+\`\`\`
+
+Objects of type \`Ticket\` belonging to the current project (works for both pages with \`project:\` in
+frontmatter and blocks):
+
+\`\`\`lua
+objects("Ticket"):where{ project = current }
+-- or via any link to the project (including mentions in page text):
+objects("Ticket"):linking(current)
+\`\`\`
+
+All sibling tickets of the same project from inside a ticket page (when the current ticket has
+\`project\` in frontmatter):
+
+\`\`\`lua
+current.project and objects("Ticket"):where{
+  project = current.project,
+  name = { ne = current },
+} or {}
+\`\`\`
+
+Combine tasks on the page itself and tasks linked via \`project::\`:
+
+\`\`\`lua
+tasks():where(any{
+  { page = current },
+  { project = current },
+})
+\`\`\`
+
+## Custom logic: filter and map
+
+\`where\`, \`sort\`, and \`limit\` are declarative. For anything else, pass a Lua function:
+
+\`\`\`query
+return blocks():filter(function(b) return #b.name > 120 end)
+\`\`\`
+
+\`:map(f)\` produces a list of values returned by the function, rendered as lines:
+
+\`\`\`query
+return tasks():where{ category = "todo" }:limit(10)
+  :map(function(t) return t.page .. " — " .. t.name end)
+\`\`\`
+
+\`:each(f)\` runs a function for every item (useful in transforms), \`:first()\` returns the first
+object, \`:collect()\` returns a list; \`for b in query do … end\` iterates over results.
+
+## Numbers and text
+
+\`:count()\`, \`:sum("field")\`, \`:avg\`, \`:min\`, and \`:max\` return a number. If a query returns a
+string, it is displayed as is:
+
+\`\`\`query
+local done = tasks():where{ category = "done" }:count()
+local all = tasks():count()
+return string.format("Done %d of %d", done, all)
+\`\`\`
+
+## Result views
+
+The view switcher above the result writes the view into the block: \`\` \`\`\`query view=kanban \`\`
+(\`table\`, \`list\`, \`kanban\`, \`gallery\`). Without it: grouped results → kanban, objects with
+properties → table, otherwise list. Filters, sorting, and table columns set in the result header
+are remembered for that query without modifying the file. \`view=Name\` selects a custom view: a
+\`kind: view\` page with Lua code or a view provided by a plugin.
+
+## Transforms
+
+A \`\` \`\`\`transform \`\` block is a script that modifies the graph in many places at once: set a property
+on a hundred tasks, rename a tag, cancel stale tasks, or collect notes onto one page. Create one
+with \`/Transform\`. It has the full query API plus editing functions.
+
+**Preview first.** The script does not edit anything directly: editing functions only record changes.
+"Preview" shows every change as a line-by-line diff of before and after. "Apply (N)" applies
+everything as a single undo step — one Ctrl+Z reverts it all. Only the previewed changes are
+applied: if the graph changed and the script now produces a different result, the app will ask you
+to preview again. An error mid-apply rolls back everything already applied. A transform from an
+external graph (after sync) never runs automatically — only when you click Preview and Apply.
+
+### Editing functions
+
+| Function | What it does |
+|---|---|
+| \`set(x, "key", value)\` | sets a block property or page frontmatter field; accepts number, \`true\` / \`false\`, list (\`{ "a", "b" }\` → \`a, b\`); \`nil\` removes it |
+| \`set_status(b, "DONE")\` | sets the task marker, validated against its type's workflow; \`nil\` removes the marker |
+| \`add_tag(x, "tag")\` | appends a tag to the end of the block's first line (or page frontmatter \`tags\`); no-op if already present |
+| \`remove_tag(x, "tag")\` | removes a tag, case-insensitive |
+| \`replace(b, "pattern", "replacement")\` | replaces matches in block text using a Lua pattern |
+| \`content(b)\` | block text (including edits already recorded) |
+| \`set_content(b, "text")\` | replaces the entire block text |
+| \`delete(b)\` | deletes the block |
+| \`append("Page", "text")\` | appends a new block to the page; creates the page if it doesn't exist |
+| \`insert_after(b, "text")\` | inserts a new block immediately after this one |
+| \`create_page("Name")\` | creates a new page |
+| \`rename(page, "New name")\` | renames a page and rewrites links pointing to it |
+
+\`x\` is a block or page from a query; \`b\` is a block only. Multiple edits to the same block compose:
+after \`replace\`, a subsequent \`content(b)\` already sees the updated text. A string returned via
+\`return\` is shown above the preview — for example, how many items were changed.
+
+### Examples
+
+Cancel tasks overdue by more than a month:
+
+\`\`\`transform
+local n = 0
+for t in tasks():where{ category = "todo", deadline = { before = "-1m" } } do
+  set_status(t, "CANCELED")
+  n = n + 1
+end
+return "Canceled: " .. n
+\`\`\`
+
+Rename a tag:
+
+\`\`\`transform
+for b in blocks():where{ tags = { has = "toread" } } do
+  remove_tag(b, "toread")
+  add_tag(b, "to_read")
+end
+\`\`\`
+
+Set a default priority on tasks that don't have one:
+
+\`\`\`transform
+for t in tasks():where{ category = "todo", priority = { exists = false } } do
+  set(t, "priority", "medium")
+end
+\`\`\`
+
+Replace text. Patterns are Lua patterns, not regular expressions: \`%d\` is a digit, \`%s\` is
+whitespace, \`.\` is any character, \`-\` is non-greedy \`*\`. Escape special characters
+\`( ) . % + - * ? [ ] ^ $\` with \`%\`: \`"%(draft%)"\`.
+
+\`\`\`transform
+for b in blocks():where{ content = { contains = "http://" } } do
+  replace(b, "http://", "https://")
+end
+\`\`\`
+
+Collect completed journal tasks from last month onto one page:
+
+\`\`\`transform
+for t in tasks():where{ category = "done" } do
+  local d = string.match(t.page, "^(%d%d%d%d%-%d%d)")
+  if d == os.date("%Y-%m", os.time() - 30 * 86400) then
+    append("Done " .. d, "[[" .. t.page .. "]] " .. t.name)
+  end
+end
+\`\`\`
+
+\`for x in query do … end\` iterates over objects; any editing function can be called inside. The
+transform time limit is 2 seconds.
+
+## Limits
+
+A query runs for at most 200 ms with up to 64 MB of memory — otherwise an error is shown in the
+block. Lua errors are displayed in place of the result.
+`;
+
+const VIEWS_EN = `
+How objects and query results look on screen. Three levels: **auto** — table, list, kanban, and
+gallery derived from the schema with no setup; **type card** — which properties go where, without
+code; **custom view** — a page with Lua code that renders a card or an entire query result.
+
+## No-code type card
+
+On a type page, below its properties, is the "Card" section: cover (image property), title,
+subtitle, badges, and accent color from an enum property. This controls how objects look in
+gallery, kanban, and on boards. In the file, it is \`card:\` in the type's frontmatter:
+
+\`\`\`yaml
+card: { cover: cover, subtitle: author, badges: [status], accent: status }
+\`\`\`
+
+## Which views appear in the switcher
+
+Above a query result is the view switcher; "⋯" lets you choose which views it offers:
+
+- **for this query** — written into the block: \`\` \`\`\`query views=table,kanban,Shelf \`\`;
+- **for the entire graph** — "For all graph queries…", written to \`.ntpd/config.toml\` (travels with the graph):
+
+\`\`\`toml
+[views]
+switcher = ["table", "list", "Shelf"]
+\`\`\`
+
+Without configuration, the four built-in views are shown. A custom view only appears in the switcher
+once added there, though \`view=Name\` on a query activates it regardless.
+
+## Custom views
+
+A page with \`kind: view\` in its frontmatter. The first \`\` \`\`\`lua \`\` block is the code and the first
+\`\` \`\`\`css \`\` block is the stylesheet (created via \`/Lua code\` and \`/CSS\`). The code returns a
+function that builds a tree of \`ui.*\` elements. A view has one of two roles:
+
+| Role | Function | Where it's used |
+|---|---|---|
+| card | \`function(obj, ctx)\` — one object | type page → "Card" → "View" (\`views: { card: Name }\`) |
+| query view | \`function(q, ctx)\` — entire result | \`view=Name\` on a query or "⋯" in the switcher |
+
+\`obj\` is an object with the same fields as in queries (\`name\`, \`page\`, \`status\`, properties…);
+\`q\` is a query supporting \`:sort\`, \`:where\`, \`:map\`, and \`:count\`. \`ctx.mode\` is \`"card"\` or
+\`"collection"\`.
+
+The "Create page" button below each example creates a view page with that code.
+
+**Book card:** cover, star rating (editable right in the card), status badge, and button.
+
+\`\`\`view name=BookCard
+return function(b, ctx)
+  return ui.card{ class = "book",
+    b.cover and ui.image(b.cover, { h = 140 }),
+    ui.title(b.name),
+    ui.row{ ui.prop(b, "rating"), b.status and ui.badge(b.status, { color = "green" }) },
+    ui.button{ label = "Mark as read", on_click = function() set(b, "status", "read") end },
+  }
+end
+/* css */
+.book { border-left: 3px solid var(--accent); }
+\`\`\`
+
+**Query view "TaskBoard":** progress bar and task cards with a checkbox that toggles status.
+
+\`\`\`view name=TaskBoard
+return function(q, ctx)
+  local done = q:where{ category = "done" }:count()
+  local all = q:count()
+  return ui.stack{
+    ui.row{ ui.title("Done " .. done .. " of " .. all), ui.progress(done, { max = math.max(all, 1) }) },
+    ui.grid(q:map(function(t)
+      return ui.card{ class = t.category,
+        ui.checkbox{ label = t.name, checked = t.category == "done",
+          on_change = function(v) set_status(t, v and "DONE" or "TODO") end },
+        ui.link{ text = t.page, page = t.page },
+      }
+    end), { columns = 2 }),
+  }
+end
+/* css */
+.done { opacity: 0.55; }
+.ui-progress { max-width: 160px; }
+\`\`\`
+
+Use it with: \`\` \`\`\`query view=TaskBoard \`\` and \`return tasks()\`.
+
+## Elements
+
+Call syntax: \`ui.text("hello", { muted = true })\` (main value and options), or
+\`ui.card{ class = "x", child, child }\` (children and options in one table). A list of elements is
+equivalent to \`ui.stack\`. \`cond and ui.badge(x)\` renders nothing when \`cond\` is false.
+
+| Element | Main value | Options |
+|---|---|---|
+| \`card\`, \`stack\`, \`row\` | children | \`gap\` (px) |
+| \`grid\` | children | \`columns\` (1–12), \`gap\` |
+| \`text\`, \`title\` | text | |
+| \`md\` | Markdown | \`[[…]]\` links work |
+| \`image\` | URL or \`assets/…\` | \`h\` (px), \`fit = "contain"\` |
+| \`icon\` | type name (its icon) or emoji | |
+| \`badge\` | text | \`color\` — color name (\`green\`, \`red\`…) |
+| \`prop\` | \`ui.prop(obj, "key")\` | renders and edits a property using its schema: stars, enum, dates |
+| \`link\` | text | \`item = obj\`, \`page = "Name"\`, or \`url = "https://…"\` |
+| \`progress\` | number | \`max\` (100) |
+| \`divider\` | | |
+| \`checkbox\` | label | \`checked\`; \`item = obj, bind = "key"\` updates the property automatically; or \`on_change\` |
+| \`button\` | label | \`on_click\` |
+
+All elements accept \`class\` (for CSS) and \`muted\`.
+
+## Handlers
+
+\`on_click\` and \`on_change\` are Lua functions. Only handlers can modify the graph — using the same
+editing functions as transforms: \`set\`, \`set_status\`, \`add_tag\`, \`append\`… Changes made by a
+handler are a single undo step and re-render the card. A checkbox's \`on_change\` receives
+\`true\` / \`false\`. Mutations are not allowed during rendering.
+
+## CSS
+
+Every view renders inside its own shadow root: its CSS does not leak out, while the app's theme
+variables (\`var(--fg)\`, \`var(--line)\`, \`var(--accent)\`, \`var(--bg-secondary)\`…) and dark mode
+work inside. Use \`class\` for your own classes; built-in ones (\`.ui-card\`, \`.ui-title\`, \`.ui-badge\`,
+etc.) can also be styled. For security, \`url(…)\`, \`@import\`, \`image-set(…)\`, \`src:\`, and
+\`position: fixed\` are stripped so an external graph cannot load remote resources or overlay the app.
+
+## Limits
+
+No HTML or JS — only the elements above. Up to 5,000 elements, nesting depth up to 32, text up to
+20,000 characters. Rendering has a 200 ms budget (for cards, across all cards in the result). Errors
+are shown in place of the view.
+
+Plugins (\`.ntpd/plugins/\`) can also register views via \`plugin.view{ … }\` — a query view or a
+card; a page with the same name takes precedence.
+`;
+
+const TYPES_EN = `
+Any tag is already a type: a block with \`#Book\` has type \`Book\`, even if nothing else is defined
+about it. To give a type its own fields, icon, statuses, or parent types, **declare** it by creating
+a page with the same name and \`kind: type\` in its frontmatter. Everything is plain YAML at the top
+of the page file and can be edited by hand.
+
+## Frontmatter
+
+Page properties are YAML between two \`---\` lines at the very top of the file, before blocks:
+
+\`\`\`md
+---
+kind: type
+icon: book
+---
+- regular page blocks
+\`\`\`
+
+From the app: right-click the page title → "Add property" (once properties exist, click "+ property"
+below them). Type \`ki\` to get the \`kind\` suggestion, then pick a value from the list.
+
+## kind: what a page represents
+
+| \`kind\` | What the page is | What it defines |
+|---|---|---|
+| \`type\` | type: a tag with a declared schema | \`properties\`, \`extends\`, \`icon\`, \`card\`, \`views\` |
+| \`property\` | shared property definition by key | \`type\`, \`values\`, \`show\`… — same as a single property below |
+| \`view\` | custom Lua view | code and styles — see the "Views" guide |
+
+Without \`kind\`, a page is just a regular page. The folder a file lives in does not matter.
+
+## Objects
+
+An object of a type is either:
+
+- a block with a tag: \`- Dune #Book\` or property \`tags:: Book\`;
+- a page with \`tags: [Book]\` in its frontmatter.
+
+An object can have multiple types (\`#Book #Favorite\`): fields from all types are combined.
+
+## Type page
+
+| Key | Meaning |
+|---|---|
+| \`kind: type\` | turns the page into a type |
+| \`extends: Media\` | parent type (or a list: \`[Media, Owned]\`) |
+| \`icon: book\` | emoji or icon name: \`book\`, \`bug\`, \`person\`, \`film\`, \`idea\`, \`project\`… — shown instead of \`#\` on tags |
+| \`properties:\` | object fields (see below) |
+| \`card:\` | card layout in gallery, kanban, and boards — see "Views" |
+| \`views:\` | custom views for the type: \`{ card: Shelf }\` |
+
+Fields are easiest to edit right on the type page: click "+ Add property", and click any property to
+open its editor. It writes the exact same \`properties:\` YAML you would write by hand.
+
+## Type properties
+
+Three forms, freely mixable:
+
+\`\`\`yaml
+properties:
+  author: text                                   # value type only
+  rating: { type: number, min: 1, max: 5, display: stars }
+  status: { use: book-status }                   # reuse from property page book-status
+\`\`\`
+
+Or just a list of keys — definitions are taken from property pages, defaulting to text:
+\`properties: [author, rating]\`.
+
+| Field | Value |
+|---|---|
+| \`type\` | \`text\`, \`number\`, \`enum\`, \`date\`, \`ref\`, \`image\`, \`url\`, \`bool\` |
+| \`values\` | enum values: \`[sf, drama]\` or \`{ sf: { color: blue }, drama: { color: red } }\` |
+| \`many\` | \`true\` — multiple comma-separated values |
+| \`min\`, \`max\`, \`display\` | for numbers; \`display: stars\` or \`progress\` |
+| \`to\` | for \`ref\`: target type of referenced objects (\`to: Person\`) |
+| \`description\` | tooltip shown on hover |
+| \`show\` | \`always\` — shown even when empty; \`filled\` — only when set; \`hidden\` — hidden until expanded |
+| \`workflow\`, \`cycle\`, \`task\` | status markers, see below |
+
+Colors: \`red\`, \`orange\`, \`yellow\`, \`green\`, \`teal\`, \`blue\`, \`purple\`, \`pink\`, \`gray\`.
+Specifying \`values\` without \`type\` already makes a property an enum.
+
+## Property page
+
+When several types share the same field, define it once on a page with \`kind: property\`. Its name
+is the key (or set \`key:\` if the key used in blocks differs):
+
+\`\`\`yaml
+# page "rating"
+---
+kind: property
+type: number
+display: stars
+max: 5
+---
+\`\`\`
+
+That definition applies to the key everywhere, even on untyped blocks. A type includes it via a list
+(\`properties: [rating]\`) or \`{ use: rating }\` under another key.
+
+## Inheritance
+
+\`extends\` makes a type a subtype:
+
+\`\`\`yaml
+# Media
+kind: type
+properties:
+  year: number
+  rating: { type: number, display: stars, max: 5 }
+card: { subtitle: year, badges: [rating] }
+\`\`\`
+
+\`\`\`yaml
+# Book
+kind: type
+extends: Media
+icon: book
+properties:
+  author: { type: ref, to: Person }
+  rating: { type: number, display: progress, max: 10 }
+\`\`\`
+
+- **Properties** merge down the chain: \`#Book\` has \`author\`, \`year\`, and \`rating\`. If both child
+  and parent define the same key, the closer one wins — here \`Book\`'s \`rating\` goes up to 10 as a
+  progress bar.
+- **Card** is inherited from the nearest ancestor that defines one: \`Book\` without its own \`card:\`
+  uses \`Media\`'s card.
+- **Views** (\`views:\`) are inherited; a child overrides them by name.
+- **Queries**: \`objects("Media")\` includes books; \`objects("Media", { exact = true })\` excludes
+  subtypes; \`where{ type = "Media" }\` also includes subtypes.
+- Multiple parents are supported: \`extends: [Media, Owned]\`; closer ancestors take precedence.
+- A cycle (\`A\` → \`B\` → \`A\`) or missing parent triggers a warning and that link is ignored.
+
+On a type page, inherited fields are shown in the schema with a link to the parent — edit them there.
+
+## Statuses: workflow
+
+An enum with \`workflow: true\` defines status markers: a keyword at the start of a block
+(\`- FIXING Parser crashes #Bug\`), cycled with \`Ctrl+Enter\`. Each value belongs to one of the
+categories \`todo\`, \`active\`, \`done\`, or \`canceled\`; if values specify \`category\`, \`workflow: true\`
+can be omitted.
+
+\`\`\`yaml
+# Bug
+kind: type
+properties:
+  status:
+    values:
+      NEW:    { category: todo }
+      FIXING: { category: active, color: orange }
+      CLOSED: { category: done }
+    cycle: [NEW, FIXING, CLOSED]
+\`\`\`
+
+- \`cycle\` — cycling order (defaults to all non-canceled statuses).
+- \`task: false\` — markers still work, but objects are not counted as tasks (\`tasks()\`, counters).
+- A block with \`TODO\` / \`DOING\` / \`DONE\` without such a tag is an instance of the built-in \`Task\`
+  type. A \`Task\` page with \`kind: type\` extends or replaces its statuses and fields (\`priority\`,
+  \`deadline\`, \`scheduled\`).
+
+## When something doesn't match
+
+The schema guides rather than forbids: a value outside the enum, not a number, or out of \`min\`/\`max\`
+gets a wavy underline with the reason on hover. The file is still saved as written. The schema
+reloads automatically after every page edit — no restart needed.
+`;
+
+const GUIDES_RU: Guide[] = [
+  { id: "types", title: "Типы и свойства", summary: "Frontmatter, kind, страницы типов и свойств, наследование через extends, статусы", md: TYPES_RU },
+  { id: "queries", title: "Запросы", summary: "Блоки ```query: источники, where, даты, сортировка, группы, трансформации", md: QUERIES_RU },
+  { id: "views", title: "Представления", summary: "Карточки типов, переключатель видов, свои виды на Lua: элементы, обработчики, CSS", md: VIEWS_RU },
 ];
 
-export const guide = (id: string) => GUIDES.find((g) => g.id === id);
+const GUIDES_EN: Guide[] = [
+  { id: "types", title: "Types & Properties", summary: "Frontmatter, kind, type and property pages, inheritance with extends, workflows", md: TYPES_EN },
+  { id: "queries", title: "Queries", summary: "```query blocks: sources, where, dates, sorting, grouping, transforms", md: QUERIES_EN },
+  { id: "views", title: "Views", summary: "Type cards, view switcher, custom Lua views: elements, handlers, CSS", md: VIEWS_EN },
+];
+
+export const GUIDES: Guide[] = GUIDES_RU;
+
+export const guides = (): Guide[] => (lang() === "ru" ? GUIDES_RU : GUIDES_EN);
+
+export const guide = (id: string) => guides().find((g) => g.id === id);

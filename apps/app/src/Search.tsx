@@ -1,5 +1,6 @@
 import { createEffect, createResource, createSignal, For, onMount, Show } from "solid-js";
 import { api } from "./api";
+import { tr } from "./i18n";
 import { mod, shortcut } from "./platform";
 import { deletePage, exec, navigate, openPage, version } from "./state";
 
@@ -95,7 +96,7 @@ export function Search(props: { onClose: () => void }) {
       <div class="search">
         <input
           ref={input}
-          placeholder="Поиск страниц, досок и текста"
+          placeholder={tr("Search pages, boards, and text", "Поиск страниц, досок и текста")}
           value={query()}
           onInput={(e) => setQuery(e.currentTarget.value)}
           onKeyDown={onKeyDown}
@@ -117,16 +118,20 @@ export function Search(props: { onClose: () => void }) {
                       <>
                         <span class="result-page">
                           <Show when={named.kind === "board"}>
-                            <span class="result-in">Доска · </span>
+                            <span class="result-in">{tr("Board · ", "Доска · ")}</span>
                           </Show>
                           {named.name}
                         </span>
                         <button
                           class="text-button danger result-delete"
-                          title={`Удалить ${named.kind === "board" ? "доску" : "страницу"} (${shortcut("⌫")}, дважды)`}
+                          title={
+                            named.kind === "board"
+                              ? tr(`Delete board (${shortcut("⌫")}, twice)`, `Удалить доску (${shortcut("⌫")}, дважды)`)
+                              : tr(`Delete page (${shortcut("⌫")}, twice)`, `Удалить страницу (${shortcut("⌫")}, дважды)`)
+                          }
                           onClick={(e) => (e.stopPropagation(), del(named))}
                         >
-                          {deleting() === delKey(named) ? "Удалить?" : "×"}
+                          {deleting() === delKey(named) ? tr("Delete?", "Удалить?") : "×"}
                         </button>
                       </>
                     );
@@ -137,7 +142,7 @@ export function Search(props: { onClose: () => void }) {
                     const b = it as { kind: "block"; page: string; snippet: [string, boolean][] } | { kind: "element"; board: string; snippet: [string, boolean][] };
                     return (
                       <>
-                        <span class="result-in">{b.kind === "element" ? `Доска · ${b.board}` : b.page}</span>
+                        <span class="result-in">{b.kind === "element" ? `${tr("Board", "Доска")} · ${b.board}` : b.page}</span>
                         <span class="snippet">
                           <For each={b.snippet}>{([t, m]) => (m ? <mark>{t}</mark> : t)}</For>
                         </span>
@@ -146,10 +151,10 @@ export function Search(props: { onClose: () => void }) {
                   })()}
                 </Show>
                 <Show when={it.kind === "create-page"}>
-                  <span class="muted">Создать страницу «{(it as { name: string }).name}»</span>
+                  <span class="muted">{tr(`Create page "${(it as { name: string }).name}"`, `Создать страницу «${(it as { name: string }).name}»`)}</span>
                 </Show>
                 <Show when={it.kind === "create-board"}>
-                  <span class="muted">Создать доску «{(it as { name: string }).name}»</span>
+                  <span class="muted">{tr(`Create board "${(it as { name: string }).name}"`, `Создать доску «${(it as { name: string }).name}»`)}</span>
                 </Show>
               </div>
             )}

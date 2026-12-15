@@ -5,8 +5,9 @@
 
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import type { BlockKey } from "./api";
-import { type Command, commands, registerCommands } from "./commands";
+import { cmdTitle, type Command, commands, registerCommands } from "./commands";
 import { openGestures } from "./Gestures";
+import { tr } from "./i18n";
 import { cycleMarker } from "./markdown";
 import { editing, exec, setEditing } from "./state";
 import { keyboardViewport } from "./viewport";
@@ -36,7 +37,7 @@ export function editorContext(): EditorContext | null {
 const here = (c: EditorContext) => ({ block: c.block, caret: c.textarea.selectionStart });
 
 /** An `editing` command acting on the block's text field. */
-const ed = (id: string, label: string, title: string, run: (c: EditorContext) => void): Command => ({
+const ed = (id: string, label: string, title: string | (() => string), run: (c: EditorContext) => void): Command => ({
   id,
   context: "editing",
   label,
@@ -56,25 +57,25 @@ function wrap(c: EditorContext, mark: string) {
 }
 
 registerCommands([
-  ed("block.outdent", "⇤", "Выше по уровню", (c) => void exec({ cmd: "outdent", block: c.block }, here(c))),
-  ed("block.indent", "⇥", "Вложить", (c) => void exec({ cmd: "indent", block: c.block }, here(c))),
-  ed("block.move-up", "↑", "Переместить вверх", (c) => void exec({ cmd: "move_up", block: c.block }, here(c))),
-  ed("block.move-down", "↓", "Переместить вниз", (c) => void exec({ cmd: "move_down", block: c.block }, here(c))),
-  ed("task.cycle", "☐", "Задача: TODO → DOING → DONE", (c) => {
+  ed("block.outdent", "⇤", () => tr("Outdent", "Выше по уровню"), (c) => void exec({ cmd: "outdent", block: c.block }, here(c))),
+  ed("block.indent", "⇥", () => tr("Indent", "Вложить"), (c) => void exec({ cmd: "indent", block: c.block }, here(c))),
+  ed("block.move-up", "↑", () => tr("Move up", "Переместить вверх"), (c) => void exec({ cmd: "move_up", block: c.block }, here(c))),
+  ed("block.move-down", "↓", () => tr("Move down", "Переместить вниз"), (c) => void exec({ cmd: "move_down", block: c.block }, here(c))),
+  ed("task.cycle", "☐", () => tr("Task: TODO → DOING → DONE", "Задача: TODO → DOING → DONE"), (c) => {
     const ta = c.textarea;
     const v = cycleMarker(ta.value);
     setValue(ta, v, Math.max(0, ta.selectionStart + v.length - ta.value.length));
   }),
-  ed("insert.page-link", "[[ ]]", "Ссылка на страницу", (c) => c.insert("[[]]", 2)),
-  ed("insert.block-ref", "(( ))", "Ссылка на блок", (c) => c.insert("(())", 2)),
-  ed("insert.tag", "#", "Тег", (c) => c.insert("#")),
-  ed("insert.slash", "/", "Команды", (c) => c.insert("/")),
-  ed("text.bold", "B", "Жирный", (c) => wrap(c, "**")),
-  ed("text.italic", "I", "Курсив", (c) => wrap(c, "*")),
-  ed("text.code", "`", "Код", (c) => wrap(c, "`")),
-  ed("edit.undo", "↶", "Отменить", (c) => void exec("undo", here(c))),
-  ed("edit.redo", "↷", "Повторить", (c) => void exec("redo", here(c))),
-  ed("editor.done", "⌄", "Готово (скрыть клавиатуру)", (c) => (c.textarea.blur(), setEditing(null))),
+  ed("insert.page-link", "[[ ]]", () => tr("Page link", "Ссылка на страницу"), (c) => c.insert("[[]]", 2)),
+  ed("insert.block-ref", "(( ))", () => tr("Block reference", "Ссылка на блок"), (c) => c.insert("(())", 2)),
+  ed("insert.tag", "#", () => tr("Tag", "Тег"), (c) => c.insert("#")),
+  ed("insert.slash", "/", () => tr("Commands", "Команды"), (c) => c.insert("/")),
+  ed("text.bold", "B", () => tr("Bold", "Жирный"), (c) => wrap(c, "**")),
+  ed("text.italic", "I", () => tr("Italic", "Курсив"), (c) => wrap(c, "*")),
+  ed("text.code", "`", () => tr("Code", "Код"), (c) => wrap(c, "`")),
+  ed("edit.undo", "↶", () => tr("Undo", "Отменить"), (c) => void exec("undo", here(c))),
+  ed("edit.redo", "↷", () => tr("Redo", "Повторить"), (c) => void exec("redo", here(c))),
+  ed("editor.done", "⌄", () => tr("Done (hide keyboard)", "Готово (скрыть клавиатуру)"), (c) => (c.textarea.blur(), setEditing(null))),
 ]);
 
 /** Commands that can be on the bar: `editing` ones with a label (plugins' too). */
@@ -162,7 +163,7 @@ export function EditorBar() {
   const keep = (e: PointerEvent | MouseEvent) => e.preventDefault();
 
   const button = (a: Command) => (
-    <button class="editor-bar-button" title={a.title} onClick={() => a.run()}>
+    <button class="editor-bar-button" title={cmdTitle(a)} onClick={() => a.run()}>
       {a.label}
     </button>
   );
@@ -174,12 +175,12 @@ export function EditorBar() {
           <For each={shown().filter((a) => !pinned().includes(a.id))}>{button}</For>
         </div>
         <For each={shown().filter((a) => pinned().includes(a.id))}>{button}</For>
-        <button class="editor-bar-button" classList={{ active: setup() }} title="Настроить панель" onClick={() => setSetup(!setup())}>
+        <button class="editor-bar-button" classList={{ active: setup() }} title={tr("Configure bar", "Настроить панель")} onClick={() => setSetup(!setup())}>
           ⋯
         </button>
         <Show when={setup()}>
           <div class="editor-bar-setup popup">
-            <div class="nav-header">Панель над клавиатурой</div>
+            <div class="nav-header">{tr("Keyboard bar", "Панель над клавиатурой")}</div>
             <For each={[...shown(), ...actions().filter((a) => !order().includes(a.id))]}>
               {(a) => {
                 const i = () => order().indexOf(a.id);
@@ -199,21 +200,21 @@ export function EditorBar() {
                         onChange={(e) => setOrder(e.currentTarget.checked ? [...order(), a.id] : order().filter((x) => x !== a.id))}
                       />
                       <span class="editor-bar-glyph">{a.label}</span>
-                      {a.title}
+                      {cmdTitle(a)}
                     </label>
                     <Show when={i() >= 0}>
                       <button
                         class="icon-button small pin"
                         classList={{ active: pinned().includes(a.id) }}
-                        title="Закрепить справа"
+                        title={tr("Pin to right", "Закрепить справа")}
                         onClick={() => setPinned(pinned().includes(a.id) ? pinned().filter((x) => x !== a.id) : [...pinned(), a.id])}
                       >
                         📌
                       </button>
-                      <button class="icon-button small" title="Левее" onClick={() => move(-1)}>
+                      <button class="icon-button small" title={tr("Move left", "Левее")} onClick={() => move(-1)}>
                         ↑
                       </button>
-                      <button class="icon-button small" title="Правее" onClick={() => move(1)}>
+                      <button class="icon-button small" title={tr("Move right", "Правее")} onClick={() => move(1)}>
                         ↓
                       </button>
                     </Show>
@@ -223,7 +224,7 @@ export function EditorBar() {
             </For>
             <div class="editor-bar-setup-actions">
               <button class="text-button" onClick={() => (setOrder(DEFAULT), setPinned(PINNED))}>
-                Как было
+                {tr("Reset", "Как было")}
               </button>
               <button
                 class="text-button"
@@ -234,7 +235,7 @@ export function EditorBar() {
                   openGestures();
                 }}
               >
-                Жесты…
+                {tr("Gestures…", "Жесты…")}
               </button>
             </div>
           </div>

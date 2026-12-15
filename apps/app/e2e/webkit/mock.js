@@ -1,5 +1,6 @@
 // In-memory stand-in for the Tauri core, enough for the board screen, the editor and keys.
 (() => {
+  if (!localStorage.getItem("ntpd-lang")) localStorage.setItem("ntpd-lang", "ru");
   const boards = {};
   const log = (window.__cmds = []);
   const task = { key: "status", type: "enum", values: [], min: null, max: null, display: null, to: null, many: false, workflow: true, cycle: ["TODO", "DOING", "DONE"], task: true, description: null, source: "Task" };

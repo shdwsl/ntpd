@@ -41,6 +41,7 @@ import {
   wetOutline,
 } from "./ink";
 import { type Command, keyLabel, keysOf, registerCommands, setScreenContexts } from "./commands";
+import { tr } from "./i18n";
 import { shortcut } from "./platform";
 import { alwaysOnTop, exec, graphRoot, navigate, openInSidebar, openPage, refMode, refresh, setError, setRefMode, toggleAlwaysOnTop, version } from "./state";
 import { dark } from "./theme";
@@ -60,31 +61,32 @@ export async function dropAssetsOnBoard(paths: string[], clientX: number, client
 export type Tool = "select" | "hand" | "pen" | "marker" | "eraser" | "lasso" | "card" | "sticky" | "text" | "rect" | "ellipse" | "diamond" | "arrow" | "line" | "frame" | "overlay" | "grid" | "query" | "page" | "asset";
 
 /** Keys: `board.tool.<tool>` commands (commands.ts). */
-const TOOLS: { tool: Tool; label: string }[] = [
-  { tool: "select", label: "Выбор" },
-  { tool: "hand", label: "Рука" },
-  { tool: "pen", label: "Перо (держите в конце — фигура)" },
-  { tool: "marker", label: "Маркер" },
-  { tool: "eraser", label: "Ластик (ещё раз — целиком / часть штриха)" },
-  { tool: "lasso", label: "Лассо" },
-  { tool: "card", label: "Карточка" },
-  { tool: "sticky", label: "Стикер" },
-  { tool: "text", label: "Текст" },
-  { tool: "rect", label: "Прямоугольник" },
-  { tool: "ellipse", label: "Эллипс" },
-  { tool: "diamond", label: "Ромб" },
-  { tool: "arrow", label: "Стрелка" },
-  { tool: "line", label: "Линия" },
-  { tool: "frame", label: "Фрейм" },
-  { tool: "overlay", label: "Слой-калька (перетаскивается и масштабируется со штрихами)" },
-  { tool: "grid", label: "Сетка пропорций" },
-  { tool: "query", label: "Запрос (живой результат)" },
-  { tool: "page", label: "Страница или блок графа" },
-  { tool: "asset", label: "Изображение из assets/" },
+const TOOLS: { tool: Tool; label: () => string }[] = [
+  { tool: "select", label: () => tr("Select", "Выбор") },
+  { tool: "hand", label: () => tr("Hand", "Рука") },
+  { tool: "pen", label: () => tr("Pen (hold at end for shape)", "Перо (держите в конце — фигура)") },
+  { tool: "marker", label: () => tr("Marker", "Маркер") },
+  { tool: "eraser", label: () => tr("Eraser (press again: whole / partial stroke)", "Ластик (ещё раз — целиком / часть штриха)") },
+  { tool: "lasso", label: () => tr("Lasso", "Лассо") },
+  { tool: "card", label: () => tr("Card", "Карточка") },
+  { tool: "sticky", label: () => tr("Sticky note", "Стикер") },
+  { tool: "text", label: () => tr("Text", "Текст") },
+  { tool: "rect", label: () => tr("Rectangle", "Прямоугольник") },
+  { tool: "ellipse", label: () => tr("Ellipse", "Эллипс") },
+  { tool: "diamond", label: () => tr("Diamond", "Ромб") },
+  { tool: "arrow", label: () => tr("Arrow", "Стрелка") },
+  { tool: "line", label: () => tr("Line", "Линия") },
+  { tool: "frame", label: () => tr("Frame", "Фрейм") },
+  { tool: "overlay", label: () => tr("Tracing overlay (moves and scales with strokes)", "Слой-калька (перетаскивается и масштабируется со штрихами)") },
+  { tool: "grid", label: () => tr("Proportion grid", "Сетка пропорций") },
+  { tool: "query", label: () => tr("Query (live result)", "Запрос (живой результат)") },
+  { tool: "page", label: () => tr("Graph page or block", "Страница или блок графа") },
+  { tool: "asset", label: () => tr("Image from assets/", "Изображение из assets/") },
 ];
 const toolTitle = (t: (typeof TOOLS)[number]) => {
   const k = keysOf("board", `board.tool.${t.tool}`)[0];
-  return k ? `${t.label} (${keyLabel(k)})` : t.label;
+  const label = t.label();
+  return k ? `${label} (${keyLabel(k)})` : label;
 };
 const isInkTool = (t: Tool): t is InkTool => t === "pen" || t === "marker";
 /** Eraser radius on screen. */
@@ -631,10 +633,10 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     const e: BoardElement = { id: "", type: kind, x, y, w, h, z: kind === "frame" ? 0 : maxZ() + 1 };
     if (kind === "shape") e.shape = t;
     if (kind === "sticky") e.color = "yellow";
-    if (kind === "frame") e.text = "Фрейм";
+    if (kind === "frame") e.text = tr("Frame", "Фрейм");
     if (kind === "overlay") {
       const count = elements().filter((x) => x.type === "overlay").length + 1;
-      e.text = `Калька ${count}`;
+      e.text = tr(`Overlay ${count}`, `Калька ${count}`);
     }
     if (kind === "grid") {
       e.cols = 3;
@@ -1228,7 +1230,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       }));
       if (!disposed && board() === name && graphRoot() === root) await add(cards);
     } catch (err) {
-      if (!disposed) setError(`Не удалось вставить изображение: ${err}`);
+      if (!disposed) setError(tr(`Failed to insert image: ${err}`, `Не удалось вставить изображение: ${err}`));
     }
   }
 
@@ -1254,7 +1256,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       // Do not insert into a different board/graph if navigation happened while saving.
       if (!disposed && board() === name && graphRoot() === root) await add(cards);
     } catch (err) {
-      if (!disposed) setError(`Не удалось вставить изображение: ${err}`);
+      if (!disposed) setError(tr(`Failed to insert image: ${err}`, `Не удалось вставить изображение: ${err}`));
     }
   }
 
@@ -1464,7 +1466,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       w: Math.max(40, n(target.w)),
       h: Math.max(40, n(target.h)),
       z: Math.max(maxZ(), n(target.z)) + 1,
-      text: `Калька ${count}`,
+      text: tr(`Overlay ${count}`, `Калька ${count}`),
     };
     const cmds: EditCmd[] = [];
     if (!target.locked) cmds.push({ cmd: "put_elements", board: board(), elements: [{ ...target, locked: true }] });
@@ -1495,7 +1497,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     const h = Math.max(60, Math.round(Math.max(...ys2) - Math.min(...ys1) + pad * 2));
     const count = elements().filter((el) => el.type === "overlay").length + 1;
     const minElZ = boxes.length ? Math.min(...boxes.map((e) => n(e.z))) : maxZ() + 1;
-    const overlay: BoardElement = { id: "", type: "overlay", x, y, w, h, z: minElZ, text: `Калька ${count}` };
+    const overlay: BoardElement = { id: "", type: "overlay", x, y, w, h, z: minElZ, text: tr(`Overlay ${count}`, `Калька ${count}`) };
     const out = await add([overlay]);
     if (out?.length) {
       setInkSel(new Set<string>());
@@ -1510,10 +1512,10 @@ export function BoardScreen(props: { name: string; focus?: string }) {
   );
 
   function layerLabel(e: BoardElement): string {
-    if (e.type === "overlay") return e.text || "Калька";
-    if (e.type === "frame") return e.text || "Фрейм";
-    if (e.type === "grid") return `Сетка ${e.cols ?? 3}×${e.rows ?? 3}`;
-    return "Референс";
+    if (e.type === "overlay") return e.text || tr("Overlay", "Калька");
+    if (e.type === "frame") return e.text || tr("Frame", "Фрейм");
+    if (e.type === "grid") return tr(`Grid ${e.cols ?? 3}×${e.rows ?? 3}`, `Сетка ${e.cols ?? 3}×${e.rows ?? 3}`);
+    return tr("Reference", "Референс");
   }
 
   function nudgeLayerZ(e: BoardElement, dir: 1 | -1) {
@@ -1543,48 +1545,48 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     } else if (t === "eraser" && tool() === "eraser") setInk({ ...ink(), partial: !ink().partial });
     else setTool(t);
   };
-  const bc = (id: string, title: string, run: () => unknown, more: Partial<Command> = {}): Command => ({ id, context: "board", title, run, ...more });
+  const bc = (id: string, title: string | (() => string), run: () => unknown, more: Partial<Command> = {}): Command => ({ id, context: "board", title, run, ...more });
   onCleanup(
     registerCommands([
-      bc("edit.undo", "Отменить", () => void exec("undo")),
-      bc("edit.redo", "Повторить", () => void exec("redo")),
-      bc("board.select-all", "Выделить всё", () => (setSelected(new Set(elements().map((x) => x.id))), setInkSel(new Set(strokes().map((x) => x.id))))),
-      bc("board.copy", "Копировать", copy, { enabled: hasSel, nativeKey: "mod+c" }),
-      bc("board.cut", "Вырезать", () => (copy(), void removeSelection()), { enabled: () => hasSel() || inkSel().size > 0, nativeKey: "mod+x" }),
-      bc("board.paste", "Вставить", paste, { nativeKey: "mod+v" }),
-      bc("board.duplicate", "Дублировать", () => (copy(false), pasteElements()), { enabled: hasSel }),
-      bc("board.zoom-in", "Приблизить", () => zoomAt(ZOOM_IN)),
-      bc("board.zoom-out", "Отдалить", () => zoomAt(ZOOM_OUT)),
-      bc("board.zoom-reset", "Масштаб 100%", () => setCam({ ...cam(), z: 1 })),
-      bc("board.fit", "Показать всё", () => fit()),
-      bc("board.to-front", "На передний план", () => setZ(true), { enabled: hasSel }),
-      bc("board.to-back", "На задний план", () => setZ(false), { enabled: hasSel }),
-      bc("board.focus", "Фокус на выделенном", () => focusSelection(), { enabled: () => selectedBoxes().length > 0 || !!prevFocusCam }),
-      bc("board.pack", "Упаковать референсы (Pack)", () => packSelection()),
-      bc("board.same-height", "Выровнять по одной высоте", () => sameHeightSelection(), { enabled: () => selectedBoxes().length >= 2 }),
-      bc("board.lock", "Заблокировать / разблокировать", () => toggleLocked(), { enabled: hasSel }),
-      bc("board.flip-h", "Отразить по горизонтали", () => toggleFlip("x"), { enabled: () => selectedImages().length > 0 }),
-      bc("board.flip-v", "Отразить по вертикали", () => toggleFlip("y"), { enabled: () => selectedImages().length > 0 }),
-      bc("board.grayscale", "Чёрно-белый (выделенное)", () => toggleGrayscale(), { enabled: () => selectedImages().length > 0 }),
-      bc("board.board-grayscale", "Чёрно-белый режим всей доски", () => setBoardGrayscale((v) => !v)),
-      bc("board.overlay-over", "Добавить кальку поверх референса", () => void addOverlayOnSelected(), { enabled: () => !!selectionBox() }),
-      bc("board.group-overlay", "Сгруппировать в слой-кальку", () => void groupIntoOverlay(), { enabled: () => selectedBoxes().length > 0 || inkSel().size > 0 }),
-      bc("board.layers", "Панель слоёв", () => setLayersOpen((v) => !v)),
-      bc("board.rename", "Переименовать доску", () => setRenaming(props.name)),
-      bc("board.delete", "Удалить выделенное", () => void removeSelection(), { enabled: () => hasSel() || inkSel().size > 0 }),
-      bc("board.deselect", "Снять выделение", () => (setSelected(new Set<string>()), setInkSel(new Set<string>()), setTool("select")), { hidden: true }),
-      bc("board.edit", "Редактировать текст", () => setEditingId([...selected()][0]), {
+      bc("edit.undo", () => tr("Undo", "Отменить"), () => void exec("undo")),
+      bc("edit.redo", () => tr("Redo", "Повторить"), () => void exec("redo")),
+      bc("board.select-all", () => tr("Select all", "Выделить всё"), () => (setSelected(new Set(elements().map((x) => x.id))), setInkSel(new Set(strokes().map((x) => x.id))))),
+      bc("board.copy", () => tr("Copy", "Копировать"), copy, { enabled: hasSel, nativeKey: "mod+c" }),
+      bc("board.cut", () => tr("Cut", "Вырезать"), () => (copy(), void removeSelection()), { enabled: () => hasSel() || inkSel().size > 0, nativeKey: "mod+x" }),
+      bc("board.paste", () => tr("Paste", "Вставить"), paste, { nativeKey: "mod+v" }),
+      bc("board.duplicate", () => tr("Duplicate", "Дублировать"), () => (copy(false), pasteElements()), { enabled: hasSel }),
+      bc("board.zoom-in", () => tr("Zoom in", "Приблизить"), () => zoomAt(ZOOM_IN)),
+      bc("board.zoom-out", () => tr("Zoom out", "Отдалить"), () => zoomAt(ZOOM_OUT)),
+      bc("board.zoom-reset", () => tr("Zoom 100%", "Масштаб 100%"), () => setCam({ ...cam(), z: 1 })),
+      bc("board.fit", () => tr("Fit all", "Показать всё"), () => fit()),
+      bc("board.to-front", () => tr("Bring to front", "На передний план"), () => setZ(true), { enabled: hasSel }),
+      bc("board.to-back", () => tr("Send to back", "На задний план"), () => setZ(false), { enabled: hasSel }),
+      bc("board.focus", () => tr("Focus on selection", "Фокус на выделенном"), () => focusSelection(), { enabled: () => selectedBoxes().length > 0 || !!prevFocusCam }),
+      bc("board.pack", () => tr("Pack references", "Упаковать референсы (Pack)"), () => packSelection()),
+      bc("board.same-height", () => tr("Same height", "Выровнять по одной высоте"), () => sameHeightSelection(), { enabled: () => selectedBoxes().length >= 2 }),
+      bc("board.lock", () => tr("Lock / unlock", "Заблокировать / разблокировать"), () => toggleLocked(), { enabled: hasSel }),
+      bc("board.flip-h", () => tr("Flip horizontally", "Отразить по горизонтали"), () => toggleFlip("x"), { enabled: () => selectedImages().length > 0 }),
+      bc("board.flip-v", () => tr("Flip vertically", "Отразить по вертикали"), () => toggleFlip("y"), { enabled: () => selectedImages().length > 0 }),
+      bc("board.grayscale", () => tr("Grayscale (selection)", "Чёрно-белый (выделенное)"), () => toggleGrayscale(), { enabled: () => selectedImages().length > 0 }),
+      bc("board.board-grayscale", () => tr("Grayscale board mode", "Чёрно-белый режим всей доски"), () => setBoardGrayscale((v) => !v)),
+      bc("board.overlay-over", () => tr("Add overlay over reference", "Добавить кальку поверх референса"), () => void addOverlayOnSelected(), { enabled: () => !!selectionBox() }),
+      bc("board.group-overlay", () => tr("Group into tracing overlay", "Сгруппировать в слой-кальку"), () => void groupIntoOverlay(), { enabled: () => selectedBoxes().length > 0 || inkSel().size > 0 }),
+      bc("board.layers", () => tr("Layers panel", "Панель слоёв"), () => setLayersOpen((v) => !v)),
+      bc("board.rename", () => tr("Rename board", "Переименовать доску"), () => setRenaming(props.name)),
+      bc("board.delete", () => tr("Delete selection", "Удалить выделенное"), () => void removeSelection(), { enabled: () => hasSel() || inkSel().size > 0 }),
+      bc("board.deselect", () => tr("Clear selection", "Снять выделение"), () => (setSelected(new Set<string>()), setInkSel(new Set<string>()), setTool("select")), { hidden: true }),
+      bc("board.edit", () => tr("Edit text", "Редактировать текст"), () => setEditingId([...selected()][0]), {
         enabled: () => selected().size === 1 && isTextual(byId().get([...selected()][0])!),
       }),
-      bc("board.nudge-left", "Сдвинуть влево", nudgeBy(-1, 0), { enabled: hasSel, hidden: true }),
-      bc("board.nudge-right", "Сдвинуть вправо", nudgeBy(1, 0), { enabled: hasSel, hidden: true }),
-      bc("board.nudge-up", "Сдвинуть вверх", nudgeBy(0, -1), { enabled: hasSel, hidden: true }),
-      bc("board.nudge-down", "Сдвинуть вниз", nudgeBy(0, 1), { enabled: hasSel, hidden: true }),
-      bc("board.nudge-left-10", "Сдвинуть влево на 10", nudgeBy(-10, 0), { enabled: hasSel, hidden: true }),
-      bc("board.nudge-right-10", "Сдвинуть вправо на 10", nudgeBy(10, 0), { enabled: hasSel, hidden: true }),
-      bc("board.nudge-up-10", "Сдвинуть вверх на 10", nudgeBy(0, -10), { enabled: hasSel, hidden: true }),
-      bc("board.nudge-down-10", "Сдвинуть вниз на 10", nudgeBy(0, 10), { enabled: hasSel, hidden: true }),
-      ...TOOLS.map((t) => bc(`board.tool.${t.tool}`, `Инструмент: ${t.label}`, () => pickTool(t.tool))),
+      bc("board.nudge-left", () => tr("Nudge left", "Сдвинуть влево"), nudgeBy(-1, 0), { enabled: hasSel, hidden: true }),
+      bc("board.nudge-right", () => tr("Nudge right", "Сдвинуть вправо"), nudgeBy(1, 0), { enabled: hasSel, hidden: true }),
+      bc("board.nudge-up", () => tr("Nudge up", "Сдвинуть вверх"), nudgeBy(0, -1), { enabled: hasSel, hidden: true }),
+      bc("board.nudge-down", () => tr("Nudge down", "Сдвинуть вниз"), nudgeBy(0, 1), { enabled: hasSel, hidden: true }),
+      bc("board.nudge-left-10", () => tr("Nudge left by 10", "Сдвинуть влево на 10"), nudgeBy(-10, 0), { enabled: hasSel, hidden: true }),
+      bc("board.nudge-right-10", () => tr("Nudge right by 10", "Сдвинуть вправо на 10"), nudgeBy(10, 0), { enabled: hasSel, hidden: true }),
+      bc("board.nudge-up-10", () => tr("Nudge up by 10", "Сдвинуть вверх на 10"), nudgeBy(0, -10), { enabled: hasSel, hidden: true }),
+      bc("board.nudge-down-10", () => tr("Nudge down by 10", "Сдвинуть вниз на 10"), nudgeBy(0, 10), { enabled: hasSel, hidden: true }),
+      ...TOOLS.map((t) => bc(`board.tool.${t.tool}`, () => tr(`Tool: ${t.label()}`, `Инструмент: ${t.label()}`), () => pickTool(t.tool))),
     ]),
   );
   const onKey = (e: KeyboardEvent) => {
@@ -1791,11 +1793,11 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       <canvas ref={wet} class="board-wet" />
 
       <div class="board-ui board-title" onPointerDown={(e) => e.stopPropagation()}>
-        <a onClick={() => navigate({ kind: "boards" })}>Доски</a> /{" "}
+        <a onClick={() => navigate({ kind: "boards" })}>{tr("Boards", "Доски")}</a> /{" "}
         <Show
           when={renaming() !== null}
           fallback={
-            <span class="board-title-name" title="Нажмите, чтобы переименовать доску" onClick={() => setRenaming(props.name)}>
+            <span class="board-title-name" title={tr("Click to rename board", "Нажмите, чтобы переименовать доску")} onClick={() => setRenaming(props.name)}>
               {props.name}
             </span>
           }
@@ -1817,16 +1819,16 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       <div class="board-ui board-refbar">
         <button
           class="text-button"
-          title={`Открыть документ «${linkedPage()}» справа (Shift+клик — на весь экран)`}
+          title={tr(`Open document "${linkedPage()}" on the right (Shift+click for full screen)`, `Открыть документ «${linkedPage()}» справа (Shift+клик — на весь экран)`)}
           onClick={(e) => openLinkedDoc(e.shiftKey)}
         >
-          Документ
+          {tr("Document", "Документ")}
         </button>
         <Show when={isTauri()}>
           <button
             class="text-button"
             classList={{ active: alwaysOnTop() }}
-            title="Закрепить окно поверх остальных (PureRef / Always on Top)"
+            title={tr("Pin window always on top (PureRef / Always on Top)", "Закрепить окно поверх остальных (PureRef / Always on Top)")}
             onClick={() => void toggleAlwaysOnTop()}
           >
             📌
@@ -1835,58 +1837,58 @@ export function BoardScreen(props: { name: string; focus?: string }) {
         <button
           class="text-button"
           classList={{ active: refMode() }}
-          title="Режим референсов: скрыть боковые панели и шапку"
+          title={tr("Reference mode: hide sidebars and header", "Режим референсов: скрыть боковые панели и шапку")}
           onClick={() => setRefMode((v) => !v)}
         >
-          {refMode() ? "Выйти" : "Чистый экран"}
+          {refMode() ? tr("Exit", "Выйти") : tr("Clean screen", "Чистый экран")}
         </button>
         <button
           class="text-button"
           classList={{ active: boardGrayscale() }}
-          title="Чёрно-белый режим доски (проверка тона и силуэта)"
+          title={tr("Grayscale board mode (check values and silhouette)", "Чёрно-белый режим доски (проверка тона и силуэта)")}
           onClick={() => setBoardGrayscale((v) => !v)}
         >
-          Ч/Б
+          {tr("B/W", "Ч/Б")}
         </button>
         <button
           class="text-button"
           classList={{ active: layersOpen() }}
-          title="Панель слоёв и калек"
+          title={tr("Layers & overlays panel", "Панель слоёв и калек")}
           onClick={() => setLayersOpen((v) => !v)}
         >
-          Слои
+          {tr("Layers", "Слои")}
         </button>
       </div>
       <Show when={layersOpen()}>
         <div class="board-ui board-layers" onPointerDown={(e) => e.stopPropagation()}>
           <div class="board-layers-head">
-            <span>Слои</span>
+            <span>{tr("Layers", "Слои")}</span>
             <span class="spacer" />
             <button
               class="text-button"
-              title="Добавить слой-кальку в центр экрана"
+              title={tr("Add tracing overlay at screen center", "Добавить слой-кальку в центр экрана")}
               onClick={() => {
                 const r = container.getBoundingClientRect();
                 const c = toWorld(r.left + r.width / 2, r.top + r.height / 2);
                 void add([newElement("overlay", { x: c.x, y: c.y, w: 0, h: 0 })]);
               }}
             >
-              + Калька
+              {tr("+ Overlay", "+ Калька")}
             </button>
             <button
               class="text-button"
-              title="Добавить сетку пропорций в центр экрана"
+              title={tr("Add proportion grid at screen center", "Добавить сетку пропорций в центр экрана")}
               onClick={() => {
                 const r = container.getBoundingClientRect();
                 const c = toWorld(r.left + r.width / 2, r.top + r.height / 2);
                 void add([newElement("grid", { x: c.x, y: c.y, w: 0, h: 0 })]);
               }}
             >
-              + Сетка
+              {tr("+ Grid", "+ Сетка")}
             </button>
           </div>
           <div class="board-layers-list">
-            <Show when={layersList().length} fallback={<div class="board-layers-empty">Нет калек, сеток или референсов</div>}>
+            <Show when={layersList().length} fallback={<div class="board-layers-empty">{tr("No overlays, grids, or references", "Нет калек, сеток или референсов")}</div>}>
               <For each={layersList()}>
                 {(el) => (
                   <div
@@ -1904,7 +1906,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
                     </span>
                     <button
                       class="icon-button"
-                      title={el.hidden ? "Показать" : "Скрыть"}
+                      title={el.hidden ? tr("Show", "Показать") : tr("Hide", "Скрыть")}
                       onClick={(ev) => {
                         ev.stopPropagation();
                         void put([{ ...el, hidden: !el.hidden || undefined }]);
@@ -1914,7 +1916,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
                     </button>
                     <button
                       class="icon-button"
-                      title={el.locked ? "Разблокировать" : "Заблокировать"}
+                      title={el.locked ? tr("Unlock", "Разблокировать") : tr("Lock", "Заблокировать")}
                       onClick={(ev) => {
                         ev.stopPropagation();
                         void put([{ ...el, locked: !el.locked || undefined }]);
@@ -1924,7 +1926,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
                     </button>
                     <button
                       class="icon-button"
-                      title="Выше"
+                      title={tr("Move up", "Выше")}
                       onClick={(ev) => {
                         ev.stopPropagation();
                         nudgeLayerZ(el, 1);
@@ -1934,7 +1936,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
                     </button>
                     <button
                       class="icon-button"
-                      title="Ниже"
+                      title={tr("Move down", "Ниже")}
                       onClick={(ev) => {
                         ev.stopPropagation();
                         nudgeLayerZ(el, -1);
@@ -1951,14 +1953,15 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       </Show>
       <div class="board-ui board-toolbar">
         <div class="board-history">
-          <For each={[{ cmd: "undo", label: "Отменить", icon: "↶" }, { cmd: "redo", label: "Повторить", icon: "↷" }] as const}>
+          <For each={[{ cmd: "undo", label: () => tr("Undo", "Отменить"), icon: "↶" }, { cmd: "redo", label: () => tr("Redo", "Повторить"), icon: "↷" }] as const}>
             {(action) => (
               <button
                 class="icon-button"
-                aria-label={action.label}
+                aria-label={action.label()}
                 title={(() => {
                   const key = keysOf("board", `edit.${action.cmd}`)[0];
-                  return key ? `${action.label} (${keyLabel(key)})` : action.label;
+                  const label = action.label();
+                  return key ? `${label} (${keyLabel(key)})` : label;
                 })()}
                 onClick={() => void exec(action.cmd)}
               >
@@ -1995,11 +1998,11 @@ export function BoardScreen(props: { name: string; focus?: string }) {
             when={isInkTool(tool())}
             fallback={
               <>
-                <button class="text-button" classList={{ active: !ink().partial }} title="Ластик убирает штрихи целиком (E)" onClick={() => setInk({ ...ink(), partial: false })}>
-                  Штрих целиком
+                <button class="text-button" classList={{ active: !ink().partial }} title={tr("Eraser removes whole strokes (E)", "Ластик убирает штрихи целиком (E)")} onClick={() => setInk({ ...ink(), partial: false })}>
+                  {tr("Whole stroke", "Штрих целиком")}
                 </button>
-                <button class="text-button" classList={{ active: ink().partial }} title="Ластик стирает только то, по чему прошёл (E)" onClick={() => setInk({ ...ink(), partial: true })}>
-                  Часть штриха
+                <button class="text-button" classList={{ active: ink().partial }} title={tr("Eraser removes only the part passed over (E)", "Ластик стирает только то, по чему прошёл (E)")} onClick={() => setInk({ ...ink(), partial: true })}>
+                  {tr("Partial stroke", "Часть штриха")}
                 </button>
               </>
             }
@@ -2009,7 +2012,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
                 <button
                   class="swatch"
                   classList={{ active: ink()[tool() as InkTool].color === c }}
-                  title={c === INK ? "Чернила" : c}
+                  title={c === INK ? tr("Ink", "Чернила") : c}
                   style={{ background: c === INK ? "var(--ink)" : c }}
                   onClick={() => setInk({ ...ink(), [tool()]: { ...ink()[tool() as InkTool], color: c } })}
                 />
@@ -2021,7 +2024,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
                 <button
                   class="icon-button ink-size"
                   classList={{ active: ink()[tool() as InkTool].size === size }}
-                  title={["Тонкий", "Средний", "Толстый"][i()]}
+                  title={[tr("Thin", "Тонкий"), tr("Medium", "Средний"), tr("Thick", "Толстый")][i()]}
                   onClick={() => setInk({ ...ink(), [tool()]: { ...ink()[tool() as InkTool], size } })}
                 >
                   <span style={{ width: `${4 + i() * 4}px`, height: `${4 + i() * 4}px` }} />
@@ -2030,8 +2033,8 @@ export function BoardScreen(props: { name: string; focus?: string }) {
             </For>
             <Show when={native() || matchMedia("(pointer: coarse)").matches}>
               <span class="sep" />
-              <button class="text-button" classList={{ active: fingerDraws() }} title="Рисовать пальцем (иначе палец двигает доску)" onClick={() => setInk({ ...ink(), finger: !fingerDraws() })}>
-                Пальцем
+              <button class="text-button" classList={{ active: fingerDraws() }} title={tr("Draw with finger (otherwise finger pans the board)", "Рисовать пальцем (иначе палец двигает доску)")} onClick={() => setInk({ ...ink(), finger: !fingerDraws() })}>
+                {tr("Finger", "Пальцем")}
               </button>
             </Show>
           </Show>
@@ -2040,7 +2043,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       <Show when={(selected().size > 0 || inkSel().size > 0) && !drag()}>
         <div class="board-ui board-selbar">
           <Show when={inkSel().size > 0}>
-            <For each={PEN_COLORS}>{(c) => <button class="swatch" title={`Штрихи: ${c === INK ? "чернила" : c}`} style={{ background: c === INK ? "var(--ink)" : c }} onClick={() => void recolorInk(c)} />}</For>
+            <For each={PEN_COLORS}>{(c) => <button class="swatch" title={tr(`Strokes: ${c === INK ? "ink" : c}`, `Штрихи: ${c === INK ? "чернила" : c}`)} style={{ background: c === INK ? "var(--ink)" : c }} onClick={() => void recolorInk(c)} />}</For>
             <Show when={selected().size > 0}>
               <span class="sep" />
             </Show>
@@ -2056,22 +2059,22 @@ export function BoardScreen(props: { name: string; focus?: string }) {
               />
             )}
           </For>
-          <button class="swatch none" title="Без цвета" onClick={() => void put(elements().filter((e) => selected().has(e.id)).map((e) => ({ ...e, color: undefined })))} />
+          <button class="swatch none" title={tr("No color", "Без цвета")} onClick={() => void put(elements().filter((e) => selected().has(e.id)).map((e) => ({ ...e, color: undefined })))} />
           <span class="sep" />
-          <button class="text-button" title={`Наверх (${shortcut("]")})`} onClick={() => setZ(true)}>
-            Наверх
+          <button class="text-button" title={tr(`Bring to front (${shortcut("]")})`, `Наверх (${shortcut("]")})`)} onClick={() => setZ(true)}>
+            {tr("Front", "Наверх")}
           </button>
-          <button class="text-button" title={`Вниз (${shortcut("[")})`} onClick={() => setZ(false)}>
-            Вниз
+          <button class="text-button" title={tr(`Send to back (${shortcut("[")})`, `Вниз (${shortcut("[")})`)} onClick={() => setZ(false)}>
+            {tr("Back", "Вниз")}
           </button>
           <span class="sep" />
-          <button class="text-button" classList={{ active: allLocked() }} title="Заблокировать / разблокировать (чтобы не сдвигать реф при рисовании)" onClick={() => toggleLocked()}>
+          <button class="text-button" classList={{ active: allLocked() }} title={tr("Lock / unlock (prevent moving reference while drawing)", "Заблокировать / разблокировать (чтобы не сдвигать реф при рисовании)")} onClick={() => toggleLocked()}>
             {allLocked() ? "🔓" : "🔒"}
           </button>
-          <button class="text-button" title="Приблизить выделенное на весь экран (повторно — вернуть камеру)" onClick={() => focusSelection()}>
-            Фокус
+          <button class="text-button" title={tr("Zoom selection to fit screen (click again to restore camera)", "Приблизить выделенное на весь экран (повторно — вернуть камеру)")} onClick={() => focusSelection()}>
+            {tr("Focus", "Фокус")}
           </button>
-          <label class="board-opacity" title="Прозрачность">
+          <label class="board-opacity" title={tr("Opacity", "Прозрачность")}>
             <input
               type="range"
               min="0.1"
@@ -2083,21 +2086,21 @@ export function BoardScreen(props: { name: string; focus?: string }) {
           </label>
           <Show when={selectedImages().length > 0}>
             <span class="sep" />
-            <button class="text-button" title="Отразить по горизонтали" onClick={() => toggleFlip("x")}>
+            <button class="text-button" title={tr("Flip horizontally", "Отразить по горизонтали")} onClick={() => toggleFlip("x")}>
               ⇄
             </button>
-            <button class="text-button" title="Отразить по вертикали" onClick={() => toggleFlip("y")}>
+            <button class="text-button" title={tr("Flip vertically", "Отразить по вертикали")} onClick={() => toggleFlip("y")}>
               ⇅
             </button>
-            <button class="text-button" classList={{ active: selectedImages().every((e) => !!e.grayscale) }} title="Чёрно-белый" onClick={() => toggleGrayscale()}>
-              Ч/Б
+            <button class="text-button" classList={{ active: selectedImages().every((e) => !!e.grayscale) }} title={tr("Grayscale", "Чёрно-белый")} onClick={() => toggleGrayscale()}>
+              {tr("B/W", "Ч/Б")}
             </button>
             <Show when={selectedImages().length === 1}>
-              <button class="text-button" classList={{ active: cropOpen() }} title="Недеструктивная обрезка (Crop)" onClick={() => setCropOpen((v) => !v)}>
+              <button class="text-button" classList={{ active: cropOpen() }} title={tr("Non-destructive crop", "Недеструктивная обрезка (Crop)")} onClick={() => setCropOpen((v) => !v)}>
                 Crop
               </button>
-              <button class="text-button" title="Залочить реф и положить прозрачный слой-кальку поверх" onClick={() => void addOverlayOnSelected()}>
-                + Калька поверх
+              <button class="text-button" title={tr("Lock reference and place a tracing overlay on top", "Залочить реф и положить прозрачный слой-кальку поверх")} onClick={() => void addOverlayOnSelected()}>
+                {tr("+ Overlay on top", "+ Калька поверх")}
               </button>
             </Show>
           </Show>
@@ -2108,34 +2111,34 @@ export function BoardScreen(props: { name: string; focus?: string }) {
                 <button class="text-button" onClick={() => void put([{ ...g(), cols: 2, rows: 2, centerCross: true }])}>2×2</button>
                 <button class="text-button" onClick={() => void put([{ ...g(), cols: 3, rows: 3 }])}>3×3</button>
                 <button class="text-button" onClick={() => void put([{ ...g(), cols: 4, rows: 4 }])}>4×4</button>
-                <button class="text-button" title="Пропорции 8 голов" onClick={() => void put([{ ...g(), cols: 1, rows: 8 }])}>1×8</button>
-                <button class="text-button" classList={{ active: !!g().centerCross }} title="Оси симметрии" onClick={() => void put([{ ...g(), centerCross: !g().centerCross || undefined }])}>Оси</button>
-                <button class="text-button" classList={{ active: !!g().diagonals }} title="Диагонали" onClick={() => void put([{ ...g(), diagonals: !g().diagonals || undefined }])}>Диаг.</button>
+                <button class="text-button" title={tr("8-head proportions", "Пропорции 8 голов")} onClick={() => void put([{ ...g(), cols: 1, rows: 8 }])}>1×8</button>
+                <button class="text-button" classList={{ active: !!g().centerCross }} title={tr("Symmetry axes", "Оси симметрии")} onClick={() => void put([{ ...g(), centerCross: !g().centerCross || undefined }])}>{tr("Axes", "Оси")}</button>
+                <button class="text-button" classList={{ active: !!g().diagonals }} title={tr("Diagonals", "Диагонали")} onClick={() => void put([{ ...g(), diagonals: !g().diagonals || undefined }])}>{tr("Diag.", "Диаг.")}</button>
               </>
             )}
           </Show>
           <Show when={selectedBoxes().length >= 2}>
             <span class="sep" />
-            <button class="text-button" title="Упаковать выделенные референсы сеткой без наложений" onClick={() => packSelection()}>
-              Упаковать
+            <button class="text-button" title={tr("Pack selected references tightly without overlap", "Упаковать выделенные референсы сеткой без наложений")} onClick={() => packSelection()}>
+              {tr("Pack", "Упаковать")}
             </button>
-            <button class="text-button" title="Привести к одной высоте в ряд" onClick={() => sameHeightSelection()}>
-              Одна высота
+            <button class="text-button" title={tr("Normalize to the same height in a row", "Привести к одной высоте в ряд")} onClick={() => sameHeightSelection()}>
+              {tr("Same height", "Одна высота")}
             </button>
           </Show>
           <Show when={selectedBoxes().some((e) => e.type !== "frame" && e.type !== "overlay") || inkSel().size > 0}>
-            <button class="text-button" title="Сгруппировать выделенные элементы и штрихи в перетаскиваемую кальку" onClick={() => void groupIntoOverlay()}>
-              В кальку
+            <button class="text-button" title={tr("Group selected elements and strokes into a movable overlay", "Сгруппировать выделенные элементы и штрихи в перетаскиваемую кальку")} onClick={() => void groupIntoOverlay()}>
+              {tr("To overlay", "В кальку")}
             </button>
           </Show>
           </Show>
           <Show when={selected().size === 0 && inkSel().size > 0}>
-            <button class="text-button" title="Сгруппировать штрихи в перетаскиваемую кальку" onClick={() => void groupIntoOverlay()}>
-              В кальку
+            <button class="text-button" title={tr("Group strokes into a movable overlay", "Сгруппировать штрихи в перетаскиваемую кальку")} onClick={() => void groupIntoOverlay()}>
+              {tr("To overlay", "В кальку")}
             </button>
           </Show>
-          <button class="text-button danger" title="Удалить (Delete)" onClick={() => void removeSelection()}>
-            Удалить
+          <button class="text-button danger" title={tr("Delete (Delete)", "Удалить (Delete)")} onClick={() => void removeSelection()}>
+            {tr("Delete", "Удалить")}
           </button>
           <Show when={savable()}>
             {(e) => (
@@ -2145,18 +2148,18 @@ export function BoardScreen(props: { name: string; focus?: string }) {
                   when={savingName() !== null}
                   fallback={
                     <>
-                      <button class="text-button" title="Карточка станет страницей, а на доске — ссылкой на неё" onClick={() => setSavingName(firstLine(e().text ?? ""))}>
-                        В граф: страницей
+                      <button class="text-button" title={tr("Card becomes a page, and a link to it stays on the board", "Карточка станет страницей, а на доске — ссылкой на неё")} onClick={() => setSavingName(firstLine(e().text ?? ""))}>
+                        {tr("To graph: as page", "В граф: страницей")}
                       </button>
-                      <button class="text-button" title="Карточка станет блоком в сегодняшнем журнале, а на доске — ссылкой на него" onClick={() => void saveCard(true)}>
-                        блоком в журнал
+                      <button class="text-button" title={tr("Card becomes a block in today's journal, and a link to it stays on the board", "Карточка станет блоком в сегодняшнем журнале, а на доске — ссылкой на него")} onClick={() => void saveCard(true)}>
+                        {tr("as journal block", "блоком в журнал")}
                       </button>
                     </>
                   }
                 >
                   <input
                     class="board-save-name"
-                    placeholder="Имя страницы"
+                    placeholder={tr("Page name", "Имя страницы")}
                     value={savingName()!}
                     ref={(el) => queueMicrotask(() => el.select())}
                     onInput={(ev) => setSavingName(ev.currentTarget.value)}
@@ -2166,7 +2169,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
                     }}
                   />
                   <button class="text-button" disabled={!savingName()!.trim()} onClick={() => void saveCard(false, savingName()!.trim())}>
-                    Сохранить
+                    {tr("Save", "Сохранить")}
                   </button>
                 </Show>
               </>
@@ -2176,9 +2179,9 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       </Show>
       <Show when={cropOpen() && selectionBox() && isImageElement(selectionBox()!)}>
         <div class="board-ui board-cropbar" onPointerDown={(e) => e.stopPropagation()}>
-          {(["Слева", "Сверху", "Справа", "Снизу"] as const).map((label, idx) => (
+          {([() => tr("Left", "Слева"), () => tr("Top", "Сверху"), () => tr("Right", "Справа"), () => tr("Bottom", "Снизу")] as const).map((label, idx) => (
             <label class="board-crop-field">
-              <span>{label}</span>
+              <span>{label()}</span>
               <input
                 type="range"
                 min="0"
@@ -2190,18 +2193,18 @@ export function BoardScreen(props: { name: string; focus?: string }) {
             </label>
           ))}
           <button class="text-button" onClick={() => void put([{ ...selectionBox()!, crop: undefined }])}>
-            Сброс
+            {tr("Reset", "Сброс")}
           </button>
         </div>
       </Show>
       <div class="board-ui board-zoom">
-        <button class="icon-button" title={`Уменьшить (${shortcut("−")})`} onClick={() => zoomAt(ZOOM_OUT)}>
+        <button class="icon-button" title={tr(`Zoom out (${shortcut("−")})`, `Уменьшить (${shortcut("−")})`)} onClick={() => zoomAt(ZOOM_OUT)}>
           −
         </button>
-        <button class="text-button" title={`Всё на экране (${shortcut("1")}); 100% — ${shortcut("0")}`} onClick={() => fit()}>
+        <button class="text-button" title={tr(`Fit all (${shortcut("1")}); 100% — ${shortcut("0")}`, `Всё на экране (${shortcut("1")}); 100% — ${shortcut("0")}`)} onClick={() => fit()}>
           {Math.round(cam().z * 100)}%
         </button>
-        <button class="icon-button" title={`Увеличить (${shortcut("+")})`} onClick={() => zoomAt(ZOOM_IN)}>
+        <button class="icon-button" title={tr(`Zoom in (${shortcut("+")})`, `Увеличить (${shortcut("+")})`)} onClick={() => zoomAt(ZOOM_IN)}>
           +
         </button>
       </div>
@@ -2255,7 +2258,7 @@ function RefPicker(props: { onPick: (t: { page?: string; block?: string }) => vo
     if (!t) return [] as { label: string; page?: string; block?: string }[];
     const pages = await api.findPages(t, 8);
     const out: { label: string; page?: string; block?: string; sub?: string }[] = pages.map((p) => ({ label: p, page: p }));
-    if (!pages.some((p) => p.toLowerCase() === t.toLowerCase())) out.push({ label: `Новая страница «${t}»`, page: t });
+    if (!pages.some((p) => p.toLowerCase() === t.toLowerCase())) out.push({ label: tr(`New page "${t}"`, `Новая страница «${t}»`), page: t });
     return out;
   });
   const pick = (i: number) => {
@@ -2268,7 +2271,7 @@ function RefPicker(props: { onPick: (t: { page?: string; block?: string }) => vo
     <div class="board-ui board-picker" onPointerDown={(e) => e.stopPropagation()}>
       <input
         ref={input}
-        placeholder="Страница графа…"
+        placeholder={tr("Graph page…", "Страница графа…")}
         value={q()}
         onInput={(e) => (setQ(e.currentTarget.value), setSel(0))}
         onKeyDown={(e) => {
@@ -2315,7 +2318,7 @@ function AssetPicker(props: { onPick: (path: string, keepOpen: boolean) => void;
         <div class="asset-picker-head">
           <input
             ref={input}
-            placeholder="Поиск изображений по имени файла, странице или доске…"
+            placeholder={tr("Search images by filename, page, or board…", "Поиск изображений по имени файла, странице или доске…")}
             value={q()}
             onInput={(e) => setQ(e.currentTarget.value)}
             onKeyDown={(e) => {
@@ -2324,18 +2327,18 @@ function AssetPicker(props: { onPick: (path: string, keepOpen: boolean) => void;
               if (e.key === "Enter" && filtered().length) props.onPick(filtered()[0].path, e.shiftKey);
             }}
           />
-          <button class="text-button" title="Закрыть (Esc)" onClick={() => props.onClose()}>
+          <button class="text-button" title={tr("Close (Esc)", "Закрыть (Esc)")} onClick={() => props.onClose()}>
             ×
           </button>
         </div>
         <div class="asset-picker-grid">
-          <Show when={filtered().length} fallback={<div class="asset-picker-empty">Изображения не найдены</div>}>
+          <Show when={filtered().length} fallback={<div class="asset-picker-empty">{tr("No images found", "Изображения не найдены")}</div>}>
             <For each={filtered()}>
               {(a) => (
                 <button
                   type="button"
                   class="asset-tile"
-                  title={`${a.path}${a.used_in.length ? `\nИспользуется: ${a.used_in.join(", ")}` : "\nНигде не используется"}\nShift+клик — вставить несколько`}
+                  title={`${a.path}${a.used_in.length ? tr(`\nUsed in: ${a.used_in.join(", ")}`, `\nИспользуется: ${a.used_in.join(", ")}`) : tr("\nUnused", "\nНигде не используется")}${tr("\nShift+click to insert multiple", "\nShift+клик — вставить несколько")}`}
                   onClick={(e) => props.onPick(a.path, e.shiftKey)}
                 >
                   <div class="asset-thumb">
@@ -2386,10 +2389,10 @@ export function BoardList() {
   };
   return (
     <article class="page">
-      <h1 class="title">Доски</h1>
+      <h1 class="title">{tr("Boards", "Доски")}</h1>
       <input
         class="filter"
-        placeholder="Фильтр или имя новой доски"
+        placeholder={tr("Filter or name of new board", "Фильтр или имя новой доски")}
         value={filter()}
         onInput={(e) => setFilter(e.currentTarget.value)}
         onKeyDown={(e) => e.key === "Enter" && shown().length === 0 && void create()}
@@ -2419,11 +2422,11 @@ export function BoardList() {
                   }}
                 />
               </Show>
-              <span class="muted board-count">Элементов: {b.elements}</span>
+              <span class="muted board-count">{tr(`Elements: ${b.elements}`, `Элементов: ${b.elements}`)}</span>
               <button
                 class="text-button"
-                aria-label={`Переименовать доску ${b.name}`}
-                title="Переименовать доску"
+                aria-label={tr(`Rename board ${b.name}`, `Переименовать доску ${b.name}`)}
+                title={tr("Rename board", "Переименовать доску")}
                 onClick={(e) => {
                   e.stopPropagation();
                   setRenaming({ from: b.name, value: b.name });
@@ -2431,18 +2434,18 @@ export function BoardList() {
               >
                 ✎
               </button>
-              <button class="text-button danger board-delete" aria-label={`Удалить доску ${b.name}`} title={`Удалить доску (отменить — ${shortcut("Z")})`} onClick={(e) => { e.stopPropagation(); void del(b.name); }}>
-                {deleting() === b.name ? "Удалить?" : "×"}
+              <button class="text-button danger board-delete" aria-label={tr(`Delete board ${b.name}`, `Удалить доску ${b.name}`)} title={tr(`Delete board (undo — ${shortcut("Z")})`, `Удалить доску (отменить — ${shortcut("Z")})`)} onClick={(e) => { e.stopPropagation(); void del(b.name); }}>
+                {deleting() === b.name ? tr("Delete?", "Удалить?") : "×"}
               </button>
             </li>
           )}
         </For>
       </ul>
       <Show when={filter().trim() && shown().length === 0}>
-        <button onClick={() => void create()}>Создать доску «{filter().trim()}»</button>
+        <button onClick={() => void create()}>{tr(`Create board "${filter().trim()}"`, `Создать доску «${filter().trim()}»`)}</button>
       </Show>
       <Show when={!filter().trim() && boards()?.length === 0}>
-        <p class="muted">Доска — полотно для размышлений: карточки, стикеры, фигуры, стрелки и страницы графа. Хранится в boards/*.board, в граф ничего не пишет.</p>
+        <p class="muted">{tr("A board is a canvas for thinking: cards, stickies, shapes, arrows, and graph pages. Stored in boards/*.board, without writing to the graph.", "Доска — полотно для размышлений: карточки, стикеры, фигуры, стрелки и страницы графа. Хранится в boards/*.board, в граф ничего не пишет.")}</p>
       </Show>
     </article>
   );

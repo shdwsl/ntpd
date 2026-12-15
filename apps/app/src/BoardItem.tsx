@@ -5,6 +5,7 @@ import { Portal } from "solid-js/web";
 import type { BlockView, BoardElement, BoardView } from "./api";
 import { colorVar, n } from "./Board";
 import { Html } from "./html";
+import { tr } from "./i18n";
 import { Collection } from "./Query";
 import { render } from "./markdown";
 import { shortcut } from "./platform";
@@ -65,7 +66,7 @@ export function BoardItem(props: {
           <Editor text={(e().type === "query" ? e().query : e().text) ?? ""} onText={props.onText} onDone={props.onDone} kind={e().type} />
         </Match>
         <Match when={e().type === "card" || e().type === "sticky" || e().type === "text"}>
-          <Show when={e().text} fallback={<span class="board-empty">{e().type === "text" ? "Текст" : ""}</span>}>
+          <Show when={e().text} fallback={<span class="board-empty">{e().type === "text" ? tr("Text", "Текст") : ""}</span>}>
             <div class="board-md-wrap" style={imageOnly() ? imgStyle() : undefined}>
               <Html class="board-md" html={html()} onClick={() => {}} />
             </div>
@@ -78,16 +79,16 @@ export function BoardItem(props: {
           <div class="board-label">{e().text}</div>
         </Match>
         <Match when={e().type === "frame"}>
-          <div class="board-frame-title">{e().text || "Фрейм"}</div>
+          <div class="board-frame-title">{e().text || tr("Frame", "Фрейм")}</div>
         </Match>
         <Match when={e().type === "overlay"}>
           <div class="board-overlay-head" data-overlay-handle={e().id}>
-            <span class="board-overlay-title">{e().text || "Калька"}</span>
+            <span class="board-overlay-title">{e().text || tr("Overlay", "Калька")}</span>
             <Show when={e().opacity !== undefined && e().opacity! < 1}>
               <span class="board-overlay-meta">{Math.round(e().opacity! * 100)}%</span>
             </Show>
             <Show when={e().locked}>
-              <span class="board-overlay-meta" title="Заблокировано">🔒</span>
+              <span class="board-overlay-meta" title={tr("Locked", "Заблокировано")}>🔒</span>
             </Show>
           </div>
         </Match>
@@ -100,7 +101,7 @@ export function BoardItem(props: {
         <Match when={e().type === "query"}>
           <div class="board-live">
             <Collection
-              title="Запрос"
+              title={tr("Query", "Запрос")}
               result={props.view?.queries[e().id]}
               view={(e().view ?? null) as never}
               onView={(v) => props.onView(v)}
@@ -237,7 +238,7 @@ function Editor(props: { text: string; kind: string; onText: (t: string, typing:
       ref={ta}
       class={`board-editing board-editor-${props.kind}`}
       placeholder={
-        props.kind === "card" ? `Markdown, [[ссылки]]… (${shortcut("Enter")} — готово)` : props.kind === "query" ? "Lua: return tasks():where{ status = \"TODO\" }" : ""
+        props.kind === "card" ? tr(`Markdown, [[links]]… (${shortcut("Enter")} — done)`, `Markdown, [[ссылки]]… (${shortcut("Enter")} — готово)`) : props.kind === "query" ? "Lua: return tasks():where{ status = \"TODO\" }" : ""
       }
       onInput={(e) => {
         if (props.kind !== "query" && !e.isComposing && e.inputType === "insertText") {
@@ -289,7 +290,7 @@ function Editor(props: { text: string; kind: string; onText: (t: string, typing:
     <Show when={ac()}>
       {(a) => (
         <Portal>
-          <div class="popup board-completion" style={position()} role="listbox" aria-label="Ссылки">
+          <div class="popup board-completion" style={position()} role="listbox" aria-label={tr("Links", "Ссылки")}>
             <For each={a().items}>
               {(item, i) => (
                 <div
@@ -332,12 +333,12 @@ function Ref(props: { el: BoardElement; view: BoardView | undefined }) {
       </div>
       <div class="board-ref-body">
         <Show when={props.el.page}>
-          <Show when={page()?.exists} fallback={<span class="board-empty">Страницы ещё нет — первый блок создаст её</span>}>
+          <Show when={page()?.exists} fallback={<span class="board-empty">{tr("Page doesn't exist yet — first block will create it", "Страницы ещё нет — первый блок создаст её")}</span>}>
             <Blocks blocks={page()!.blocks} depth={0} />
           </Show>
         </Show>
         <Show when={props.el.block}>
-          <Show when={block()} fallback={<span class="board-empty">Блок ((​{props.el.block})) не найден</span>}>
+          <Show when={block()} fallback={<span class="board-empty">{tr(`Block ((​${props.el.block})) not found`, `Блок ((​${props.el.block})) не найден`)}</span>}>
             <Blocks blocks={[block()![1]]} depth={0} />
           </Show>
         </Show>

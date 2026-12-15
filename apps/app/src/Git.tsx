@@ -3,11 +3,13 @@
 
 import { createEffect, createSignal, For, on, onMount, Show } from "solid-js";
 import { api, type FileChange, type GitStatus, type SyncConfig, type SyncReport, type UnusedAsset } from "./api";
+import { tr } from "./i18n";
 import { diff } from "./Transform";
 import { gitStatus, lastSync, loadGitStatus, openPage, setError, setNotice, syncError, syncing, syncNow, version } from "./state";
 
 const STATE_MARK: Record<FileChange["state"], string> = { new: "A", modified: "M", deleted: "D" };
-const STATE_TITLE: Record<FileChange["state"], string> = { new: "новый", modified: "изменён", deleted: "удалён" };
+const stateTitle = (s: FileChange["state"]): string =>
+  ({ new: tr("new", "новый"), modified: tr("modified", "изменён"), deleted: tr("deleted", "удалён") })[s];
 
 /** `pages/Projects/ntpd.md` → `Projects/ntpd`; other files as they are. */
 export const fileLabel = (path: string) => {
@@ -17,10 +19,16 @@ export const fileLabel = (path: string) => {
 
 export function describeSync(r: SyncReport): string {
   const parts: string[] = [];
-  if (r.committed) parts.push("изменения закоммичены");
-  parts.push({ up_to_date: "новых изменений нет", fast_forward: "получены изменения", merged: "изменения слиты" }[r.merge.kind]);
-  if (r.pushed) parts.push("отправлено");
-  if (r.merge.conflicts.length) parts.push(`конфликты: ${r.merge.conflicts.map(fileLabel).join(", ")}`);
+  if (r.committed) parts.push(tr("changes committed", "изменения закоммичены"));
+  parts.push(
+    {
+      up_to_date: tr("up to date", "новых изменений нет"),
+      fast_forward: tr("changes pulled", "получены изменения"),
+      merged: tr("changes merged", "изменения слиты"),
+    }[r.merge.kind],
+  );
+  if (r.pushed) parts.push(tr("pushed", "отправлено"));
+  if (r.merge.conflicts.length) parts.push(tr(`conflicts: ${r.merge.conflicts.map(fileLabel).join(", ")}`, `конфликты: ${r.merge.conflicts.map(fileLabel).join(", ")}`));
   return parts.join(", ");
 }
 
@@ -30,8 +38,8 @@ export function GitScreen() {
   createEffect(on(version, () => void loadGitStatus(), { defer: true }));
   return (
     <div class="page git-screen">
-      <h1 class="page-title">Синхронизация</h1>
-      <Show when={gitStatus()} fallback={<div class="query-empty">Загрузка…</div>}>
+      <h1 class="page-title">{tr("Sync", "Синхронизация")}</h1>
+      <Show when={gitStatus()} fallback={<div class="query-empty">{tr("Loading…", "Загрузка…")}</div>}>
         {(s) => (
           <Show when={s().repo} fallback={<NotRepo />}>
             <Summary status={s()} />
@@ -47,9 +55,9 @@ export function GitScreen() {
 }
 
 function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} Б`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} МБ`;
+  if (bytes < 1024) return `${bytes} ${tr("B", "Б")}`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} ${tr("KB", "КБ")}`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} ${tr("MB", "МБ")}`;
 }
 
 function UnusedAssets() {
@@ -74,11 +82,11 @@ function UnusedAssets() {
     setBusy(true);
     try {
       const n = await api.deleteAssets(list.map((x) => x.path));
-      setNotice(`Удалено неиспользуемых файлов: ${n} (${formatBytes(totalBytes())})`, 3000);
+      setNotice(tr(`Deleted unused files: ${n} (${formatBytes(totalBytes())})`, `Удалено неиспользуемых файлов: ${n} (${formatBytes(totalBytes())})`), 3000);
       await load();
       void loadGitStatus();
     } catch (e) {
-      setError(`Не удалось удалить файлы: ${e}`);
+      setError(tr(`Failed to delete files: ${e}`, `Не удалось удалить файлы: ${e}`));
     } finally {
       setBusy(false);
     }
@@ -89,14 +97,14 @@ function UnusedAssets() {
       <section class="git-section">
         <div class="git-line">
           <span>
-            Неиспользуемые файлы в <code>assets/</code>: <strong>{items().length}</strong> ({formatBytes(totalBytes())})
+            {tr("Unused files in", "Неиспользуемые файлы в")} <code>assets/</code>: <strong>{items().length}</strong> ({formatBytes(totalBytes())})
           </span>
           <span class="spacer" />
           <button class="view-button" onClick={() => setExpanded((v) => !v)}>
-            {expanded() ? "Скрыть" : "Показать"}
+            {expanded() ? tr("Hide", "Скрыть") : tr("Show", "Показать")}
           </button>
           <button class="view-button danger" disabled={busy()} onClick={() => void pruneAll()}>
-            {busy() ? "Удаление…" : "Очистить"}
+            {busy() ? tr("Deleting…", "Удаление…") : tr("Clean up", "Очистить")}
           </button>
         </div>
         <Show when={expanded()}>
@@ -120,7 +128,7 @@ function UnusedAssets() {
 function NotRepo() {
   return (
     <section class="git-section">
-      <p>Папка графа — не git-репозиторий. Создайте его, чтобы хранить историю и синхронизировать граф между устройствами.</p>
+      <p>{tr("The graph folder is not a git repository. Create one to keep history and sync the graph across devices.", "Папка графа — не git-репозиторий. Создайте его, чтобы хранить историю и синхронизировать граф между устройствами.")}</p>
       <button
         class="view-button primary"
         onClick={async () => {
@@ -132,7 +140,7 @@ function NotRepo() {
           void loadGitStatus();
         }}
       >
-        Создать репозиторий
+        {tr("Create repository", "Создать репозиторий")}
       </button>
     </section>
   );
@@ -144,19 +152,19 @@ function Summary(props: { status: GitStatus }) {
     <section class="git-section git-summary">
       <div class="git-line">
         <span class="git-branch">{s().branch}</span>
-        <span class="muted">на «{s().device}»</span>
+        <span class="muted">{tr(`on “${s().device}”`, `на «${s().device}»`)}</span>
         <span class="spacer" />
         <Show when={s().remote}>
-          <span class="muted" title="Коммитов к отправке / к получению (на момент последней синхронизации)">
+          <span class="muted" title={tr("Commits to push / pull (as of last sync)", "Коммитов к отправке / к получению (на момент последней синхронизации)")}>
             ↑{s().ahead} ↓{s().behind}
           </span>
           <button class="view-button primary" disabled={syncing()} onClick={() => void syncNow()}>
-            {syncing() ? "Синхронизация…" : "Синхронизировать"}
+            {syncing() ? tr("Syncing…", "Синхронизация…") : tr("Sync", "Синхронизировать")}
           </button>
         </Show>
       </div>
       <Show when={!s().remote}>
-        <div class="muted">Удалённый репозиторий не задан: изменения только коммитятся здесь. Задайте его в настройках ниже.</div>
+        <div class="muted">{tr("No remote repository configured: changes are only committed locally. Set it in the settings below.", "Удалённый репозиторий не задан: изменения только коммитятся здесь. Задайте его в настройках ниже.")}</div>
       </Show>
       <Show when={syncError()}>
         {(e) => (
@@ -193,14 +201,14 @@ export function TokenForm(props: { host: string; onSaved: () => void }) {
   return (
     <form class="git-token" onSubmit={save}>
       <div>
-        Нужен доступ к <b>{props.host}</b>. Для SSH-адресов используется ssh-agent или ключ из <code>~/.ssh</code>; для HTTPS — токен
-        (на GitHub: Settings → Developer settings → Personal access tokens, права на репозиторий).
+        {tr("Access required for ", "Нужен доступ к ")}<b>{props.host}</b>{tr(". For SSH URLs, ssh-agent or a key from ", ". Для SSH-адресов используется ssh-agent или ключ из ")}<code>~/.ssh</code>
+        {tr(" is used; for HTTPS, a token (on GitHub: Settings → Developer settings → Personal access tokens, repository permissions).", "; для HTTPS — токен (на GitHub: Settings → Developer settings → Personal access tokens, права на репозиторий).")}
       </div>
       <div class="git-line">
-        <input class="git-input" placeholder="Пользователь" value={user()} onInput={(e) => setUser(e.currentTarget.value)} />
-        <input class="git-input wide" type="password" placeholder="Токен" value={token()} onInput={(e) => setToken(e.currentTarget.value)} />
+        <input class="git-input" placeholder={tr("Username", "Пользователь")} value={user()} onInput={(e) => setUser(e.currentTarget.value)} />
+        <input class="git-input wide" type="password" placeholder={tr("Token", "Токен")} value={token()} onInput={(e) => setToken(e.currentTarget.value)} />
         <button class="view-button primary" type="submit" disabled={!token().trim()}>
-          Сохранить в связке ключей
+          {tr("Save to keyring", "Сохранить в связке ключей")}
         </button>
       </div>
     </form>
@@ -211,9 +219,9 @@ function Conflicts(props: { status: GitStatus }) {
   return (
     <Show when={props.status.conflicts.length}>
       <section class="git-section git-conflicts">
-        <h2>Конфликты</h2>
+        <h2>{tr("Conflicts", "Конфликты")}</h2>
         <p class="muted">
-          Одни и те же блоки изменили на двух устройствах. Обе версии сохранены рядом; на странице выберите у нужной «Оставить эту».
+          {tr("The same blocks were edited on two devices. Both versions are kept side by side; on the page, choose “Keep this” on the one you want.", "Одни и те же блоки изменили на двух устройствах. Обе версии сохранены рядом; на странице выберите у нужной «Оставить эту».")}
         </p>
         <For each={props.status.conflicts}>
           {(c) => (
@@ -221,7 +229,7 @@ function Conflicts(props: { status: GitStatus }) {
               <a class="ref" onClick={() => openPage(c.page)}>
                 {c.page}
               </a>
-              <span class="muted">{c.count === 1 ? "1 конфликт" : `конфликтов: ${c.count}`}</span>
+              <span class="muted">{c.count === 1 ? tr("1 conflict", "1 конфликт") : tr(`${c.count} conflicts`, `конфликтов: ${c.count}`)}</span>
             </div>
           )}
         </For>
@@ -257,8 +265,8 @@ function Changes(props: { status: GitStatus }) {
   };
   return (
     <section class="git-section">
-      <h2>Изменения</h2>
-      <Show when={props.status.files.length} fallback={<div class="muted">Всё закоммичено.</div>}>
+      <h2>{tr("Changes", "Изменения")}</h2>
+      <Show when={props.status.files.length} fallback={<div class="muted">{tr("Everything is committed.", "Всё закоммичено.")}</div>}>
         <For each={props.status.files}>
           {(f) => (
             <>
@@ -266,15 +274,15 @@ function Changes(props: { status: GitStatus }) {
                 <Show when={manual()}>
                   <input type="checkbox" checked={!skip().has(f.path)} onChange={() => toggle(f.path)} />
                 </Show>
-                <span class={`git-state git-${f.state}`} title={STATE_TITLE[f.state]}>
+                <span class={`git-state git-${f.state}`} title={stateTitle(f.state)}>
                   {STATE_MARK[f.state]}
                 </span>
                 <a class="git-path" title={f.path} onClick={() => setOpen(open() === f.path ? null : f.path)}>
                   {fileLabel(f.path)}
                 </a>
                 <Show when={f.secrets.length}>
-                  <span class="git-secret" title={f.secrets.map((x) => `строка ${x.line}: ${x.kind}`).join("\n")}>
-                    ⚠ похоже на секрет ({f.secrets.map((x) => x.kind).join(", ")})
+                  <span class="git-secret" title={f.secrets.map((x) => tr(`line ${x.line}: ${x.kind}`, `строка ${x.line}: ${x.kind}`)).join("\n")}>
+                    {tr(`⚠ looks like a secret (${f.secrets.map((x) => x.kind).join(", ")})`, `⚠ похоже на секрет (${f.secrets.map((x) => x.kind).join(", ")})`)}
                   </span>
                 </Show>
               </div>
@@ -286,28 +294,30 @@ function Changes(props: { status: GitStatus }) {
         </For>
         <Show when={secrets().length}>
           <div class="git-warning">
-            В изменениях есть строки, похожие на пароли или токены ({secrets().map((f) => fileLabel(f.path)).join(", ")}). После отправки в удалённый
-            репозиторий они останутся в истории. Лучше убрать их из заметок до коммита.
-            <Show when={!manual()}> Авто-режим такие файлы не коммитит — только кнопкой «Закоммитить сейчас».</Show>
+            {tr(
+              `Changes contain lines that look like passwords or tokens (${secrets().map((f) => fileLabel(f.path)).join(", ")}). Once pushed to a remote repository, they will remain in history. It's best to remove them from your notes before committing.`,
+              `В изменениях есть строки, похожие на пароли или токены (${secrets().map((f) => fileLabel(f.path)).join(", ")}). После отправки в удалённый репозиторий они останутся в истории. Лучше убрать их из заметок до коммита.`,
+            )}
+            <Show when={!manual()}>{tr(" Auto mode skips such files — use “Commit now” instead.", " Авто-режим такие файлы не коммитит — только кнопкой «Закоммитить сейчас».")}</Show>
           </div>
         </Show>
         <Show
           when={manual()}
           fallback={
             <div class="git-line">
-              <span class="muted">Авто-режим: изменения коммитятся сами после паузы в {props.status.config.idle} с.</span>
+              <span class="muted">{tr(`Auto mode: changes are committed automatically after a ${props.status.config.idle}s pause.`, `Авто-режим: изменения коммитятся сами после паузы в ${props.status.config.idle} с.`)}</span>
               <span class="spacer" />
               <button class="view-button" onClick={commit}>
-                Закоммитить сейчас
+                {tr("Commit now", "Закоммитить сейчас")}
               </button>
             </div>
           }
         >
-          <textarea class="git-message" rows="2" placeholder={`Сообщение (пусто — по шаблону: ${props.status.config.commit})`} value={message()} onInput={(e) => setMessage(e.currentTarget.value)} />
+          <textarea class="git-message" rows="2" placeholder={tr(`Message (empty — use template: ${props.status.config.commit})`, `Сообщение (пусто — по шаблону: ${props.status.config.commit})`)} value={message()} onInput={(e) => setMessage(e.currentTarget.value)} />
           <div class="git-line">
             <span class="spacer" />
             <button class="view-button primary" disabled={!chosen().length} onClick={commit}>
-              Закоммитить ({chosen().length})
+              {tr(`Commit (${chosen().length})`, `Закоммитить (${chosen().length})`)}
             </button>
           </div>
         </Show>
@@ -330,7 +340,7 @@ function FileDiff(props: { path: string }) {
     <pre class="diff git-diff">
       <Show when={lines()} fallback="…">
         {(l) => (
-          <Show when={l().length} fallback={<div class="muted">Не текстовый файл.</div>}>
+          <Show when={l().length} fallback={<div class="muted">{tr("Binary file.", "Не текстовый файл.")}</div>}>
             <For each={collapse(l())}>
               {([op, line]) => <div class={op === "+" ? "diff-add" : op === "-" ? "diff-del" : op === "…" ? "diff-gap" : "diff-same"}>{op === "…" ? line : `${op} ${line}`}</div>}
             </For>
@@ -374,34 +384,34 @@ function Settings(props: { status: GitStatus }) {
   };
   return (
     <section class="git-section">
-      <h2>Настройки</h2>
+      <h2>{tr("Settings", "Настройки")}</h2>
       <label class="git-field">
-        <span>Удалённый репозиторий</span>
+        <span>{tr("Remote repository", "Удалённый репозиторий")}</span>
         <div class="git-line">
-          <input class="git-input wide" placeholder="git@github.com:me/notes.git или https://…" value={remote()} onInput={(e) => setRemote(e.currentTarget.value)} />
+          <input class="git-input wide" placeholder={tr("git@github.com:me/notes.git or https://…", "git@github.com:me/notes.git или https://…")} value={remote()} onInput={(e) => setRemote(e.currentTarget.value)} />
           <button class="view-button" disabled={remote().trim() === (props.status.remote ?? "")} onClick={saveRemote}>
-            Сохранить
+            {tr("Save", "Сохранить")}
           </button>
         </div>
       </label>
       <div class="git-field">
-        <span>Режим</span>
+        <span>{tr("Mode", "Режим")}</span>
         <div class="git-line">
           <label class="git-radio">
             <input type="radio" name="git-mode" checked={config().mode === "auto"} onChange={() => void setConfig({ mode: "auto" })} />
-            Авто — коммит после паузы в правках, синхронизация раз в {Math.round(config().interval / 60)} мин
+            {tr(`Auto — commit after editing pauses, sync every ${Math.round(config().interval / 60)} min`, `Авто — коммит после паузы в правках, синхронизация раз в ${Math.round(config().interval / 60)} мин`)}
           </label>
         </div>
         <div class="git-line">
           <label class="git-radio">
             <input type="radio" name="git-mode" checked={config().mode === "manual"} onChange={() => void setConfig({ mode: "manual" })} />
-            Вручную — сами выбираете файлы и пишете сообщение
+            {tr("Manual — choose files and write commit messages yourself", "Вручную — сами выбираете файлы и пишете сообщение")}
           </label>
         </div>
       </div>
       <Show when={config().mode === "auto"}>
         <label class="git-field">
-          <span>Синхронизировать каждые, мин</span>
+          <span>{tr("Sync interval, min", "Синхронизировать каждые, мин")}</span>
           <input
             class="git-input narrow"
             type="number"
@@ -412,7 +422,7 @@ function Settings(props: { status: GitStatus }) {
         </label>
       </Show>
       <label class="git-field">
-        <span>Шаблон сообщения коммита</span>
+        <span>{tr("Commit message template", "Шаблон сообщения коммита")}</span>
         <input class="git-input wide" value={config().commit} onChange={(e) => void setConfig({ commit: e.currentTarget.value })} />
         <span class="muted">{"{{date}}, {{device}}, {{pages}}"}</span>
       </label>

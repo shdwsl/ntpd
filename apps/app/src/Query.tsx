@@ -3,6 +3,7 @@
 
 import { createEffect, createMemo, createResource, createSignal, For, Match, on, Show, Switch } from "solid-js";
 import { api, type BlockKey, type BlockView, type ItemView, type QueryResult, type UiView, type ViewTarget } from "./api";
+import { tr } from "./i18n";
 import { openMenuAt, Picker } from "./Menu";
 import { pluginViews } from "./plugins";
 import { UiRoot } from "./Ui";
@@ -26,17 +27,12 @@ import {
   ViewControls,
 } from "./ViewSettings";
 
-const VIEWS = [
-  ["table", "Таблица"],
-  ["list", "Список"],
-  ["kanban", "Канбан"],
-  ["gallery", "Галерея"],
-] as const;
-export type View = (typeof VIEWS)[number][0];
+const BUILTIN_VIEWS = ["table", "list", "kanban", "gallery"] as const;
+export type View = (typeof BUILTIN_VIEWS)[number];
 
 export const isQuery = (content: string) => /^```query(\s|$)/.test(content);
 
-const BUILTIN: string[] = VIEWS.map(([k]) => k);
+const BUILTIN: string[] = [...BUILTIN_VIEWS];
 
 /** The fence line with option `name=` set (`null` removes it). */
 function withOption(content: string, name: string, value: string | null): string {
@@ -63,7 +59,13 @@ export function availableViews(): string[] {
   const taken = new Set([...BUILTIN, ...pages].map((v) => v.toLowerCase()));
   return [...BUILTIN, ...pages, ...pluginViews().filter((v) => !taken.has(v.toLowerCase()))];
 }
-const viewLabel = (v: string) => VIEWS.find(([k]) => k === v)?.[1] ?? v;
+const viewLabel = (v: string) =>
+  ({
+    table: tr("Table", "Таблица"),
+    list: tr("List", "Список"),
+    kanban: tr("Kanban", "Канбан"),
+    gallery: tr("Gallery", "Галерея"),
+  })[v] ?? v;
 const sameView = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** Picks which views the switcher offers: for this query (`views=`) or the whole graph. */
@@ -79,7 +81,7 @@ function switcherMenu(el: HTMLElement, own: string[] | null, setOwn: ((v: string
         run: () => void setGraphViews(toggle(graph, v)).then(() => switcherMenu(el, own, null)),
       })),
       "separator",
-      { label: "Как было: четыре стандартных", run: () => void setGraphViews(null) },
+      { label: tr("Default: four built-in views", "Как было: четыре стандартных"), run: () => void setGraphViews(null) },
     ]);
   if (!setOwn) return graphMenu();
   const mine = own ?? graph;
@@ -95,8 +97,8 @@ function switcherMenu(el: HTMLElement, own: string[] | null, setOwn: ((v: string
       },
     })),
     "separator",
-    ...(own ? [{ label: "Как у всего графа", run: () => setOwn(null) }] : []),
-    { label: "Для всех запросов графа…", run: graphMenu },
+    ...(own ? [{ label: tr("Same as graph", "Как у всего графа"), run: () => setOwn(null) }] : []),
+    { label: tr("For all graph queries…", "Для всех запросов графа…"), run: graphMenu },
   ]);
 }
 
@@ -115,7 +117,7 @@ export function QueryBlock(props: { block: BlockView; onEdit: () => void }) {
   );
   return (
     <Collection
-      title="Запрос"
+      title={tr("Query", "Запрос")}
       onTitle={props.onEdit}
       result={data()?.result}
       custom={data()?.custom ?? null}
@@ -157,7 +159,7 @@ export function TypeObjects(props: { type: string; query?: string; title?: strin
   };
   return (
     <Collection
-      title={props.title ?? "Объекты"}
+      title={props.title ?? tr("Objects", "Объекты")}
       result={data()?.result}
       custom={data()?.custom ?? null}
       source={source()}
@@ -205,7 +207,7 @@ export function Collection(props: {
   const shown = createMemo(() => applySettings(props.result, settings()));
   const view = (): View => {
     const v = props.view;
-    if (v && VIEWS.some(([k]) => k === v)) return v;
+    if (v && BUILTIN.includes(v)) return v;
     const r = props.result;
     if (r?.kind === "groups") return "kanban";
     if (r?.kind === "items" && r.items.some((i) => i.properties.length)) return "table";
@@ -232,7 +234,7 @@ export function Collection(props: {
   return (
     <div class="query" onClick={(e) => e.stopPropagation()}>
       <div class="query-head">
-        <span class="query-title" classList={{ editable: !!props.onTitle }} title={props.onTitle ? "Нажмите, чтобы изменить запрос" : undefined} onClick={() => props.onTitle?.()}>
+        <span class="query-title" classList={{ editable: !!props.onTitle }} title={props.onTitle ? tr("Click to edit query", "Нажмите, чтобы изменить запрос") : undefined} onClick={() => props.onTitle?.()}>
           {props.title}
           <Show when={count() !== null}>
             <span class="query-count">{count()}</span>
@@ -243,7 +245,7 @@ export function Collection(props: {
         </Show>
         <span class="spacer" />
         <Show when={props.help}>
-          <button class="view-button" title="Справка по запросам" onClick={() => props.help!()}>
+          <button class="view-button" title={tr("Query help", "Справка по запросам")} onClick={() => props.help!()}>
             ?
           </button>
         </Show>
@@ -261,7 +263,7 @@ export function Collection(props: {
         <Show when={collection() || props.custom}>
           <button
             class="view-button"
-            title={props.onSwitcher ? "Какие виды предлагать: для этого запроса или для всего графа" : "Какие виды предлагать в запросах графа"}
+            title={props.onSwitcher ? tr("Which views to offer: for this query or the whole graph", "Какие виды предлагать: для этого запроса или для всего графа") : tr("Which views to offer in graph queries", "Какие виды предлагать в запросах графа")}
             onClick={(e) => switcherMenu(e.currentTarget, props.switcher ?? null, props.onSwitcher ?? null)}
           >
             ⋯
@@ -317,7 +319,7 @@ function Results(props: {
     return [...by.entries()].sort((a, b) => (order.indexOf(a[0]) + 1 || 99) - (order.indexOf(b[0]) + 1 || 99));
   };
   return (
-    <Show when={items().length} fallback={<div class="query-empty">Ничего не найдено</div>}>
+    <Show when={items().length} fallback={<div class="query-empty">{tr("Nothing found", "Ничего не найдено")}</div>}>
       <Switch>
         <Match when={props.view === "table"}>
           <Table items={items()} all={props.all} baseType={props.baseType} settings={props.settings} onSettings={props.onSettings} />
@@ -469,7 +471,7 @@ function StatusCell(props: { item: ItemView }) {
       <Picker
         class={`status-select status-${cat()}`}
         value={props.item.status ?? ""}
-        options={[...wf().values.map((v) => [v.name, v.name] as const), ["", "Без статуса"] as const]}
+        options={[...wf().values.map((v) => [v.name, v.name] as const), ["", tr("No status", "Без статуса")] as const]}
         label={props.item.status ?? "—"}
         onChange={(v) => void setGroupValue(props.item, wf().key, v)}
       />

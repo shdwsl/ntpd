@@ -1,6 +1,7 @@
 import { createEffect, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, useContext } from "solid-js";
 import { api, type BlockKey, type BlockView } from "./api";
 import { dragging, drop, startDrag, takeSuppressedClick } from "./dnd";
+import { lang, tr } from "./i18n";
 import { type Category, markerInfo, render, splitMarker, toggleMarker } from "./markdown";
 import { copyText, type MenuEntry, openMenu } from "./Menu";
 import { copyRich, outlineHtml, outlineText } from "./clipboard";
@@ -81,7 +82,7 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
         <span
           class="fold"
           classList={{ shown: hasChildren(), folded: folded() }}
-          title={folded() ? "Развернуть" : "Свернуть"}
+          title={folded() ? tr("Expand", "Развернуть") : tr("Collapse", "Свернуть")}
           onClick={() => setCollapsedFor(key(), !folded())}
         >
           ▾
@@ -89,7 +90,7 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
         <span
           class="bullet"
           classList={{ folded: folded() }}
-          title="Открыть блок (Shift — в правой панели); перетащите, чтобы переместить"
+          title={tr("Open block (Shift — in right sidebar); drag to move", "Открыть блок (Shift — в правой панели); перетащите, чтобы переместить")}
           onPointerDown={(e) => !props.readonly && startDrag(e, key())}
           onClick={(e) => {
             if (takeSuppressedClick()) return;
@@ -104,10 +105,14 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
           <Show when={conflict()}>
             {(c) => (
               <div class="conflict-bar">
-                <span>{c().side === "ours" ? "Конфликт слияния: версия с этого устройства" : "Конфликт слияния: версия с другого устройства"}</span>
+                <span>
+                  {c().side === "ours"
+                    ? tr("Merge conflict: version from this device", "Конфликт слияния: версия с этого устройства")
+                    : tr("Merge conflict: version from another device", "Конфликт слияния: версия с другого устройства")}
+                </span>
                 <Show when={!props.readonly}>
-                  <button title="Удалить другую версию" onClick={() => void exec({ cmd: "resolve_conflict", block: key() }, null)}>
-                    Оставить эту
+                  <button title={tr("Discard the other version", "Удалить другую версию")} onClick={() => void exec({ cmd: "resolve_conflict", block: key() }, null)}>
+                    {tr("Keep this", "Оставить эту")}
                   </button>
                 </Show>
               </div>
@@ -131,10 +136,21 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
           <Show when={!props.readonly && (arePropsShown(key()) || hiddenCount(props.block.properties, props.block.types))}>
             <button
               class="props-toggle"
-              title={arePropsShown(key()) ? "Скрыть свойства и пустые поля, которые скрыты по умолчанию" : "Показать скрытые свойства и пустые поля"}
+              title={
+                arePropsShown(key())
+                  ? tr("Hide properties and empty fields hidden by default", "Скрыть свойства и пустые поля, которые скрыты по умолчанию")
+                  : tr("Show hidden properties and empty fields", "Показать скрытые свойства и пустые поля")
+              }
               onClick={(e) => (e.stopPropagation(), togglePropsShown(key()))}
             >
-              {arePropsShown(key()) ? "скрыть" : `${hiddenCount(props.block.properties, props.block.types)} ${plural(hiddenCount(props.block.properties, props.block.types), "скрытое свойство", "скрытых свойства", "скрытых свойств")}`}
+              {arePropsShown(key())
+                ? tr("hide", "скрыть")
+                : (() => {
+                    const n = hiddenCount(props.block.properties, props.block.types);
+                    return lang() === "ru"
+                      ? `${n} ${plural(n, "скрытое свойство", "скрытых свойства", "скрытых свойств")}`
+                      : `${n} ${n === 1 ? "hidden property" : "hidden properties"}`;
+                  })()}
             </button>
           </Show>
         </div>
@@ -161,18 +177,18 @@ function bulletMenu(b: BlockView, page: string, readonly: boolean): MenuEntry[] 
   const at = { kind: "block" as const, page, block: b.key };
   const wf = workflowFor(b.types);
   const items: MenuEntry[] = [
-    { label: "Открыть блок", run: () => navigate(at) },
-    { label: "Открыть в правой панели", hint: "Shift+клик", run: () => openInSidebar(at) },
+    { label: tr("Open block", "Открыть блок"), run: () => navigate(at) },
+    { label: tr("Open in right sidebar", "Открыть в правой панели"), hint: tr("Shift+click", "Shift+клик"), run: () => openInSidebar(at) },
     "separator",
     {
-      label: "Скопировать ссылку на блок",
+      label: tr("Copy block reference", "Скопировать ссылку на блок"),
       run: async () => {
         const out = await exec({ cmd: "ref_block", block: b.key }, null);
         if (out?.block_id) await copyText(`((${out.block_id}))`);
       },
     },
     {
-      label: "Скопировать",
+      label: tr("Copy", "Скопировать"),
       run: async () => {
         const text = outlineText(b);
         await copyRich(text, outlineHtml(text));
@@ -181,7 +197,7 @@ function bulletMenu(b: BlockView, page: string, readonly: boolean): MenuEntry[] 
   ];
   if (readonly) return items;
   items.push({
-    label: "Вырезать",
+    label: tr("Cut", "Вырезать"),
     run: async () => {
       const text = outlineText(b);
       await copyRich(text, outlineHtml(text));
@@ -190,20 +206,24 @@ function bulletMenu(b: BlockView, page: string, readonly: boolean): MenuEntry[] 
   });
   items.push("separator");
   if (!splitMarker(b.content, wf)[0] && wf.cycle[0])
-    items.push({ label: "Сделать задачей", hint: wf.cycle[0], run: () => exec({ cmd: "set_content", block: b.key, content: `${wf.cycle[0]} ${b.content}`.trimEnd() }, null) });
+    items.push({
+      label: tr("Make task", "Сделать задачей"),
+      hint: wf.cycle[0],
+      run: () => exec({ cmd: "set_content", block: b.key, content: `${wf.cycle[0]} ${b.content}`.trimEnd() }, null),
+    });
   const empty = emptyFields(b.properties, b.types).length;
   if (empty || hiddenCount(b.properties, b.types) || arePropsShown(b.key))
     items.push(
       arePropsShown(b.key)
-        ? { label: "Скрыть поля", run: () => togglePropsShown(b.key) }
-        : { label: "Показать все поля", hint: empty ? `${empty} пуст.` : undefined, run: () => togglePropsShown(b.key) },
+        ? { label: tr("Hide fields", "Скрыть поля"), run: () => togglePropsShown(b.key) }
+        : { label: tr("Show all fields", "Показать все поля"), hint: empty ? `${empty} ${tr("empty", "пуст.")}` : undefined, run: () => togglePropsShown(b.key) },
     );
   if (b.children.length)
     items.push(
-      { label: "Развернуть всё", run: () => setFoldedTree(b, false) },
-      { label: "Свернуть всё", run: () => setFoldedTree(b, true) },
+      { label: tr("Expand all", "Развернуть всё"), run: () => setFoldedTree(b, false) },
+      { label: tr("Collapse all", "Свернуть всё"), run: () => setFoldedTree(b, true) },
     );
-  items.push("separator", { label: "Удалить", danger: true, run: () => exec({ cmd: "delete", blocks: [b.key] }, null) });
+  items.push("separator", { label: tr("Delete", "Удалить"), danger: true, run: () => exec({ cmd: "delete", blocks: [b.key] }, null) });
   return items.filter((it, i, all) => it !== "separator" || (i > 0 && all[i - 1] !== "separator" && i < all.length - 1));
 }
 
@@ -233,7 +253,13 @@ function StatusIcon(props: { category: Category }) {
   );
 }
 
-const CATEGORY_NAMES: Record<Category, string> = { todo: "сделать", active: "в работе", done: "готово", canceled: "отменено" };
+const categoryName = (c: Category): string =>
+  ({
+    todo: tr("to do", "сделать"),
+    active: tr("in progress", "в работе"),
+    done: tr("done", "готово"),
+    canceled: tr("canceled", "отменено"),
+  })[c];
 
 function Rendered(props: { block: BlockView; readonly?: boolean }) {
   const pane = useContext(PaneContext);
@@ -254,7 +280,7 @@ function Rendered(props: { block: BlockView; readonly?: boolean }) {
   const statusMenu = (): MenuEntry[] => [
     ...wf().values.map((v) => ({
       label: v.name,
-      hint: CATEGORY_NAMES[markerInfo(v.name, wf()).category],
+      hint: categoryName(markerInfo(v.name, wf()).category),
       checked: v.name === parts()[0],
       icon: (
         <span class={`task status-${markerInfo(v.name, wf()).category}`} style={v.color ? { color: colorOf(v.color) } : undefined}>
@@ -264,7 +290,7 @@ function Rendered(props: { block: BlockView; readonly?: boolean }) {
       run: () => setMarker(v.name),
     })),
     "separator",
-    { label: "Убрать статус", run: () => setMarker(null) },
+    { label: tr("Remove status", "Убрать статус"), run: () => setMarker(null) },
   ];
   const edit = () => !props.readonly && (select(null), setEditing({ block: props.block.key, caret: props.block.content.length, pane }));
   const onClick = (e: MouseEvent) => {
@@ -282,7 +308,10 @@ function Rendered(props: { block: BlockView; readonly?: boolean }) {
           <button
             class={`task status-${info()!.category}`}
             style={info()!.color ? { color: colorOf(info()!.color) } : undefined}
-            title={`${m()} (${CATEGORY_NAMES[info()!.category]}) — нажмите, чтобы ${info()!.category === "done" ? "вернуть" : "завершить"} (${shortcut("Enter")} — по кругу)`}
+            title={tr(
+              `${m()} (${categoryName(info()!.category)}) — click to ${info()!.category === "done" ? "reopen" : "complete"} (${shortcut("Enter")} to cycle)`,
+              `${m()} (${categoryName(info()!.category)}) — нажмите, чтобы ${info()!.category === "done" ? "вернуть" : "завершить"} (${shortcut("Enter")} — по кругу)`,
+            )}
             disabled={props.readonly}
             onClick={toggle}
             onContextMenu={(e) => !props.readonly && openMenu(e, statusMenu())}
@@ -311,7 +340,7 @@ function Rendered(props: { block: BlockView; readonly?: boolean }) {
             {(t) => (
               <a
                 class="type-chip"
-                title={`Тип ${t}`}
+                title={`${tr("Type", "Тип")} ${t}`}
                 onClick={(e) => {
                   e.stopPropagation();
                   openPage(t);

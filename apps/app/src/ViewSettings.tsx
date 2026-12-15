@@ -4,6 +4,7 @@
 
 import { createSignal, For, Show } from "solid-js";
 import type { ItemView, PropSpec, QueryResult } from "./api";
+import { locale, tr } from "./i18n";
 import { Picker } from "./Menu";
 import { schema, specsFor, visibleTypes, workflowFor } from "./state";
 
@@ -54,7 +55,7 @@ export function saveSettings(key: string | undefined, s: Settings) {
 }
 
 export function fieldLabel(f: string): string {
-  return { [NAME]: "Название", [STATUS]: "Статус", [TAGS]: "Теги", [PAGE]: "Страница" }[f] ?? f;
+  return { [NAME]: tr("Name", "Название"), [STATUS]: tr("Status", "Статус"), [TAGS]: tr("Tags", "Теги"), [PAGE]: tr("Page", "Страница") }[f] ?? f;
 }
 
 const clean = (v: string) => v.trim().replace(/^#/, "").replace(/^\[\[(.*)\]\]$/, "$1").trim();
@@ -108,7 +109,7 @@ export function choicesOf(items: ItemView[], f: string): string[] {
     for (const i of items) for (const s of specsFor(i.types, [f])) if (s.key === f) for (const v of s.values) add(v.name);
   }
   for (const i of items) for (const v of valuesOf(i, f)) add(v);
-  return f === STATUS ? out : out.sort((a, b) => a.localeCompare(b, "ru"));
+  return f === STATUS ? out : out.sort((a, b) => a.localeCompare(b, locale()));
 }
 
 /** Fields whose values are picked from a list rather than typed. */
@@ -148,7 +149,7 @@ function compare(a: ItemView, b: ItemView, k: SortKey): number {
     const at = (i: ItemView, v: string) => workflowFor(i.types).values.findIndex((e) => e.name === v);
     c = at(a, x) - at(b, y);
   } else if (!isNaN(+x) && !isNaN(+y)) c = +x - +y;
-  else c = x.localeCompare(y, "ru", { numeric: true });
+  else c = x.localeCompare(y, locale(), { numeric: true });
   return k.desc ? -c : c;
 }
 
@@ -179,13 +180,13 @@ export function toggleSort(s: Settings, field: string): Settings {
   return { ...s, sort };
 }
 
-const OPS: [Op, string][] = [
-  ["in", "одно из"],
-  ["notin", "ни одно из"],
-  ["contains", "содержит"],
-  ["notcontains", "не содержит"],
-  ["empty", "пусто"],
-  ["notempty", "не пусто"],
+const ops = (): [Op, string][] => [
+  ["in", tr("is any of", "одно из")],
+  ["notin", tr("is none of", "ни одно из")],
+  ["contains", tr("contains", "содержит")],
+  ["notcontains", tr("does not contain", "не содержит")],
+  ["empty", tr("is empty", "пусто")],
+  ["notempty", tr("is not empty", "не пусто")],
 ];
 
 type Panel = "filter" | "sort" | "columns" | null;
@@ -215,13 +216,13 @@ export function ViewControls(props: {
     <>
       <div class="view-controls">
         <button class="view-button" classList={{ active: panel() === "filter" || props.settings.filters.length > 0 }} onClick={() => toggle("filter")}>
-          Фильтр{props.settings.filters.length ? ` · ${props.settings.filters.length}` : ""}
+          {tr("Filter", "Фильтр")}{props.settings.filters.length ? ` · ${props.settings.filters.length}` : ""}
         </button>
         <button class="view-button" classList={{ active: panel() === "sort" || props.settings.sort.length > 0 }} onClick={() => toggle("sort")}>
-          Сортировка{props.settings.sort.length ? ` · ${props.settings.sort.length}` : ""}
+          {tr("Sort", "Сортировка")}{props.settings.sort.length ? ` · ${props.settings.sort.length}` : ""}
         </button>
         <button class="view-button" classList={{ active: panel() === "columns" }} onClick={() => toggle("columns")}>
-          Колонки
+          {tr("Columns", "Колонки")}
         </button>
       </div>
       <Show when={panel()}>
@@ -237,7 +238,7 @@ export function ViewControls(props: {
                   />
                   <Picker
                     value={f.op}
-                    options={OPS.filter(([o]) => (isChoice(props.items, f.field) ? o !== "contains" && o !== "notcontains" : o !== "in" && o !== "notin"))}
+                    options={ops().filter(([o]) => (isChoice(props.items, f.field) ? o !== "contains" && o !== "notcontains" : o !== "in" && o !== "notin"))}
                     onChange={(op) => setFilter(i(), { op })}
                   />
                   <Show when={f.op === "in" || f.op === "notin"}>
@@ -259,9 +260,9 @@ export function ViewControls(props: {
                     </div>
                   </Show>
                   <Show when={f.op === "contains" || f.op === "notcontains"}>
-                    <input class="view-text" placeholder="текст" value={f.text} onInput={(e) => setFilter(i(), { text: e.currentTarget.value })} />
+                    <input class="view-text" placeholder={tr("text", "текст")} value={f.text} onInput={(e) => setFilter(i(), { text: e.currentTarget.value })} />
                   </Show>
-                  <button class="view-button view-remove" title="Убрать" onClick={() => set({ filters: props.settings.filters.filter((_, j) => j !== i()) })}>
+                  <button class="view-button view-remove" title={tr("Remove", "Убрать")} onClick={() => set({ filters: props.settings.filters.filter((_, j) => j !== i()) })}>
                     ×
                   </button>
                 </div>
@@ -269,11 +270,11 @@ export function ViewControls(props: {
             </For>
             <div class="view-row">
               <button class="view-button" onClick={addFilter}>
-                + условие
+                {tr("+ condition", "+ условие")}
               </button>
               <Show when={props.settings.filters.length}>
                 <button class="view-button" onClick={() => set({ filters: [] })}>
-                  сбросить
+                  {tr("reset", "сбросить")}
                 </button>
               </Show>
             </div>
@@ -282,12 +283,12 @@ export function ViewControls(props: {
             <For each={props.settings.sort}>
               {(k, i) => (
                 <div class="view-row">
-                  <span class="view-label">{i() ? "затем" : "по"}</span>
+                  <span class="view-label">{i() ? tr("then", "затем") : tr("by", "по")}</span>
                   <Picker value={k.field} options={fields().map((x) => [x, fieldLabel(x)] as const)} onChange={(field) => setSortKey(i(), { field })} />
                   <button class="view-button" onClick={() => setSortKey(i(), { desc: !k.desc })}>
-                    {k.desc ? "по убыванию ↓" : "по возрастанию ↑"}
+                    {k.desc ? tr("descending ↓", "по убыванию ↓") : tr("ascending ↑", "по возрастанию ↑")}
                   </button>
-                  <button class="view-button view-remove" title="Убрать" onClick={() => set({ sort: props.settings.sort.filter((_, j) => j !== i()) })}>
+                  <button class="view-button view-remove" title={tr("Remove", "Убрать")} onClick={() => set({ sort: props.settings.sort.filter((_, j) => j !== i()) })}>
                     ×
                   </button>
                 </div>
@@ -302,11 +303,11 @@ export function ViewControls(props: {
                   if (field) set({ sort: [...props.settings.sort, { field, desc: false }] });
                 }}
               >
-                + поле
+                {tr("+ field", "+ поле")}
               </button>
               <Show when={props.settings.sort.length}>
                 <button class="view-button" onClick={() => set({ sort: [] })}>
-                  сбросить
+                  {tr("reset", "сбросить")}
                 </button>
               </Show>
             </div>

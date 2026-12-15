@@ -3,6 +3,7 @@
 // there to fill in, and adding a key suggests them first.
 
 import type { PropSpec, PropType } from "./api";
+import { tr } from "./i18n";
 
 const spec = (key: string, ty: PropType, description: string, values: string[] = [], show: PropSpec["show"] = "always"): PropSpec => ({
   key,
@@ -25,32 +26,42 @@ const spec = (key: string, ty: PropType, description: string, values: string[] =
 const TYPES = ["text", "number", "enum", "date", "ref", "image", "url", "bool"];
 
 /** A property page (`kind: property`): its definition, field by field. */
-const PROPERTY: PropSpec[] = [
-  spec("type", "enum", "Тип значения", TYPES),
+const propertySpecs = (): PropSpec[] => [
+  spec("type", "enum", tr("Value type", "Тип значения"), TYPES),
   spec(
     "show",
     "enum",
-    "Когда показывать у объектов: always — всегда, даже пустое; filled — только заполненное; hidden — скрыто, пока не раскрыть на блоке",
+    tr(
+      "When to show on objects: always — even when empty; filled — only when set; hidden — until expanded on the block",
+      "Когда показывать у объектов: always — всегда, даже пустое; filled — только заполненное; hidden — скрыто, пока не раскрыть на блоке",
+    ),
     ["always", "filled", "hidden"],
   ),
-  spec("description", "text", "Подсказка у свойства"),
-  spec("many", "bool", "Несколько значений через запятую", [], "filled"),
-  spec("key", "text", "Ключ в блоках (`ключ::`), если отличается от имени страницы", [], "filled"),
-  spec("display", "enum", "Вид числа", ["stars", "progress"], "filled"),
-  spec("min", "number", "Наименьшее число", [], "filled"),
-  spec("max", "number", "Наибольшее число", [], "filled"),
-  spec("to", "text", "Для ref: тип объектов, на которые ссылается", [], "filled"),
+  spec("description", "text", tr("Property tooltip", "Подсказка у свойства")),
+  spec("many", "bool", tr("Multiple comma-separated values", "Несколько значений через запятую"), [], "filled"),
+  spec("key", "text", tr("Key in blocks (`key::`) if different from page name", "Ключ в блоках (`ключ::`), если отличается от имени страницы"), [], "filled"),
+  spec("display", "enum", tr("Number display", "Вид числа"), ["stars", "progress"], "filled"),
+  spec("min", "number", tr("Minimum value", "Наименьшее число"), [], "filled"),
+  spec("max", "number", tr("Maximum value", "Наибольшее число"), [], "filled"),
+  spec("to", "text", tr("For ref: target object type", "Для ref: тип объектов, на которые ссылается"), [], "filled"),
 ];
 
 /** Any page: what `kind` makes it. */
-const KIND = spec("kind", "enum", "type — тип объектов, property — определение свойства, view — представление", ["type", "property", "view"], "filled");
+const kindSpec = (): PropSpec =>
+  spec(
+    "kind",
+    "enum",
+    tr("type — object type, property — property definition, view — custom view", "type — тип объектов, property — определение свойства, view — представление"),
+    ["type", "property", "view"],
+    "filled",
+  );
 
 /** Specs of a page's own frontmatter fields, by its `kind`. */
 export function metaSpecs(frontmatter: [string, string][]): PropSpec[] {
   const kind = frontmatter.find(([k]) => k === "kind")?.[1]?.trim();
-  if (kind === "property") return [KIND, ...PROPERTY];
+  if (kind === "property") return [kindSpec(), ...propertySpecs()];
   // Every page may get a `kind` (that's how a tag becomes a type): its values are picked from the list.
-  return [KIND];
+  return [kindSpec()];
 }
 
 /** Keys of `metaSpecs` suggested only once typed: a page without `kind` gets it offered for `k…`,

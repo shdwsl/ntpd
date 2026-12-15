@@ -1,6 +1,7 @@
 // `/` commands in the block editor, as in Logseq: a searchable list of things to insert.
 // Each command is a pure edit of the block text; the editor applies the result.
 
+import { tr } from "./i18n";
 import { splitMarker } from "./markdown";
 import { typesInText, workflowFor } from "./state";
 
@@ -72,55 +73,65 @@ const property = (key: string, value: string): Pick<SlashCommand, "apply" | "pro
 
 const TASK_HINTS = ["TODO", "DOING", "DONE", "CANCELED"];
 
-export const COMMANDS: SlashCommand[] = [
-  { label: "Сделать", hint: "TODO", keywords: "todo task задача", apply: marker("TODO") },
-  { label: "В работе", hint: "DOING", keywords: "doing now", apply: marker("DOING") },
-  { label: "Готово", hint: "DONE", keywords: "done выполнено", apply: marker("DONE") },
-  { label: "Отменено", hint: "CANCELED", keywords: "canceled cancelled", apply: marker("CANCELED") },
-  { label: "Без статуса", hint: "", keywords: "remove status убрать", apply: marker(null) },
-  { label: "Ссылка на страницу", hint: "[[]]", keywords: "page reference link", apply: (t, a) => insert(t, a, "[[]]", 2) },
-  { label: "Ссылка на блок", hint: "(())", keywords: "block reference", apply: (t, a) => insert(t, a, "(())", 2) },
-  { label: "Тег", hint: "#", keywords: "tag", apply: (t, a) => insert(t, a, "#") },
-  { label: "Сегодня", hint: "дата", keywords: "today date journal", apply: (t, a) => insert(t, a, `[[${day(0)}]]`) },
-  { label: "Завтра", hint: "дата", keywords: "tomorrow date", apply: (t, a) => insert(t, a, `[[${day(1)}]]`) },
-  { label: "Вчера", hint: "дата", keywords: "yesterday date", apply: (t, a) => insert(t, a, `[[${day(-1)}]]`) },
-  {
-    label: "Текущее время",
-    hint: "чч:мм",
-    keywords: "current time now",
-    apply: (t, a) => {
-      const d = new Date();
-      return insert(t, a, `${pad(d.getHours())}:${pad(d.getMinutes())}`);
+export function commands(): SlashCommand[] {
+  return [
+    { label: tr("To Do", "Сделать"), hint: "TODO", keywords: tr("todo task сделать задача", "todo task задача"), apply: marker("TODO") },
+    { label: tr("Doing", "В работе"), hint: "DOING", keywords: tr("doing now в работе", "doing now"), apply: marker("DOING") },
+    { label: tr("Done", "Готово"), hint: "DONE", keywords: tr("done готово выполнено", "done выполнено"), apply: marker("DONE") },
+    { label: tr("Canceled", "Отменено"), hint: "CANCELED", keywords: tr("canceled cancelled отменено", "canceled cancelled"), apply: marker("CANCELED") },
+    { label: tr("No status", "Без статуса"), hint: "", keywords: tr("remove clear status убрать без статуса", "remove status убрать"), apply: marker(null) },
+    { label: tr("Page reference", "Ссылка на страницу"), hint: "[[]]", keywords: tr("page reference link ссылка страница", "page reference link"), apply: (t, a) => insert(t, a, "[[]]", 2) },
+    { label: tr("Block reference", "Ссылка на блок"), hint: "(())", keywords: tr("block reference ссылка блок", "block reference"), apply: (t, a) => insert(t, a, "(())", 2) },
+    { label: tr("Tag", "Тег"), hint: "#", keywords: tr("tag тег", "tag"), apply: (t, a) => insert(t, a, "#") },
+    { label: tr("Today", "Сегодня"), hint: tr("date", "дата"), keywords: tr("today date journal сегодня", "today date journal"), apply: (t, a) => insert(t, a, `[[${day(0)}]]`) },
+    { label: tr("Tomorrow", "Завтра"), hint: tr("date", "дата"), keywords: tr("tomorrow date завтра", "tomorrow date"), apply: (t, a) => insert(t, a, `[[${day(1)}]]`) },
+    { label: tr("Yesterday", "Вчера"), hint: tr("date", "дата"), keywords: tr("yesterday date вчера", "yesterday date"), apply: (t, a) => insert(t, a, `[[${day(-1)}]]`) },
+    {
+      label: tr("Current time", "Текущее время"),
+      hint: tr("hh:mm", "чч:мм"),
+      keywords: tr("current time now время", "current time now"),
+      apply: (t, a) => {
+        const d = new Date();
+        return insert(t, a, `${pad(d.getHours())}:${pad(d.getMinutes())}`);
+      },
     },
-  },
-  { label: "Заголовок 1", hint: "#", keywords: "heading h1 title", apply: (t, a) => linePrefix(t, a, "# ") },
-  { label: "Заголовок 2", hint: "##", keywords: "heading h2", apply: (t, a) => linePrefix(t, a, "## ") },
-  { label: "Заголовок 3", hint: "###", keywords: "heading h3", apply: (t, a) => linePrefix(t, a, "### ") },
-  { label: "Обычный текст", hint: "", keywords: "normal text paragraph убрать заголовок", apply: (t, a) => linePrefix(t, a, "") },
-  { label: "Цитата", hint: ">", keywords: "quote blockquote", apply: (t, a) => linePrefix(t, a, "> ") },
-  { label: "Блок кода", hint: "```", keywords: "code block fence", apply: fence("") },
-  { label: "Ссылка", hint: "[](url)", keywords: "link url hyperlink", apply: (t, a) => insert(t, a, "[текст](https://)", 1, 5) },
-  { label: "Картинка", hint: "![](url)", keywords: "image picture изображение", apply: (t, a) => insert(t, a, "![](https://)", 4, 8) },
-  {
-    label: "Свойство",
-    hint: "::",
-    keywords: "property свойства",
-    // A line `::` opens the list of keys, as typing it does (Block.tsx); never the first line,
-    // which is the block's text.
-    apply: (t, a) => {
-      const before = a === 0 || t[a - 1] !== "\n" ? "\n" : "";
-      return insert(t, a, `${before}::`);
+    { label: tr("Heading 1", "Заголовок 1"), hint: "#", keywords: tr("heading h1 title заголовок", "heading h1 title"), apply: (t, a) => linePrefix(t, a, "# ") },
+    { label: tr("Heading 2", "Заголовок 2"), hint: "##", keywords: tr("heading h2 заголовок", "heading h2"), apply: (t, a) => linePrefix(t, a, "## ") },
+    { label: tr("Heading 3", "Заголовок 3"), hint: "###", keywords: tr("heading h3 заголовок", "heading h3"), apply: (t, a) => linePrefix(t, a, "### ") },
+    { label: tr("Plain text", "Обычный текст"), hint: "", keywords: tr("normal text paragraph plain убрать заголовок", "normal text paragraph убрать заголовок"), apply: (t, a) => linePrefix(t, a, "") },
+    { label: tr("Quote", "Цитата"), hint: ">", keywords: tr("quote blockquote цитата", "quote blockquote"), apply: (t, a) => linePrefix(t, a, "> ") },
+    { label: tr("Code block", "Блок кода"), hint: "```", keywords: tr("code block fence код", "code block fence"), apply: fence("") },
+    {
+      label: tr("Link", "Ссылка"),
+      hint: "[](url)",
+      keywords: tr("link url hyperlink ссылка", "link url hyperlink"),
+      apply: (t, a) => {
+        const p = tr("text", "текст");
+        return insert(t, a, `[${p}](https://)`, 1, p.length);
+      },
     },
-  },
-  { label: "Приоритет", hint: "priority::", keywords: "priority приоритет важность", ...property("priority", "high") },
-  { label: "Срок", hint: "deadline::", keywords: "deadline срок дедлайн", ...property("deadline", `[[${day(1)}]]`) },
-  { label: "Запланировано", hint: "scheduled::", keywords: "scheduled запланировать дата", ...property("scheduled", `[[${day(0)}]]`) },
-  { label: "Запрос", hint: "```query", keywords: "query lua запрос таблица", apply: fence("query") },
-  { label: "Диаграмма", hint: "```mermaid", keywords: "mermaid diagram схема", apply: fence("mermaid") },
-  { label: "Lua-код", hint: "```lua", keywords: "lua view представление код", apply: fence("lua") },
-  { label: "CSS", hint: "```css", keywords: "css style стиль представление view", apply: fence("css") },
-  { label: "Трансформация", hint: "```transform", keywords: "transform lua script скрипт правка массово", apply: fence("transform") },
-];
+    { label: tr("Image", "Картинка"), hint: "![](url)", keywords: tr("image picture картинка изображение", "image picture изображение"), apply: (t, a) => insert(t, a, "![](https://)", 4, 8) },
+    {
+      label: tr("Property", "Свойство"),
+      hint: "::",
+      keywords: tr("property свойства свойство", "property свойства"),
+      // A line `::` opens the list of keys, as typing it does (Block.tsx); never the first line,
+      // which is the block's text.
+      apply: (t, a) => {
+        const before = a === 0 || t[a - 1] !== "\n" ? "\n" : "";
+        return insert(t, a, `${before}::`);
+      },
+    },
+    { label: tr("Priority", "Приоритет"), hint: "priority::", keywords: tr("priority importance приоритет важность", "priority приоритет важность"), ...property("priority", "high") },
+    { label: tr("Deadline", "Срок"), hint: "deadline::", keywords: tr("deadline due срок дедлайн", "deadline срок дедлайн"), ...property("deadline", `[[${day(1)}]]`) },
+    { label: tr("Scheduled", "Запланировано"), hint: "scheduled::", keywords: tr("scheduled schedule date запланировать дата", "scheduled запланировать дата"), ...property("scheduled", `[[${day(0)}]]`) },
+    { label: tr("Query", "Запрос"), hint: "```query", keywords: tr("query lua table запрос таблица", "query lua запрос таблица"), apply: fence("query") },
+    { label: tr("Diagram", "Диаграмма"), hint: "```mermaid", keywords: tr("mermaid diagram chart диаграмма схема", "mermaid diagram схема"), apply: fence("mermaid") },
+    { label: tr("Lua code", "Lua-код"), hint: "```lua", keywords: tr("lua view code представление код", "lua view представление код"), apply: fence("lua") },
+    { label: tr("CSS", "CSS"), hint: "```css", keywords: tr("css style view стиль представление", "css style стиль представление view"), apply: fence("css") },
+    { label: tr("Transform", "Трансформация"), hint: "```transform", keywords: tr("transform lua script batch трансформация скрипт правка массово", "transform lua script скрипт правка массово"), apply: fence("transform") },
+  ];
+}
 
 /** Commands matching `query`: a word of the name or keywords starts with it, or the name contains
  *  it. Strict on purpose, so typing a path like `/usr` doesn't pick a command on Enter. */
@@ -128,12 +139,13 @@ export function findCommands(query: string, text = ""): SlashCommand[] {
   const q = query.toLowerCase();
   // A typed block offers its own workflow's statuses instead of the Task ones.
   const wf = workflowFor(typesInText(text));
+  const list = commands();
   const all =
     wf.source === "Task"
-      ? COMMANDS
+      ? list
       : [
           ...wf.values.map((v) => ({ label: v.name, hint: v.category ?? "", keywords: "status статус", apply: marker(v.name) })),
-          ...COMMANDS.filter((c) => !TASK_HINTS.includes(c.hint)),
+          ...list.filter((c) => !TASK_HINTS.includes(c.hint)),
         ];
   if (!q) return all;
   const score = (c: SlashCommand) => {

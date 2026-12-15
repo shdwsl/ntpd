@@ -4,6 +4,7 @@
 
 import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
 import { renderMermaidSvg } from "./html";
+import { tr } from "./i18n";
 import { dark } from "./theme";
 
 const MIN_ZOOM = 0.05;
@@ -251,7 +252,7 @@ function ViewerDialog(props: { item: ViewerItem; onClose: () => void }) {
       class="overlay centered mermaid-viewer-overlay"
       role="dialog"
       aria-modal="true"
-      aria-label={props.item.kind === "image" ? (props.item.alt || "Просмотр изображения") : "Просмотр диаграммы"}
+      aria-label={props.item.kind === "image" ? (props.item.alt || tr("Image viewer", "Просмотр изображения")) : tr("Diagram viewer", "Просмотр диаграммы")}
       onMouseDown={(e) => e.target === e.currentTarget && props.onClose()}
     >
       <div
@@ -281,7 +282,7 @@ function ViewerDialog(props: { item: ViewerItem; onClose: () => void }) {
                   setError(null);
                   fit();
                 }}
-                onError={() => setError("Не удалось загрузить изображение")}
+                onError={() => setError(tr("Failed to load image", "Не удалось загрузить изображение"))}
               />
             )}
           </Show>
@@ -292,30 +293,30 @@ function ViewerDialog(props: { item: ViewerItem; onClose: () => void }) {
         <button
           type="button"
           class="mermaid-viewer-ui mermaid-viewer-close"
-          title="Закрыть (Esc)"
-          aria-label="Закрыть"
+          title={tr("Close (Esc)", "Закрыть (Esc)")}
+          aria-label={tr("Close", "Закрыть")}
           onClick={() => props.onClose()}
         >
           ×
         </button>
         <div class="mermaid-viewer-ui mermaid-viewer-controls">
-          <button type="button" class="icon-button" title="Уменьшить (-)" aria-label="Уменьшить" onClick={() => zoomAt(1 / ZOOM_STEP)}>
+          <button type="button" class="icon-button" title={tr("Zoom out (-)", "Уменьшить (-)")} aria-label={tr("Zoom out", "Уменьшить")} onClick={() => zoomAt(1 / ZOOM_STEP)}>
             −
           </button>
           <button
             type="button"
             class="text-button"
-            title="Масштаб 100% (0)"
+            title={tr("Zoom 100% (0)", "Масштаб 100% (0)")}
             onClick={() => setZoomCentered(1)}
           >
             {Math.round(cam().z * 100)}%
           </button>
-          <button type="button" class="icon-button" title="Увеличить (+)" aria-label="Увеличить" onClick={() => zoomAt(ZOOM_STEP)}>
+          <button type="button" class="icon-button" title={tr("Zoom in (+)", "Увеличить (+)")} aria-label={tr("Zoom in", "Увеличить")} onClick={() => zoomAt(ZOOM_STEP)}>
             +
           </button>
           <span class="sep" />
-          <button type="button" class="text-button" title="Вместить на экран (1)" onClick={() => fit()}>
-            По размеру
+          <button type="button" class="text-button" title={tr("Fit to screen (1)", "Вместить на экран (1)")} onClick={() => fit()}>
+            {tr("Fit", "По размеру")}
           </button>
         </div>
       </div>

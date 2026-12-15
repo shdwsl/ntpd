@@ -80,6 +80,14 @@ class Session:
                 time.sleep(0.1)
         caps = {"capabilities": {"alwaysMatch": {"webkitgtk:browserOptions": {"binary": APP, "args": []}}}}
         self.id = req("POST", "/session", caps)["sessionId"]
+        # Existing WebDriver tests match Russian UI labels; switch reactively once mounted.
+        for _ in range(50):
+            try:
+                if self.js("if (window.__setLang) { window.__setLang('ru'); return true; } return false;"):
+                    break
+            except Exception:
+                pass
+            time.sleep(0.1)
 
     def js(self, script, *args):
         return req("POST", f"/session/{self.id}/execute/sync", {"script": script, "args": list(args)})
