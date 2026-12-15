@@ -14,7 +14,7 @@ npm run build
 # Without it clang targets the SDK's iOS and may emit instructions older iPads lack (A10: no LSE
 # atomics — vendored OpenSSL crashed with SIGILL). Same as the project's deployment target.
 IPHONEOS_DEPLOYMENT_TARGET=15.0 cargo build --target aarch64-apple-ios -p ntpd-app --lib --features tauri/custom-protocol
-mkdir -p src-tauri/gen/apple/Externals/arm64/debug
+mkdir -p src-tauri/gen/apple/Externals/arm64/debug src-tauri/gen/apple/assets
 cp "$ROOT/target/aarch64-apple-ios/debug/libntpd_app_lib.a" src-tauri/gen/apple/Externals/arm64/debug/libapp.a
 
 # The project's "Build Rust Code" phase calls `npm run -- tauri ios xcode-script`, which needs a
