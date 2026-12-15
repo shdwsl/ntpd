@@ -1,51 +1,45 @@
 # ntpd
 
-Приложение для заметок в духе Logseq: outliner, типизированные объекты, Lua-запросы и представления,
-доска для размышлений с рисованием стилусом, хранение в Markdown + git. Ядро на Rust, UI на Tauri 2.
+A note-taking app in the spirit of Logseq: outliner, typed objects, Lua queries and views,
+a thinking board with stylus ink, stored as Markdown + git. Core in Rust, UI in Tauri 2.
 
-Статус: этапы 1–5 готовы (outliner, типы и представления, Lua, git, доска), этап 6 — чернила и мобильные: десктоп и iPad готовы, Android впереди; этап 7 — плагины (`.ntpd/plugins/`: команды, хоткеи, представления, кодовые блоки, свойства; права и доверие на устройстве). Крейты: `crates/syntax` (формат страниц), `crates/model` (граф и доски, операции, undo, запись), `crates/board` (элементы доски в JSON Lines, сегменты чернил), `crates/index` (SQLite, ссылки, поиск), `crates/schema` и `crates/query` (типы, Lua-запросы и представления), `crates/vcs` (git, merge по блокам), `crates/api` + `apps/cli` (фасад ядра, REPL), `apps/bot` (Telegram-бот компаньон с SSH Deploy Key и git-синхронизацией, см. [`apps/bot/README.md`](apps/bot/README.md)), `apps/app` (десктоп на Tauri + Solid), `crates/ink` (геометрия штрихов, распознавание фигур).
+Status: stages 1–5 are complete (outliner, types and views, Lua, git, board); stage 6 — ink and mobile: desktop and iPad are ready, Android ahead; stage 7 — plugins (`.ntpd/plugins/`: commands, keymaps, views, code blocks, properties; per-device permissions and trust). Crates: `crates/syntax` (page format), `crates/model` (graph and boards, operations, undo, persistence), `crates/board` (board elements in JSON Lines, ink strokes), `crates/index` (SQLite, links, search), `crates/schema` and `crates/query` (types, Lua queries and views), `crates/vcs` (git, block-level merge), `crates/api` + `apps/cli` (core facade, REPL), `apps/bot` (Telegram companion bot with SSH Deploy Key and git sync, see [`apps/bot/README.md`](apps/bot/README.md)), `apps/app` (desktop app on Tauri + Solid), `crates/ink` (stroke geometry, shape recognition).
 
-- [`ARCHITECTURE.md`](ARCHITECTURE.md) — концепция, стек, принятые решения, этапы.
-- [`docs/spike-ipad-ink.md`](docs/spike-ipad-ink.md) — спайк рисования на iPad: подготовка Mac, варианты, критерии.
-- [`docs/spike-ipad-ink-results.md`](docs/spike-ipad-ink-results.md) — результаты спайка: гибрид подтверждён, остаёмся на Tauri.
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) — concept, stack, design decisions, stages.
+- [`docs/spike-ipad-ink.md`](docs/spike-ipad-ink.md) — iPad ink spike: Mac setup, approaches, criteria.
+- [`docs/spike-ipad-ink-results.md`](docs/spike-ipad-ink-results.md) — spike results: hybrid approach confirmed, staying on Tauri.
 
-CLI `ntpd` (`apps/cli`, из исходников — `cargo run -p ntpd-cli --`): подкоманды над графом в духе Unix — данные в stdout по строке (или `--json`), сообщения в stderr, текст можно подать через stdin. Граф — `-g <папка>`, `NTPD_GRAPH`, граф, внутри которого текущая папка, или последний открытый в приложении; страница по умолчанию — сегодняшний журнал.
+CLI `ntpd` (`apps/cli`, from source: `cargo run -p ntpd-cli --`): Unix-style subcommands over a graph — line-oriented data on stdout (or `--json`), messages on stderr, text can be piped via stdin. Graph selection: `-g <dir>`, `NTPD_GRAPH`, the graph enclosing the current directory, or the last graph opened in the app; default page is today's journal.
 
 ```
-ntpd ls                          # страницы;  ntpd ls -j — только журналы
-ntpd cat [страница]              # страница в Markdown
-ntpd add купить молоко           # блок в сегодняшний журнал;  … | ntpd add -p Проект — из stdin
-ntpd edit [страница]             # файл страницы в $EDITOR
-ntpd search текст | fzf          # page<TAB>фрагмент;  find, backlinks, missing, query '<lua>'
-ntpd mv старое новое; ntpd rm страница; ntpd sync; ntpd check; ntpd repl
-ntpd import logseq ~/logseq/graphs/<имя>   # DB-граф Logseq; существующие страницы не трогает
+ntpd ls                          # pages;  ntpd ls -j — journals only
+ntpd cat [page]                  # page as Markdown
+ntpd add buy milk                # append block to today's journal;  … | ntpd add -p Project — from stdin
+ntpd edit [page]                 # open page file in $EDITOR
+ntpd search query | fzf          # page<TAB>snippet;  find, backlinks, missing, query '<lua>'
+ntpd mv old new; ntpd rm page; ntpd sync; ntpd check; ntpd repl
+ntpd import logseq ~/logseq/graphs/<name>   # Logseq DB graph; existing pages are left untouched
 ntpd completions zsh|bash|fish|nushell|…
 ```
 
-Блоки с тегом как рабочие пункты: `ntpd tagged ntpd-review` (`-w closed|all`) — `страница<TAB>путь<TAB>статус<TAB>первая строка`.
-`ntpd mcp` — MCP-сервер на stdio для агентов (подключён в `.mcp.json`): `tagged_blocks`, `set_block_status` (статус и заметка дочерним блоком; блок адресуется страницей, путём и хэшем текста — если текст изменился, правка отказывается), `clear_closed` (убирает DONE/CANCELED с тегом: коммит страниц до и коммит удаления с их текстом в сообщении — история в git графа), `get_page` (с `addresses` — блоки с адресами), `search`, `list_pages`, `create_page`, `add_blocks` (в конец страницы или под блок), `update_block`. Формат страницы описан в инструкциях сервера; `content` — наш outline или обычный Markdown, он приводится к outline, как при вставке. Граф ищется на каждый вызов как у CLI, так что сервер следует за графом, открытым в приложении.
+Tagged blocks as work items: `ntpd tagged ntpd-review` (`-w closed|all`) — `page<TAB>path<TAB>status<TAB>first line`.
+`ntpd mcp` — stdio MCP server for AI agents (configured in `.mcp.json`): `tagged_blocks`, `set_block_status` (updates status and adds a note as a child block; addressed by page, path, and text hash — if the text changed, the edit is rejected), `clear_closed` (removes DONE/CANCELED blocks with a tag: commits pages before and commits the removal with their text in the commit message — full history in the graph's git), `get_page` (with `addresses` — blocks with addresses), `search`, `list_pages`, `create_page`, `add_blocks` (at page end or under a block), `update_block`. The page format is described in the server instructions; `content` can be our outline or plain Markdown and is normalized to an outline just like paste. The graph is resolved on every call like the CLI, so the server follows whichever graph is open in the app.
 
-Приложение: `cd apps/app && npm install && npx tauri dev` (граф — папка; можно задать `NTPD_GRAPH=<папка>`).
-Установить на Arch / CachyOS: `cd packaging/arch && makepkg -sif` — собирает рабочую копию как есть (вместе с незакоммиченным) в пакет `ntpd`: приложение `ntpd-app` с ярлыком в меню и CLI `ntpd` с дополнением для bash, zsh и fish. Обновить — та же команда; удалить — `sudo pacman -R ntpd`.
-Установить на macOS через Homebrew: `packaging/macos/install.sh` — так же собирает рабочую копию как есть и ставит cask `ntpd` из локального tap `ntpd/local`: `ntpd.app` в `/Applications` и CLI `ntpd` с дополнением для bash, zsh и fish. Приложение подписано ad hoc, без Developer ID, поэтому скрипт снимает с него карантин. Обновить — та же команда; удалить — `brew uninstall --cask ntpd/local/ntpd`.
-E2E-проверка интерфейса (Linux, нужен `WebKitWebDriver`; у WKWebView на macOS WebDriver нет): `npx tauri build --debug --no-bundle && python3 e2e/editing.py` (вставка Markdown и печать — `e2e/print.py`); окно приложения уходит в невидимый композитор (`kwin_wayland --virtual` или `Xvfb`), `NTPD_E2E_SHOW=1` — показать на экране.
-На macOS (и вообще без сборки приложения) — экран доски в WebKit через Playwright на заглушке ядра: `npx vite --port 1420` и `node e2e/webkit/board.mjs`, `node e2e/webkit/ink.mjs`, `node e2e/webkit/touch.mjs` (тач, пинч и мост к нативному слою Pencil), `graphs.mjs` (новый граф и клонирование), `editor-bar.mjs` (панель над клавиатурой и вставка), `keys.mjs` (нормальный режим, палитра команд, слои раскладки), `phone.mjs` (экран iPhone: панели, жесты и их настройки, панель над клавиатурой), `plugins.mjs` (доверие, команды и кодовые блоки плагинов; браузер — `npx playwright install webkit`).
-Проверки досок: `node e2e/webkit/board-list.mjs` — сетка и действия со списком, `node e2e/webkit/board-zoom.mjs` — шаг зума, привязка к указателю и панорамирование; `board-paste.mjs` — вставка, размеры и перетаскивание изображений, `board-links.mjs` — ссылки из заметок. Эти тесты также принимают `BROWSER=chromium` и при необходимости `BROWSER_PATH` с путём к браузеру.
+Desktop app: `cd apps/app && npm install && npx tauri dev` (a graph is a folder; you can set `NTPD_GRAPH=<dir>`).
+Install on Arch / CachyOS: `cd packaging/arch && makepkg -sif` — builds the working copy as-is (including uncommitted changes) into the `ntpd` package: the `ntpd-app` desktop app with a menu entry and the `ntpd` CLI with bash, zsh, and fish completions. Update — same command; remove — `sudo pacman -R ntpd`.
+Install on macOS via Homebrew: `packaging/macos/install.sh` — builds the working copy as-is and installs the `ntpd` cask from the local `ntpd/local` tap: `ntpd.app` in `/Applications` and the `ntpd` CLI with bash, zsh, and fish completions. The app is signed ad hoc without a Developer ID, so the script lifts the quarantine attribute. Update — same command; remove — `brew uninstall --cask ntpd/local/ntpd`.
+E2E UI tests (Linux, requires `WebKitWebDriver`; macOS WKWebView has no WebDriver): `npx tauri build --debug --no-bundle && python3 e2e/editing.py` (Markdown paste and printing — `e2e/print.py`); the app window runs in a headless compositor (`kwin_wayland --virtual` or `Xvfb`), set `NTPD_E2E_SHOW=1` to display it on screen.
+On macOS (or without building the native app) — UI tests in WebKit via Playwright against a mocked core: `npx vite --port 1420` and `node e2e/webkit/board.mjs`, `node e2e/webkit/ink.mjs`, `node e2e/webkit/touch.mjs` (touch, pinch, and native Pencil bridge), `graphs.mjs` (new graph and clone), `editor-bar.mjs` (on-screen keyboard bar and paste), `keys.mjs` (normal mode, command palette, keymap layers), `phone.mjs` (iPhone screen: panels, gestures and their settings, keyboard bar), `plugins.mjs` (trust, commands, and plugin code blocks; install browser via `npx playwright install webkit`).
+Board checks: `node e2e/webkit/board-list.mjs` — grid and list actions, `node e2e/webkit/board-zoom.mjs` — zoom steps, cursor anchoring, and panning; `board-paste.mjs` — pasting, sizing, and dragging images, `board-links.mjs` — links from notes. These tests also accept `BROWSER=chromium` and optionally `BROWSER_PATH` pointing to a browser binary.
 
-`node e2e/webkit/viewport.mjs` — регрессия iPad: распознавание desktop-режима, поля с трекпадом, синтетические размеры клавиатуры и зума, освобождение места после редактирования и независимый зум доски. Поддерживает `BROWSER=chromium` и `BROWSER_PATH`; настоящую клавиатуру iOS и автозум WKWebView нужно дополнительно проверять на устройстве.
+`node e2e/webkit/viewport.mjs` — iPad regression tests: desktop-mode detection, trackpad margins, synthetic keyboard and zoom dimensions, space reclamation after editing, and independent board zoom. Supports `BROWSER=chromium` and `BROWSER_PATH`; the real iOS keyboard and WKWebView auto-zoom should still be verified on device.
 
-`node e2e/webkit/board-complete.mjs` — автодополнение страниц, блоков и досок в Markdown-карточках: клавиатура, касание, сохранение, устаревшие ответы поиска и размещение подсказок при зуме и на узком экране. Также поддерживает `BROWSER=chromium` и `BROWSER_PATH`.
+`node e2e/webkit/board-complete.mjs` — page, block, and board autocomplete inside Markdown cards: keyboard, touch, saving, stale search responses, and popup placement under zoom and on narrow screens. Also supports `BROWSER=chromium` and `BROWSER_PATH`.
 
-iPad: `rustup target add aarch64-apple-ios aarch64-apple-ios-sim && rustup component add llvm-tools` (без
-`llvm-objcopy` Xcode 27 прячет `@_cdecl`-символ плагина, и он не регистрируется), затем в `apps/app`
-`npx tauri ios dev` / `npx tauri ios build` — им нужны симулятор iOS (`xcodebuild -downloadPlatform iOS`,
-~8 ГБ, Tauri проверяет его и для устройства) и сертификат разработчика (`APPLE_DEVELOPMENT_TEAM`). Без
-симулятора, сразу на подключённое устройство: `scripts/ios-device.sh <id из scripts/ios-devices.sh>
-<team id>` (ID устройства — `scripts/ios-devices.sh`, команда выдаст ID — OU сертификата: `scripts/apple-team-id.sh`). Проект Xcode — `src-tauri/gen/apple` (`tauri ios init`; после `xcodegen` вернуть ключи из
-`Info.ios.plist` в `ntpd-app_iOS/Info.plist`). На iPad и iPhone граф по умолчанию — `Documents/graph` приложения (виден в «Файлах»).
+iPad: `rustup target add aarch64-apple-ios aarch64-apple-ios-sim && rustup component add llvm-tools` (without `llvm-objcopy`, Xcode 27 hides the plugin's `@_cdecl` symbol and it fails to register), then in `apps/app` run `npx tauri ios dev` / `npx tauri ios build` — these require the iOS Simulator runtime (`xcodebuild -downloadPlatform iOS`, ~8 GB; Tauri checks for it even when deploying to a device) and a developer certificate (`APPLE_DEVELOPMENT_TEAM`). Without the simulator, directly onto a connected device: `scripts/ios-device.sh <id from scripts/ios-devices.sh> <team id>` (device ID via `scripts/ios-devices.sh`, team ID — certificate OU — via `scripts/apple-team-id.sh`). The Xcode project lives in `src-tauri/gen/apple` (`tauri ios init`; after `xcodegen`, restore keys from `Info.ios.plist` into `ntpd-app_iOS/Info.plist`). On iPad and iPhone the default graph is the app's `Documents/graph` (visible in the Files app).
 
-iPhone — та же сборка и тот же `scripts/ios-device.sh`. Жесты: на блоке смахивание (вправо — вложить, влево — выше по уровню, длинное вправо — задача, длинное влево — свернуть) и долгое нажатие (меню блока); на экране — от краёв (панели), двумя пальцами касание (отменить) и смахивание (назад, команды). Команды на жестах и панель над клавиатурой (порядок, что показывать, что закрепить справа) настраиваются на устройстве: «Жесты» в левой панели, `⋯` на панели над клавиатурой. С бесплатной командой Apple ID подпись живёт 7 дней: приложение перестаёт открываться, данные остаются, лечится повторным запуском скрипта.
+iPhone — same build and same `scripts/ios-device.sh`. Gestures: on a block, swipe (right — indent, left — outdent, long right — task, long left — fold) and long press (block menu); on screen, edge swipes (sidebars), two-finger tap (undo), and two-finger swipe (back, command palette). Gesture bindings and the keyboard bar (order, visibility, pinned right actions) are configurable on device via "Gestures" in the left sidebar and `⋯` on the keyboard bar. With a free Apple ID team, the provisioning signature lasts 7 days: the app stops opening while data stays intact, fixed by re-running the script.
 
-Версии — по semver, одна на всё (`[workspace.package]` в `Cargo.toml`): `scripts/version.sh patch|minor|major` — patch для исправлений, minor для нового, major для несовместимого (формат файлов, конфиг, интерфейс CLI или MCP); затем коммит и тег `vX.Y.Z`.
+Versioning follows semver, single source of truth (`[workspace.package]` in `Cargo.toml`): `scripts/version.sh patch|minor|major` — patch for fixes, minor for features, major for breaking changes (file format, config, CLI or MCP interface); then commit and tag `vX.Y.Z`.
 
-Лицензия — [MIT](LICENSE).
+License — [MIT](LICENSE).

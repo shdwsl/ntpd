@@ -1,258 +1,257 @@
-# ntpd — архитектура
+# ntpd — Architecture
 
-Личное приложение для заметок в духе Logseq: outliner, типизированные объекты,
-Lua-запросы, доска для размышлений с рисованием стилусом, хранение в Markdown + git.
+A personal note-taking application inspired by Logseq: outliner, typed objects,
+Lua queries, a thinking board with stylus drawing, and storage in Markdown + git.
 
-Документ фиксирует принятые решения и открытые вопросы. Обновляется по мере разработки.
-
----
-
-## 1. Принципы
-
-1. **Markdown — источник истины.** Всё, что относится к графу, лежит в `.md` и живёт в git.
-   Любой кэш производный и пересобирается из файлов.
-2. **Одно ядро на Rust.** Клиенты (десктоп, мобильные, веб, sync-сервер) — тонкие оболочки над одним API.
-3. **Все изменения — через операции.** Никакой прямой правки текста: `InsertBlock`, `MoveBlock`,
-   `SetProperty`, `AddBoardElement`… Это даёт undo/redo, Lua-трансформации и, в будущем, CRDT-коллаборацию.
-4. **Один UI на все платформы**, адаптированный под тач и стилус. Хоткеи как в Logseq.
-5. **Код из репозитория — недоверенный.** Плагины и представления приезжают с `git clone`,
-   поэтому песочница и явное доверие обязательны.
-6. **Быстрый старт.** Показываем последнюю страницу из кэша сразу, индексируем в фоне.
+This document records settled design decisions and open questions. It is updated as development progresses.
 
 ---
 
-## 2. Стек
+## 1. Principles
 
-| Слой | Выбор | Примечание |
+1. **Markdown is the source of truth.** Everything belonging to the graph lives in `.md` files and is tracked in git.
+   Any cache is derived and rebuilt from files.
+2. **One core in Rust.** Clients (desktop, mobile, web, sync server) are thin shells over a single API.
+3. **All changes go through operations.** No direct text editing: `InsertBlock`, `MoveBlock`,
+   `SetProperty`, `AddBoardElement`… This gives us undo/redo, Lua transforms, and, in the future, CRDT collaboration.
+4. **One UI across all platforms**, adapted for touch and stylus. Logseq-style hotkeys.
+5. **Code from a repository is untrusted.** Plugins and views arrive via `git clone`,
+   so sandboxing and explicit trust are mandatory.
+6. **Fast startup.** Show the last page from cache immediately and index in the background.
+
+---
+
+## 2. Stack
+
+| Layer | Choice | Notes |
 |---|---|---|
-| Оболочка | Tauri 2 | Windows / macOS / Linux / iOS / Android |
-| Фронтенд | TypeScript + SolidJS | Точечная реактивность для больших деревьев |
-| Редактор блока | Рендер блока → textarea / CodeMirror 6 при фокусе | Модель Logseq |
-| Скрипты, запросы, плагины | Luau через `mlua` | Песочница, собирается в WASM |
-| Индекс | SQLite (`rusqlite`) + FTS5 | Производный кэш, в `.gitignore` |
-| Отслеживание файлов | `notify` | Внешние правки, `git pull` |
-| Git | `git2` за trait'ом, позже `gix` | |
-| Секреты | `keyring`; Keychain / Keystore на мобильных | SSH-ключи, токены |
-| Диаграммы | mermaid.js | |
-| Доска | Гибрид: canvas (штрихи, фигуры, стрелки) + DOM (карточки, таблицы) | |
-| Чернила | Свой движок штрихов в Rust + нативный слой «мокрых чернил» на iOS/Android | См. §7 |
-| Коллаборация (позже) | Loro (CRDT, movable tree) | |
+| Shell | Tauri 2 | Windows / macOS / Linux / iOS / Android |
+| Frontend | TypeScript + SolidJS | Fine-grained reactivity for large trees |
+| Block editor | Rendered block → textarea / CodeMirror 6 on focus | Logseq model |
+| Scripts, queries, plugins | Luau via `mlua` | Sandboxed, compiles to WASM |
+| Index | SQLite (`rusqlite`) + FTS5 | Derived cache, in `.gitignore` |
+| File watching | `notify` | External edits, `git pull` |
+| Git | `git2` behind a trait, later `gix` | |
+| Secrets | `keyring`; Keychain / Keystore on mobile | SSH keys, tokens |
+| Diagrams | mermaid.js | |
+| Board | Hybrid: canvas (strokes, shapes, arrows) + DOM (cards, tables) | |
+| Ink | Custom stroke engine in Rust + native "wet ink" layer on iOS/Android | See §7 |
+| Collaboration (later) | Loro (CRDT, movable tree) | |
 
 ---
 
-## 3. Структура
+## 3. Structure
 
 ```
 crates/
-  syntax/    — парсер md + каноничный сериализатор
-  model/     — граф: страницы, блоки, ссылки, типы; операции, транзакции, undo
-  index/     — SQLite-кэш, инкрементальная пересборка, поиск
-  script/    — Luau: запросы, трансформации, представления, плагины, права
-  views/     — реестр представлений, UI-дерево, кэш рендера
-  board/     — модель доски: элементы, стрелки, фреймы
-  ink/       — геометрия штрихов (сглаживание, давление, ластик, сжатие)
-  vcs/       — git: коммиты, fetch/merge/push, block-level merge, связка ключей, проверка на секреты
-  collab/    — (позже) CRDT-сессии
-  api/       — фасад: команды и события (serde)
+  syntax/    — md parser + canonical serializer
+  model/     — graph: pages, blocks, links, types; operations, transactions, undo
+  index/     — SQLite cache, incremental rebuild, search
+  script/    — Luau: queries, transforms, views, plugins, permissions
+  views/     — view registry, UI tree, render cache
+  board/     — board model: elements, arrows, frames
+  ink/       — stroke geometry (smoothing, pressure, eraser, compression)
+  vcs/       — git: commits, fetch/merge/push, block-level merge, keychain, secret scanning
+  collab/    — (later) CRDT sessions
+  api/       — facade: commands and events (serde)
 apps/
-  cli/          — CLI `ntpd`: подкоманды над графом для скриптов и пайпов, `ntpd repl` — интерактивный режим
-  app/          — Tauri (десктоп + мобильные), нативные плагины ink для iOS/Android
-  web/          — (позже) тот же фронт, ядро в WASM / через сервер
-  sync-server/  — (позже) релей сессий
+  cli/          — `ntpd` CLI: subcommands over the graph for scripts and pipes, `ntpd repl` interactive mode
+  app/          — Tauri (desktop + mobile), native ink plugins for iOS/Android
+  web/          — (later) same frontend, core in WASM / via server
+  sync-server/  — (later) session relay
 ```
 
 ---
 
-## 4. Хранение
+## 4. Storage
 
-**Граф = один git-репозиторий.** Несколько репозиториев — несколько независимых графов
-(свой индекс, конфиг, плагины). Ссылок между графами нет.
+**A graph = one git repository.** Multiple repositories are multiple independent graphs
+(each with its own index, config, and plugins). There are no cross-graph links.
 
 ```
 <repo>/
   journals/2026-10-30.md
   pages/*.md
-  types/*.md              — определения типов
-  properties/*.md         — общие свойства (в т.ч. workflow), переиспользуемые типами
-  boards/*.board          — элементы доски (JSON Lines)
-  boards/*.ink            — штрихи стилуса (сжатые, отдельно)
-  assets/                 — изображения, вложения
+  types/*.md              — type definitions
+  properties/*.md         — shared properties (including workflows) reused across types
+  boards/*.board          — board elements (JSON Lines)
+  boards/*.ink            — stylus strokes (compressed, separate)
+  assets/                 — images, attachments
   .ntpd/
-    config.toml           — режим синка, шаблон коммита, хоткеи графа
-    plugins/              — плагины графа
-    views/                — представления графа (Lua + CSS)
-    cache.db              — индекс (в .gitignore)
+    config.toml           — sync mode, commit template, graph hotkeys
+    plugins/              — graph plugins
+    views/                — graph views (Lua + CSS)
+    cache.db              — index (in .gitignore)
 ```
 
-### Формат страниц
-Свой формат, адаптированный под чтение на GitHub/GitLab; импорт из Logseq — конвертером.
+### Page Format
+A custom format adapted for readability on GitHub/GitLab; importing from Logseq is handled by a converter.
 
-**Импорт из Logseq DB** (`crates/logseq`, `ntpd -g <папка> import logseq <граф Logseq>`): читает
-`db.sqlite` напрямую и только на чтение (DataScript-деревья датомов в transit + хвост транзакций).
-Страницы и журналы → файлы; `[[uuid]]` → `[[Страница]]`, `((id))` (блок получает короткий id) или
-картинку; теги → `#тег` (у страниц — `tags:` во frontmatter); статус → маркер задачи; код и цитаты →
-fence и `>`; пользовательские свойства → `ключ:: значение`. Пользовательские теги становятся типами
-(`kind: type`, `extends`, `properties`), пользовательские свойства — страницами свойств
-(`kind: property`, `type`, `values`, `many`). Страница и тег с одним именем сливаются в одну страницу. Файлы ассетов копируются в
-`assets/`; картинки ссылаются на них путём от корня графа (`assets/<uuid>.png`), приложение показывает
-локальные картинки только оттуда. Существующие страницы не перезаписываются, повторный запуск ничего
-не меняет.
+**Importing from Logseq DB** (`crates/logseq`, `ntpd -g <dir> import logseq <Logseq graph>`): reads
+`db.sqlite` directly and read-only (DataScript datom trees in transit + transaction tail).
+Pages and journals → files; `[[uuid]]` → `[[Page]]`, `((id))` (the block receives a short id), or
+an image; tags → `#tag` (on pages — `tags:` in frontmatter); status → task marker; code and quotes →
+fence and `>`; custom properties → `key:: value`. Custom tags become types
+(`kind: type`, `extends`, `properties`), custom properties become property pages
+(`kind: property`, `type`, `values`, `many`). A page and a tag with the same name are merged into one page. Asset files are copied into
+`assets/`; images reference them relative to the graph root (`assets/<uuid>.png`), and the app displays
+local images only from there. Existing pages are never overwritten, so re-running changes nothing.
 
-| Что | Решение |
+| Item | Decision |
 |---|---|
-| Свойства страницы | YAML frontmatter |
-| Структура | только outline-списки `- ` (как в Logseq); работа с файлами — только через приложение |
-| Id блока | `^a1b2c3` в конце первой строки блока; 6 символов base36; только у блоков, на которые ссылаются |
-| Свойства блока | строки `key:: value` под блоком |
-| UI-состояние (свёрнутость и т.п.) | не в файлах, в локальном кэше |
+| Page properties | YAML frontmatter |
+| Structure | outline lists `- ` only (like Logseq); files are edited through the app |
+| Block id | `^a1b2c3` at the end of the block's first line; 6 base36 characters; only on blocks that are referenced |
+| Block properties | `key:: value` lines beneath the block |
+| UI state (collapsed state, etc.) | not in files; stored in local cache |
 
 ```md
-- Прочитать «Дюну» ^k3f9x2
+- Read "Dune" ^k3f9x2
   status:: reading
   rating:: 4
-  - вложенный блок с **markdown**, [[ссылкой]] и ((k3f9x2))
+  - nested block with **markdown**, [[link]] and ((k3f9x2))
 ```
 
-Markdown внутри блоков рендерится как в Logseq (рендер в покое, исходник при редактировании).
+Markdown inside blocks is rendered like in Logseq (rendered when idle, source when editing).
 
-Детали каноничной записи (`crates/syntax`):
-- отступ — 2 пробела на уровень; при чтении табы считаются за 2 колонки, нечётные отступы допускаются;
-- блок: первая строка на строке `- `, `^id` в её конце, затем свойства, затем остальной текст, затем дети;
-- если текст блока начинается с code fence, строка `- ` остаётся пустой, а id пишется свойством `id::`;
-  при чтении `id::` с валидным коротким id тоже принимается (UUID из Logseq остаётся обычным свойством);
-- строки текста, которые прочитались бы как структура, экранируются `\`: `\- …` (иначе дочерний блок),
-  `\key:: …` сразу после свойств, `\^abc123` в конце первой строки. Внутри code fence ничего не экранируется;
-- текст блока нормализуется: без хвостовых пробелов и пустых строк в конце, незакрытый fence закрывается;
-- текст вне outline (например, заголовок до первого `- `) при чтении становится блоком верхнего уровня с предупреждением.
+Canonical serialization details (`crates/syntax`):
+- indentation is 2 spaces per level; on read, tabs count as 2 columns and odd indents are accepted;
+- block layout: first line on the `- ` line with `^id` at its end, then properties, then the rest of the text, then children;
+- if block text starts with a code fence, the `- ` line stays empty and the id is written as an `id::` property;
+  on read, `id::` with a valid short id is also accepted (a UUID from Logseq remains a regular property);
+- text lines that would otherwise parse as structure are escaped with `\`: `\- …` (otherwise a child block),
+  `\key:: …` immediately after properties, `\^abc123` at the end of the first line. Nothing is escaped inside a code fence;
+- block text is normalized: no trailing spaces or trailing blank lines, unclosed fences are closed;
+- text outside an outline (e.g., a heading before the first `- `) becomes a top-level block on read with a warning.
 
-Инвариант, проверяемый property-тестом: для нормализованных блоков `parse(serialize(page)) == page`.
+Invariant verified by a property test: for normalized blocks, `parse(serialize(page)) == page`.
 
-### Имена страниц и файлы
-- Файлы названы как страницы, чтобы репозиторий читался: `/` — папка (`Projects/ntpd` → `pages/Projects/ntpd.md`),
-  небезопасные для ФС символы (`\ : * ? " < > |`, управляющие, точка в начале, точка/пробел в конце)
-  выбрасываются (`What? Why` → `pages/What Why.md`), зарезервированные имена Windows получают `_`.
-- Если путь не даёт точное имя (выброшены символы, занятый путь → суффикс ` 2`), имя пишется в
-  frontmatter как `title:`. При чтении имя = `title`, иначе путь. В памяти имя хранится только в странице,
-  `title` выставляется при записи; задать его операцией над frontmatter нельзя.
-- Путь назначается при первой записи и дальше не меняется сам (поменяет переименование).
-  Пустые папки после удаления страниц убираются.
-- Поиск страниц по имени — без учёта регистра; две страницы, отличающиеся только регистром, невозможны.
-- Страница, на которую есть ссылка (`[[…]]`, `#…`), существует для пользователя и без файла: поиск и
-  автодополнение `[[` находят её (в написании из ссылки), а файл появляется только с первым блоком.
-- Журнал — `journals/YYYY-MM-DD.md`.
-- Открытие графа файлы не трогает; страница переписывается в каноничном виде только после правки.
-  У страницы без блоков и frontmatter файла нет.
+### Page Names and Files
+- Files are named after pages so the repository stays human-readable: `/` becomes a folder (`Projects/ntpd` → `pages/Projects/ntpd.md`),
+  filesystem-unsafe characters (`\ : * ? " < > |`, control chars, leading dot, trailing dot/space)
+  are stripped (`What? Why` → `pages/What Why.md`), and Windows reserved names get a `_` suffix.
+- If the path cannot represent the exact name (stripped characters, colliding path → ` 2` suffix), the name is written to
+  frontmatter as `title:`. On read, name = `title`, otherwise derived from the path. In memory, the name lives only on the page,
+  and `title` is generated on write; it cannot be set via a frontmatter operation.
+- The path is assigned on first write and does not change on its own afterward (renaming changes it).
+  Empty folders left behind after deleting pages are removed.
+- Page lookup by name is case-insensitive; two pages differing only in case cannot coexist.
+- A page that is referenced (`[[…]]`, `#…`) exists for the user even without a file: search and
+  `[[` autocomplete find it (in the casing from the link), and the file is created only when the first block is added.
+- Journals live at `journals/YYYY-MM-DD.md`.
+- Opening a graph does not touch files; a page is rewritten in canonical form only after an edit.
+  A page with no blocks and no frontmatter has no file.
 
-### Модель (`crates/model`)
-- Блоки в памяти адресуются внутренним `BlockKey` (не пишется на диск); короткий `^id` создаётся
-  при первой ссылке на блок (`ensure_id`).
-- Примитивные операции: `InsertBlock` (поддерево с ключами), `DeleteBlock`, `MoveBlock`, `SetContent`,
-  `SetProperties`, `SetBlockId`, `CreatePage`, `DeletePage`, `SetFrontmatter`. Каждая валидируется до
-  изменения и возвращает обратную; транзакция атомарна (при ошибке откатывается целиком) и даёт один шаг undo.
-- Команды outliner'а (`edit::split`, `indent`, `outdent`, `move_up/down`, `move_to` (перетаскивание), `join_with_previous`, `delete`)
-  только строят списки операций. Поведение — как в Logseq: Enter в начале блока вставляет пустой блок выше,
-  Shift+Tab забирает следующих соседей в дети, Backspace в начале сливает с блоком выше и переносит `^id`.
-- Переименование страницы (с переписыванием ссылок) — после индекса, ему нужны обратные ссылки.
-- Внешние правки (`git pull`, редактор): `reload_file` заменяет содержимое страницы — это обычная транзакция
-  (undo работает), но страница не помечается к записи. Свои записи узнаются по хэшу файла. Если у страницы
-  есть несохранённые правки, они побеждают (конфликт возвращается вызывающему).
+### Model (`crates/model`)
+- In memory, blocks are addressed by an internal `BlockKey` (never written to disk); a short `^id` is created
+  when a block is first referenced (`ensure_id`).
+- Primitive operations: `InsertBlock` (subtree with keys), `DeleteBlock`, `MoveBlock`, `SetContent`,
+  `SetProperties`, `SetBlockId`, `CreatePage`, `DeletePage`, `SetFrontmatter`. Each validates before
+  mutating and returns its inverse; a transaction is atomic (rolls back completely on error) and produces a single undo step.
+- Outliner commands (`edit::split`, `indent`, `outdent`, `move_up/down`, `move_to` (drag-and-drop), `join_with_previous`, `delete`)
+  only build lists of operations. Behavior matches Logseq: Enter at the start of a block inserts an empty block above,
+  Shift+Tab pulls following siblings in as children, Backspace at the start merges with the previous block and preserves `^id`.
+- Page renaming (with link rewriting) runs after the index because it needs backlinks.
+- External edits (`git pull`, external editor): `reload_file` replaces the page's contents as a normal transaction
+  (undo works), without marking the page dirty for write. Our own writes are recognized by file hash. If a page
+  has unsaved edits, those win (a conflict is returned to the caller).
 
-### Индекс (`crates/index`)
-- SQLite в `.ntpd/cache.db`: страницы, блоки, свойства, ссылки (`[[…]]`, `#тег`, `((id))`, в т.ч. в значениях
-  свойств), FTS5 по тексту блоков. Производный кэш: при смене схемы пересоздаётся.
-  Версия схемы поднимается и когда меняется, что парсер считает ссылкой: страница переиндексируется только
-  при изменении текста, и старые ссылки иначе остались бы в кэше.
-- Блок в индексе адресуется `(страница, позиция в порядке документа)` — внутренние ключи не переживают процесс.
-- После каждой транзакции индекс получает изменённые страницы (`Graph::take_changes`); при старте
-  `sync` переиндексирует только страницы, чей хэш изменился.
-- Замер (2000 страниц × 100 блоков, release): открытие графа 100 мс, первая индексация ~1 с,
-  повторный старт 70 мс, обратные ссылки < 1 мс, поиск ~25 мс.
+### Index (`crates/index`)
+- SQLite in `.ntpd/cache.db`: pages, blocks, properties, links (`[[…]]`, `#tag`, `((id))`, including inside property
+  values), and FTS5 over block text. Derived cache: recreated whenever the schema version changes.
+  The schema version is also bumped whenever what the parser considers a link changes: a page is only reindexed
+  when its text changes, so stale links would otherwise remain in the cache.
+- A block in the index is addressed by `(page, document-order position)` — internal keys do not survive process restarts.
+- After each transaction, the index receives the changed pages (`Graph::take_changes`); on startup,
+  `sync` reindexes only pages whose hash changed.
+- Benchmark (2000 pages × 100 blocks, release): opening graph 100 ms, initial indexing ~1 s,
+  warm startup 70 ms, backlinks < 1 ms, search ~25 ms.
 
 ### API (`crates/api`)
-- `Core` на открытый граф: запросы возвращают сериализуемые представления (`PageView`, `RefGroup`,
-  `SearchResult`), правки — команды `EditCmd` (serde, `{"cmd": "split", …}`) с результатом `Outcome`
-  (куда поставить курсор, какие страницы изменились). Смещения в тексте — в UTF-16, как в JS.
-- Клиент держит `Core` за мьютексом, раз в ~200 мс зовёт `tick` (автосохранение через 1 с после правки)
-  и передаёт события вотчера (`watch`, `notify` с debounce 300 мс) в `files_changed`.
-- Правки текста одного блока с паузами < 3 с — один шаг undo.
-- Переименование страницы переписывает `[[…]]`, `#…`, `#[[…]]` во всех ссылающихся блоках (одна транзакция).
-- Страница, которой ещё нет, отдаётся пустой (`exists: false`); первый блок создаёт её
-  (журналом, если имя — дата `YYYY-MM-DD`).
-- `.ntpd/.gitignore` с `cache.db*` создаётся при открытии графа.
+- `Core` per open graph: queries return serializable views (`PageView`, `RefGroup`,
+  `SearchResult`), edits take `EditCmd` commands (serde, `{"cmd": "split", …}`) returning an `Outcome`
+  (where to place the cursor, which pages changed). Text offsets are in UTF-16, matching JS.
+- The client holds `Core` behind a mutex, calls `tick` every ~200 ms (autosave 1 s after an edit),
+  and forwards watcher events (`watch`, `notify` with 300 ms debounce) into `files_changed`.
+- Text edits to a single block with pauses < 3 s coalesce into a single undo step.
+- Renaming a page rewrites `[[…]]`, `#…`, `#[[…]]` across all referencing blocks (one transaction).
+- A page that does not yet exist is returned empty (`exists: false`); the first block creates it
+  (as a journal if the name is a `YYYY-MM-DD` date).
+- `.ntpd/.gitignore` with `cache.db*` is created when opening a graph.
 
-Файлы не обязаны быть «красивыми» — главное, чтобы их можно было прочитать, если приложения нет.
-Поэтому парсер **не lossless**: при записи файл сериализуется в **каноничном виде**
-(детерминированные отступы, порядок свойств). Детерминизм важен для git: правка блока
-меняет только его строки, что держит диффы маленькими и упрощает merge.
+Files do not need to be "pretty" — what matters is that they remain readable without the app.
+Therefore the parser is **not lossless**: on write, a file is serialized in **canonical form**
+(deterministic indentation, deterministic property order). Determinism matters for git: editing a block
+changes only its own lines, keeping diffs small and simplifying merges.
 
 ---
 
-## 5. Типы и объекты
+## 5. Types and Objects
 
-- **Тип** — любой тег, как в Logseq: `#ntpd-review` уже тип, только без объявленного. Страница с
-  `kind: type` во frontmatter (папка не важна) объявляет его: схема свойств, наследование
-  (`extends`), иконка, workflow, представления. Реализация — `crates/schema`.
-- **Свойство** — страница с `kind: property`: определение один раз, действует для ключа везде (ключ —
-  имя страницы или `key:`), типы подключают его через `use:` или просто перечисляют ключи списком.
-- **Объект** — блок с тегом (`#Book` или `tags:: Book`) или страница с `tags:` во frontmatter.
-  Допускается несколько типов. Схема пересобирается ядром после каждого изменения (читается только frontmatter).
-- **Наследование:** схема свойств сливается вниз по цепочке, представления наследуются и переопределяются.
-- **Типы свойств:** `text`, `number`, `enum`, `date`, `ref(to: Type)`, `image`, `url`, `bool`, … —
-  у каждого есть рендерер (`stars`, `progress`, `badge`…), переиспользуемый в карточке, таблице, списке.
-- Валидация по схеме даёт предупреждения, но не блокирует (файлы правят и руками).
-- **В интерфейсе** (`Props.tsx`): значения рисуются и правятся по типу — звёзды (`display: stars`),
-  прогресс, бейджи enum с цветом и выбор из списка, чекбокс, дата (выбор даты → `[[ГГГГ-ММ-ДД]]`),
-  ссылки, картинки. У объекта показываются и незаполненные свойства его типов — их можно сразу
-  заполнить. Frontmatter страницы показывается теми же свойствами сверху страницы; страница типа —
-  ещё и схемой (свои и унаследованные свойства) и всеми своими объектами (collection view, выбранный
-  вид запоминается на устройстве).
-- **Схема правится на странице типа** (`TypeSchema.tsx`): «+ Добавить свойство» (ключ с подсказками),
-  клик по своему свойству открывает редактор — имя, тип, «несколько значений», значения enum с цветом и
-  (для workflow) категорией и порядком, `min`/`max`/вид у чисел, тип объектов у ссылок, описание, удаление.
-  Каждая правка — команда `set_type_property`: одно свойство в `properties:` frontmatter страницы типа,
-  записанное коротко, как руками (`due: date`, `values: [sf, drama]`), с одним шагом undo. Унаследованное
-  правится у предка (ссылка на его страницу), встроенное свойство `Task` — переопределяется (страница
-  `Task` создаётся), но не удаляется. Ключ со страницей свойства подключается как `key:` без определения.
-- **Показ свойства** (`show:` в его определении, как «Hide by default» / «Hide empty value» в Logseq):
-  `always` — по умолчанию, у объекта видно и пустое (чтобы заполнить); `filled` — только заполненное
-  (так у встроенных полей `Task`); `hidden` — заполненное скрыто, у блока метка «N скрытых свойств»,
-  клик раскрывает их на этом блоке (запоминается, как свёрнутость), при редактировании видно всё.
-  Пустые поля `filled` / `hidden` открываются пунктом «Показать все поля» в меню буллита или `z p` у выделенных блоков (метки под
-  каждой задачей для пустых полей `Task` не ставятся — это шум) и сразу заполняются; «скрыть» убирает
-  пустые и скрытые снова. `::` в редакторе первыми предлагает пустые поля типов блока, а ключи, которые
-  у блока уже есть, не предлагает.
-  Задаётся в редакторе свойства на странице типа («Показывать у объекта») или на странице свойства.
-- **Поля страниц-определений** (`meta.ts`): у страницы `kind: property` её поля — `type`, `show`,
-  `description`, `many`, `key`, `display`, `min`, `max`, `to` — свойства со своими определениями:
-  `type` и `show` выбираются из списка, пояснение — во всплывающей подсказке, пустые `type`, `show`,
-  `description` видны сразу, остальные подсказываются первыми при «+ свойство». `kind` выбирается из
-  списка (type / property / view); на странице без него ключ подсказывается, когда набрано начало (`k…`),
-  а не первым на каждой странице — так тег становится типом без правки файла.
-- **Добавить свойство:** у блока — в редакторе строкой `::` (как в Logseq), `/Свойство` (ставит её же) или
-  `ключ:: значение` + Enter; кнопок у блоков нет. У страницы — «Добавить свойство» в меню заголовка, а когда
-  свойства уже есть — «+ свойство» под ними при наведении.
-  **Подсказки:** ключи — использованные в графе, страниц свойств и типов (начинающиеся с набранного —
-  первыми, дальше по частоте); значения — свои значения enum, потом использованные у ключа (без учёта
-  регистра, с кириллицей). Выбранное значение в редакторе сразу делает строку свойством; набранное своё
-  берётся по Enter, пока стрелкой не выбрана подсказка. Списки — свои, не `<datalist>`/`<select>`.
-- **Проверка по схеме** — подсказка, не запрет: значение вне списка enum, не число или вне `min`/`max`,
-  не да/нет, не ссылка подчёркиваются волнистой линией, причина — во всплывающей подсказке.
-- **Иконка типа** (`icon:`) — эмодзи или имя из небольшого набора (`book`, `bug`, `person`, `film`,
-  `idea`, `project`…); показывается вместо `#` у тега и в заголовке страницы типа. Теги блока
-  рисуются плашками справа от него, а не в тексте (в файле текст не меняется).
-- **Карточка** (`card:` в типе, наследуется от ближайшего предка) — какие свойства где показывать в
-  галерее, канбане и на доске: `card: { cover: cover, title: name, subtitle: author, badges: [genre], accent: status }`.
-  `accent` — enum, чей цвет окрашивает край карточки. Без `card:` карточка показывает первые свойства.
+- **Type** — any tag, as in Logseq: `#ntpd-review` is already a type, just without an explicit definition. A page with
+  `kind: type` in frontmatter (folder does not matter) declares it: property schema, inheritance
+  (`extends`), icon, workflow, views. Implemented in `crates/schema`.
+- **Property** — a page with `kind: property`: defined once, applies to that key everywhere (key is the
+  page name or `key:`), and types include it via `use:` or simply list keys.
+- **Object** — a block with a tag (`#Book` or `tags:: Book`) or a page with `tags:` in frontmatter.
+  Multiple types are allowed. The schema is rebuilt by the core after every change (only frontmatter is read).
+- **Inheritance:** the property schema merges down the chain; views are inherited and can be overridden.
+- **Property types:** `text`, `number`, `enum`, `date`, `ref(to: Type)`, `image`, `url`, `bool`, … —
+  each has a renderer (`stars`, `progress`, `badge`…) reused across cards, tables, and lists.
+- Schema validation produces warnings rather than blocking (files can also be edited by hand).
+- **In the UI** (`Props.tsx`): values are rendered and edited according to their type — stars (`display: stars`),
+  progress bars, colored enum badges with a picker, checkboxes, dates (date picker → `[[YYYY-MM-DD]]`),
+  links, images. An object also displays unfilled properties from its types so they can be filled in immediately.
+  Page frontmatter is displayed with the same property UI at the top of the page; a type page additionally
+  shows its schema (own and inherited properties) and all of its objects (collection view, selected view
+  remembered per device).
+- **Schema editing on the type page** (`TypeSchema.tsx`): "+ Add property" (key with autocomplete),
+  clicking an own property opens an editor — name, type, "multiple values", enum values with color and
+  (for workflow) category and order, `min`/`max`/display for numbers, target type for refs, description, delete.
+  Each edit is a `set_type_property` command: one property under `properties:` in the type page's frontmatter,
+  written concisely as if by hand (`due: date`, `values: [sf, drama]`), in a single undo step. Inherited
+  properties are edited on the parent (link to its page); built-in `Task` properties can be overridden (creating
+  the `Task` page) but not deleted. A key with a property page is included as `key:` without repeating its definition.
+- **Property visibility** (`show:` in its definition, like "Hide by default" / "Hide empty value" in Logseq):
+  `always` — default, visible on an object even when empty (for quick entry); `filled` — shown only when filled
+  (default for built-in `Task` fields); `hidden` — hidden even when filled, with a "N hidden properties" pill on the block
+  that reveals them on click (remembered like collapsed state); everything is visible while editing.
+  Empty `filled` / `hidden` fields are revealed via "Show all fields" in the bullet menu or `z p` on selected blocks
+  (no empty-field pills are shown under every task — that would be noise) and can be filled immediately; "hide" collapses
+  empty and hidden fields again. Typing `::` in the editor suggests empty fields of the block's types first and omits keys
+  the block already has.
+  Configured in the property editor on the type page ("Show on object") or on the property page.
+- **Definition-page fields** (`meta.ts`): on a `kind: property` page, its own fields — `type`, `show`,
+  `description`, `many`, `key`, `display`, `min`, `max`, `to` — are properties with their own definitions:
+  `type` and `show` use pickers, explanations appear in tooltips, empty `type`, `show`, `description` are
+  visible immediately, and the rest are suggested first on "+ property". `kind` uses a picker
+  (type / property / view); on a page without it, the key is suggested once you type a prefix (`k…`),
+  rather than first on every page — so a tag can become a type without editing raw files.
+- **Adding a property:** on a block — in the editor by typing `::` (like Logseq), `/Property` (inserts `::`), or
+  `key:: value` + Enter; there are no buttons on blocks. On a page — "Add property" in the title menu, and once
+  properties exist, "+ property" appears below them on hover.
+  **Autocomplete:** keys come from those used in the graph, property pages, and types (prefix matches first,
+  then by frequency); values come from enum definitions, then values previously used for that key (case-insensitive,
+  supporting Unicode/Cyrillic). Picking a value in the editor turns the line into a property immediately; a custom
+  typed value is accepted on Enter unless a suggestion was selected with the arrow keys. Dropdowns are custom, not `<datalist>`/`<select>`.
+- **Schema validation** is advisory, not blocking: a value outside an enum list, a non-number or out-of-range `min`/`max`,
+  a non-boolean, or a non-link is underlined with a wavy line, with the reason in a tooltip.
+- **Type icon** (`icon:`) — an emoji or a name from a small built-in set (`book`, `bug`, `person`, `film`,
+  `idea`, `project`…); shown in place of `#` on the tag and in the type page header. Block tags
+  are rendered as pills to the right of the block rather than inline in text (the file text is unchanged).
+- **Card** (`card:` on a type, inherited from the nearest ancestor) — which properties go where in
+  gallery, kanban, and on the board: `card: { cover: cover, title: name, subtitle: author, badges: [genre], accent: status }`.
+  `accent` is an enum whose color tints the card edge. Without `card:`, the card shows the first few properties.
 
-### Задачи и workflow-статусы
+### Tasks and Workflow Statuses
 
-**Workflow** — enum-свойство с флагом `workflow: true`. Его значения — **маркеры**: слова в верхнем
-регистре в начале блока (`- DOING Написать парсер`), которые циклически переключаются хоткеем (`mod+enter`).
-Каждый статус относится к одной из **категорий**: `todo`, `active`, `done`, `canceled`.
-Категории делают общие функции независимыми от конкретных слов: зачёркивание выполненного,
-прогресс по дочерним задачам, скрытие закрытого в повестке, учёт времени.
+**Workflow** is an enum property with `workflow: true`. Its values are **markers**: uppercase words
+at the start of a block (`- DOING Write parser`), cycled with a hotkey (`mod+enter`).
+Each status belongs to one of four **categories**: `todo`, `active`, `done`, `canceled`.
+Categories keep shared features independent of specific wording: strikethrough on completed items,
+child-task progress, hiding closed items in the agenda, and time tracking.
 
-**Встроенный тип `Task`:**
+**Built-in `Task` type:**
 ```yaml
 kind: type
 name: Task
@@ -271,19 +270,19 @@ properties:
   scheduled: { type: date }
 ```
 
-**Блок с маркером — объект типа `Task`, как в Logseq,** даже без `#Task` в тексте: файл остаётся
-`- TODO купить`, тип добавляет ядро (`block_types`). Исключение — блок, чей тип объявляет свой workflow
-(`#Bug`, `#Book`): он объект только своего типа. Поэтому `objects("Task")` — все такие задачи, у задачи
-есть поля `Task`, а страница `Task` показывает его схему. Страница `Task` не обязательна; если она есть,
-её свойства дополняют и переопределяют встроенные (страница свойства с тем же ключом — тоже).
-В интерфейсе неявный `Task` не рисуется плашкой, а его поля показываются только заполненными:
-добавляются командами `/Приоритет`, `/Срок`, `/Запланировано` или в таблице.
+**A block with a marker is a `Task` object, like in Logseq,** even without `#Task` in the text: the file stays
+`- TODO buy milk`, and the core adds the type (`block_types`). Exception: a block whose own type declares a workflow
+(`#Bug`, `#Book`) is an object of its own type only. Thus `objects("Task")` returns all such tasks, a task
+has `Task` fields, and the `Task` page displays its schema. The `Task` page is optional; if it exists,
+its properties extend and override the built-ins (a property page with the same key does too).
+In the UI, implicit `Task` is not shown as a tag pill, and its fields are shown only when filled:
+they are added via `/Priority`, `/Deadline`, `/Scheduled`, or in a table.
 
-**Задача — это наличие workflow-свойства, а не наследование.** Любой тип может объявить своё
-workflow-свойство, наследоваться от `Task` не нужно. `Task` — встроенный тип маркеров без такого типа.
+**Being a task means having a workflow property, not inheriting from `Task`.** Any type can declare its own
+workflow property without extending `Task`. `Task` is simply the built-in type for markers without such a type.
 
 ```yaml
-# types/Bug.md — без наследования, workflow объявлен напрямую
+# types/Bug.md — no inheritance, workflow declared directly
 ---
 kind: type
 properties:
@@ -300,11 +299,11 @@ properties:
 ---
 ```
 ```md
-- FIXING Падает парсер на пустом frontmatter #Bug
+- FIXING Parser crashes on empty frontmatter #Bug
   severity:: high
 ```
 
-**Общие workflow.** Workflow-свойство можно описать один раз отдельной страницей и подключать к разным типам:
+**Shared workflows.** A workflow property can be defined once on a separate page and reused across types:
 ```yaml
 # properties/dev-status.md
 ---
@@ -321,32 +320,32 @@ properties:
   status: { use: dev-status }
 ```
 
-Правила:
-- `tasks()` — все объекты с workflow-свойством, независимо от типа. Сузить можно обычным `where`
+Rules:
+- `tasks()` returns all objects with a workflow property, regardless of type. Narrow with regular `where`
   (`tasks():where{ type = "Bug" }`, `{ category = "active" }`).
-- Повестка журнала строится по датам (`scheduled` / `deadline`), а не по типу: любой объект с этими
-  свойствами может в неё попасть.
-- Если тип **не хочет** считаться задачей (например, `Book` со статусами `WANT / READING / READ` только
-  ради маркеров и цикла), у workflow ставится `task: false`: маркеры работают, в `tasks()` и счётчики не попадает.
-- Наследование от `Task` остаётся возможным — просто как способ переиспользовать его статусы и поля.
-- **Разрешение маркера:** если у блока есть тег типа с workflow, маркер ищется в статусах этого типа;
-  без тега — в статусах `Task`. Неизвестное слово — просто текст.
-- Kanban по `:group("status")` строит колонки в порядке `values` workflow.
-- Запросы по категориям работают для всех типов задач сразу:
+- The journal agenda is built by dates (`scheduled` / `deadline`), not by type: any object with those
+  properties can appear in it.
+- If a type **does not** want to count as a task (e.g., `Book` with `WANT / READING / READ` statuses just
+  for markers and cycling), set `task: false` on the workflow: markers work, but it stays out of `tasks()` and counters.
+- Inheriting from `Task` remains possible — simply as a way to reuse its statuses and fields.
+- **Marker resolution:** if a block has a tag for a type with a workflow, the marker is looked up in that type's statuses;
+  without such a tag, in `Task`'s statuses. An unknown word is just plain text.
+- Kanban via `:group("status")` orders columns according to the workflow's `values` order.
+- Category queries work across all task types at once:
   `tasks():where{ category = "active" }`.
-- Workflow — свойство с `workflow: true` **или** со значениями, у которых есть `category`. `cycle` по
-  умолчанию — все значения, кроме отменённых. Значение без категории считается `todo` (последнее — `done`).
-  Встроенный `Task` (TODO / DOING / DONE / CANCELED; логсековские LATER / NOW импорт переводит в TODO / DOING) заменяется страницей
-  типа `Task` со своим workflow. Иконка статуса рисуется по категории, цвет — из значения.
-- Страница `Task` (с файлом или без, поиск находит её всегда) показывает все задачи — `tasks()`, как
-  страница TODO в Logseq; страница статуса (`TODO`, `DOING`…) — задачи с этим статусом.
-- **Настройки вида коллекции** (страница типа, задачи, блок запроса): фильтр (поле — одно из / ни одно из /
-  содержит / пусто), сортировка по нескольким полям (статус — в порядке workflow), колонки таблицы.
-  Работают во всех видах, запоминаются на устройстве для каждой коллекции. Колонки по умолчанию на странице
-  типа — его свойства, статус, теги, страница; свойства других типов включаются в «Колонках». В блоке
-  запроса по умолчанию видны все. Статус в таблице меняется прямо в ячейке.
-  Ctrl+Enter, клик по иконке и `/`-меню работают со статусами типа блока.
-- Позже: учёт времени для категории `active` (как logbook в Logseq), повторяющиеся задачи (`+1w`).
+- A workflow is a property with `workflow: true` **or** values that specify `category`. By default, `cycle`
+  includes all non-canceled values. A value without a category defaults to `todo` (the last one to `done`).
+  The built-in `Task` (TODO / DOING / DONE / CANCELED; Logseq's LATER / NOW are converted to TODO / DOING on import)
+  is replaced by a `Task` type page with its own workflow. Status icons are drawn by category, color from the value.
+- The `Task` page (with or without a file; search always finds it) lists all tasks — `tasks()`, like
+  the TODO page in Logseq; a status page (`TODO`, `DOING`…) lists tasks with that status.
+- **Collection view settings** (type page, tasks, query block): filter (field is any of / none of /
+  contains / is empty), multi-field sorting (status follows workflow order), and table columns.
+  They apply across all views and are remembered per device for each collection. Default columns on a type
+  page are its own properties, status, tags, and page; properties from other types can be toggled under "Columns".
+  In a query block, all columns are shown by default. Status in a table can be changed directly in the cell.
+  Ctrl+Enter, clicking the status icon, and the `/` menu all operate on the block's type statuses.
+- Later: time tracking for the `active` category (like Logseq's logbook), recurring tasks (`+1w`).
 
 ```yaml
 # types/Book.md
@@ -366,20 +365,20 @@ views:
 
 ---
 
-## 6. Представления
+## 6. Views
 
-Одна система отрисовки для заметок, доски и плагинов.
+One rendering system shared across notes, boards, and plugins.
 
-### Два уровня
-1. **Представление объекта** (item view) — как рисуется один объект в контексте:
-   `card` (доска, галерея), `list-item`, `row` / ячейки (таблица), `inline` (ссылка в тексте).
-2. **Представление коллекции** (collection view) — как раскладывается набор объектов:
-   `table`, `list`, `kanban`, `gallery`, а также пользовательские (`timeline`, `calendar`…).
+### Two Levels
+1. **Item view** — how a single object is rendered in context:
+   `card` (board, gallery), `list-item`, `row` / cells (table), `inline` (link in text).
+2. **Collection view** — how a set of objects is laid out:
+   `table`, `list`, `kanban`, `gallery`, plus custom ones (`timeline`, `calendar`…).
 
-### Три уровня сложности
-1. **Авто** — из схемы типа, без настройки.
-2. **Декларативно** — в определении типа (`cover`, `title`, `badges`, `accent`…).
-3. **Lua** — функция возвращает дерево UI-примитивов + изолированный CSS.
+### Three Levels of Complexity
+1. **Auto** — derived from the type schema with zero configuration.
+2. **Declarative** — in the type definition (`cover`, `title`, `badges`, `accent`…).
+3. **Lua** — a function returns a tree of UI primitives + isolated CSS.
 
 ```lua
 return function(obj, ctx)
@@ -392,260 +391,261 @@ return function(obj, ctx)
 end
 ```
 
-Произвольный JS запрещён: UI-дерево сериализуемо (работает везде) и безопасно.
+Arbitrary JS is disallowed: the UI tree is serializable (works everywhere) and safe.
 
-**Примитивы (начальный набор):** `card`, `stack`, `row`, `grid`, `text`, `title`, `image`, `icon`,
-`badge`, `prop`, `link`, `progress`, `divider`, `checkbox`, `button`. Расширяется по мере надобности.
+**Primitives (initial set):** `card`, `stack`, `row`, `grid`, `text`, `title`, `image`, `icon`,
+`badge`, `prop`, `link`, `progress`, `divider`, `checkbox`, `button`. Extended as needed.
 
-**Интерактивность:** представление может менять данные (чекбокс → `status`, звёзды → `rating`).
-Событие вызывает Lua-обработчик → он возвращает операции → общий слой транзакций (undo работает).
+**Interactivity:** a view can mutate data (checkbox → `status`, stars → `rating`).
+An event invokes a Lua handler → it returns operations → applied through the shared transaction layer (undo works).
 
-**CSS:** полный, изолированный в Shadow DOM карточки. Запрещены внешние `url()`
-(чужой граф не должен следить через загрузку ресурсов) и `position: fixed`.
+**CSS:** full CSS, isolated inside the card's Shadow DOM. External `url()`
+(an untrusted graph must not phone home via resource loads) and `position: fixed` are disallowed.
 
-### Где используются
-- **В заметках:** блок-запрос с выбранным видом.
+### Where Views Are Used
+- **In notes:** a query block with a chosen view.
   ````md
   ```query view=table
   return objects("Book"):where{ status = "reading" }:sort("-rating")
   ```
   ````
-  Вид переключается в UI и сохраняется в параметрах блока (`view=` в строке забора — обычная
-  правка, отменяется через undo). Сейчас встроены четыре вида (`apps/app/src/Query.tsx`):
-  - `table` — колонка «Название» и по колонке на каждое встреченное свойство (значения рисуются
-    по схеме: звёзды, бейджи enum, ссылки), сортировка кликом по заголовку; для блоков — колонка страницы;
-  - `list` — статус, название, страница; при `:group()` — секции по группам;
-  - `kanban` — колонки из `:group()`, без группировки — по статусу задачи;
-  - `gallery` — карточки с первой картинкой из свойств или текста.
+  The view is switched in the UI and saved in the block's fence parameters (`view=` on the fence line — a normal
+  edit, undoable). Four built-in views exist today (`apps/app/src/Query.tsx`):
+  - `table` — a "Name" column plus one column per property encountered (values rendered according
+    to the schema: stars, enum badges, links), click-to-sort headers; for blocks, a page column;
+  - `list` — status, name, page; with `:group()`, sectioned by group;
+  - `kanban` — columns from `:group()`, or grouped by task status if ungrouped;
+  - `gallery` — cards with the first image from properties or text.
 
-  В канбане карточку можно перетащить в другую колонку: для workflow-статуса меняется маркер блока,
-  иначе — свойство блока или frontmatter страницы (колонка «—» убирает значение).
+  In kanban, a card can be dragged to another column: for a workflow status this updates the block marker,
+  otherwise the block property or page frontmatter (the "—" column clears the value).
 
-  **Что предлагает переключатель** — настраивается («⋯» в нём): у запроса — `views=table,Shelf` в
-  строке забора, у графа — `[views] switcher = [...]` в `.ntpd/config.toml` (едет с графом; `Core::
-  view_switcher`), иначе четыре встроенных. Страница-представление попадает туда, только если её
-  добавили (не всё, что `kind: view`, — вид запроса: есть и карточки); вид, что сейчас выбран
-  (`view=`), виден всегда. Названия, которых нет (страницу удалили), пропускаются.
-  Свои виды работают и вне блока — на странице типа и в примерах справки: запрос по исходнику с видом
-  (`Core::query_source`), события его обработчиков — с целью `ViewTarget::Source { source, view }`.
+  **What the view switcher offers** is configurable ("⋯" in the switcher): per query via `views=table,Shelf` on
+  the fence line, per graph via `[views] switcher = [...]` in `.ntpd/config.toml` (travels with the graph; `Core::
+  view_switcher`), otherwise the four built-ins. A view page appears there only if added
+  (not every `kind: view` page is a query view — some are cards); the currently active view
+  (`view=`) is always shown. Missing names (deleted pages) are skipped.
+  Custom views also work outside blocks — on type pages and in guide examples: running a query from source with a view
+  (`Core::query_source`), with handler events targeting `ViewTarget::Source { source, view }`.
 
-  Без `view=`: группы → kanban, объекты со свойствами → table, иначе list. Ошибка Lua и текстовый
-  результат (`return "…"`) показываются как есть. Клик по «Запрос» открывает редактор, по названию —
-  объект (Shift — в правом сайдбаре). Результат пересчитывается при любом изменении графа.
-- **Диаграммы:** блок ```` ```mermaid ```` рисуется Mermaid (грузится лениво, отдельным чанком) с
-  `securityLevel: "strict"` — текст диаграммы не может добавить HTML или скрипты. Тема следует за
-  системной; при ошибке остаётся исходник с красной полосой и текстом ошибки в подсказке.
-- **На доске:** ссылки на объекты (`card`) и карточки-запросы (любой collection view).
-- **Inline-ссылки** в тексте (`inline`).
+  Without `view=`: grouped → kanban, objects with properties → table, otherwise list. Lua errors and plain text
+  results (`return "…"`) are displayed as-is. Clicking "Query" opens the editor; clicking a name opens
+  the object (Shift opens it in the right sidebar). Results recompute on any graph change.
+- **Diagrams:** a ```` ```mermaid ```` block is rendered by Mermaid (lazy-loaded in a separate chunk) with
+  `securityLevel: "strict"` — diagram text cannot inject HTML or scripts. Theme follows the system theme;
+  on error, the source remains visible with a red bar and the error message in a tooltip.
+- **On the board:** object references (`card`) and query cards (any collection view).
+- **Inline links** in text (`inline`).
 
-### Lua-представления (сейчас)
-- **Страница-представление** — `kind: view`: первый блок ```` ```lua ```` — код, первый ```` ```css ```` — стиль.
-  Правится прямо в приложении и едет с графом через git.
-- **Карточка типа:** `views: { card: BookCard }` в типе (наследуется, свой перекрывает) — функция
-  `function(obj, ctx)` вызывается для каждого объекта; рисуется в галерее и канбане вместо обычной карточки.
-  И она, и декларативная `card:` задаются на странице типа («Карточка» под свойствами, `TypeSchema.tsx`;
-  команда `set_type_card` пишет `card:` и `views.card`, другие роли в `views` не трогает).
-- **Вид коллекции:** `view=Shelf` у query-блока, если `Shelf` — страница-представление: `function(q, ctx)`
-  получает запрос целиком (можно `q:sort()`, `q:group()`); в переключатель — через «⋯».
-- **Страница-представление** показывает, чем она служит (карточка каких типов или вид запросов) и
-  ссылку на справку «Представления»; блоки — через `/Lua-код` и `/CSS`.
-- Примитивы: `card stack row grid text title md image icon badge prop link progress divider checkbox button`;
-  опции: `class`, `muted`, `gap`, `columns`, `h`, `fit`, `color`, `page`/`item`/`url` у ссылки.
-  `ui.prop(obj, "rating")` рисует и правит свойство рендерером схемы. `ui.checkbox{ item = obj, bind = "read" }`
-  меняет свойство напрямую; `on_click` / `on_change` — Lua-обработчики. `cond and ui.badge(x)` с ложным
-  или nil условием ничего не рисует и не обрывает детей после себя (`view.lua` идёт по всем числовым
-  ключам, `false` в дереве — пусто).
-- **Обработчики:** функции не покидают Lua, в дереве они — номера. Событие заново рисует представление
-  (только этот объект) с включёнными функциями правок, вызывает обработчик, его правки применяются одним
-  шагом undo. Править во время рисования нельзя — только в обработчике.
-- **Изоляция:** у каждого представления свой shadow root; стили приложения копируются внутрь, CSS
-  представления наружу не выходит. CSS чистится в ядре: декларации и правила с `url(`, `@import`,
-  `expression(`, `image-set(`, `src:`, `position: fixed` выбрасываются. HTML из графа нет — только
-  известные примитивы; Markdown — через тот же безопасный рендерер. Дерево — до 5000 элементов, глубина 32.
+### Lua Views (Current Implementation)
+- **View page** — `kind: view`: the first ```` ```lua ```` block is the code, the first ```` ```css ```` block is the stylesheet.
+  Edited right inside the app and synced with the graph via git.
+- **Type card:** `views: { card: BookCard }` on a type (inherited, overridden by own) — a function
+  `function(obj, ctx)` called per object; rendered in gallery and kanban instead of the default card.
+  Both this and declarative `card:` are configured on the type page ("Card" under properties, `TypeSchema.tsx`;
+  `set_type_card` writes `card:` and `views.card` without touching other roles in `views`).
+- **Collection view:** `view=Shelf` on a query block when `Shelf` is a view page: `function(q, ctx)`
+  receives the whole query (can call `q:sort()`, `q:group()`); add to the switcher via "⋯".
+- **A view page** shows what it is used for (which types use it as a card, or as a query view) and
+  links to the "Views" guide; blocks can be inserted via `/Lua code` and `/CSS`.
+- Primitives: `card stack row grid text title md image icon badge prop link progress divider checkbox button`;
+  options: `class`, `muted`, `gap`, `columns`, `h`, `fit`, `color`, `page`/`item`/`url` on links.
+  `ui.prop(obj, "rating")` renders and edits a property using its schema renderer. `ui.checkbox{ item = obj, bind = "read" }`
+  updates a property directly; `on_click` / `on_change` are Lua handlers. `cond and ui.badge(x)` with a false
+  or nil condition renders nothing and does not cut off subsequent children (`view.lua` iterates all numeric
+  keys; `false` in the tree is treated as empty).
+- **Handlers:** functions never leave Lua; in the tree they are represented by indices. An event re-renders the view
+  (for that object only) with mutation functions enabled, invokes the handler, and applies its edits as a single
+  undo step. Mutating during render is forbidden — only inside handlers.
+- **Isolation:** each view gets its own shadow root; app styles are copied in, while the view's CSS
+  cannot leak out. CSS is sanitized in the core: declarations and rules containing `url(`, `@import`,
+  `expression(`, `image-set(`, `src:`, or `position: fixed` are stripped. No raw HTML from the graph — only
+  known primitives; Markdown goes through the same safe renderer. Tree limits: up to 5000 elements, max depth 32.
 
-### Источники представлений (реестр)
-встроенные → из плагинов → из `.ntpd/views/` графа → из определения типа (самый специфичный побеждает).
+### View Sources (Registry)
+built-in → from plugins → from `.ntpd/views/` in the graph → from the type definition (most specific wins).
 
-### Конвейер
-Lua исполняется в ядре → результат кэшируется по `(версия объекта, представление)` →
-сериализованное дерево уходит во фронт → Solid рендерит. Изменение свойства перерисовывает только затронутое.
+### Pipeline
+Lua runs in the core → output is cached by `(object version, view)` →
+serialized tree is sent to the frontend → Solid renders it. Changing a property re-renders only what is affected.
 
 ---
 
-## 7. Доска
+## 7. Board
 
-Доска — самостоятельный документ для размышлений. **В граф из неё ничего не пишется.**
+A board is a standalone document for thinking. **Nothing is written back to the graph from it automatically.**
 
-### Элементы
-| Элемент | Данные |
+### Elements
+| Element | Storage |
 |---|---|
-| Ссылка на объект графа (рисуется через `card`) | в графе; в доске — позиция, размер, переопределение вида |
-| Локальная карточка (может иметь тип и свойства) | в доске |
-| Карточка-запрос (table / list / kanban / gallery / custom) | запрос в доске, результат живой |
-| Фигуры: прямоугольник, эллипс, ромб, линия, текст, стикер | в доске |
-| Стрелки — визуальные, привязаны к элементам по id | в доске |
-| Фреймы — группы/области | в доске |
-| Штрихи стилуса | `*.ink` |
+| Graph object reference (rendered via `card`) | in the graph; on the board — position, size, view override |
+| Local card (may have a type and properties) | on the board |
+| Query card (table / list / kanban / gallery / custom) | query on the board, live results |
+| Shapes: rectangle, ellipse, diamond, line, text, sticky note | on the board |
+| Arrows — visual, anchored to elements by id | on the board |
+| Frames — groups/regions | on the board |
+| Stylus strokes | `*.ink` |
 
-- **«Сохранить в граф»:** локальная карточка → страница / блок в журнале / блок на странице;
-  элемент заменяется ссылкой с тем же id (стрелки и группы сохраняются). Одна транзакция.
-- **Из карточки-запроса** объект можно вытащить на доску как ссылку.
-- **Индекс читает доски:** поиск по тексту на досках; в сайдбаре страницы — «Есть на досках: …».
+- **"Save to graph":** local card → page / journal block / block on a page;
+  the element is replaced by a reference with the same id (arrows and groups are preserved). Single transaction.
+- **From a query card**, an object can be dragged onto the board as a reference.
+- **The index reads boards:** search across text on boards; in a page's sidebar — "On boards: …".
 
-### Рисование (цель — уровень Notability / Freeform на iPad)
+### Drawing (Target: Notability / Freeform Quality on iPad)
 
-Чистый WebView этого уровня не даёт (задержка, нет predicted touches, нет жестов Pencil).
-Поэтому чернила разделены на два слоя:
+A plain WebView cannot reach this bar (latency, no predicted touches, no Pencil gestures).
+Therefore ink is split into two layers:
 
-- **«Мокрые чернила»** — штрих, который рисуется прямо сейчас:
-  - iOS: нативный слой поверх WebView (Tauri mobile plugin, Swift): `coalescedTouches` +
-    `predictedTouches`, рендер через Metal / CoreAnimation, жесты Pencil (double tap / squeeze → смена инструмента, hover-превью).
-  - Android: нативный слой на `androidx.graphics.lowlatency` / Jetpack Ink.
-  - Десктоп/веб: canvas с `desynchronized: true`, `getCoalescedEvents` / `getPredictedEvents`.
-- **«Сухие чернила»** — законченные штрихи: отдаются в ядро (`crates/ink`) и рисуются общим
-  canvas-рендером, кэшируются тайлами.
-- Геометрия штриха (сглаживание, давление, наклон, контур) считается **одним кодом в Rust**,
-  поэтому штрих выглядит одинаково на всех платформах и в обоих слоях.
+- **"Wet ink"** — the stroke currently being drawn:
+  - iOS: native layer above the WebView (Tauri mobile plugin, Swift): `coalescedTouches` +
+    `predictedTouches`, rendered via Metal / CoreAnimation, Pencil gestures (double tap / squeeze → switch tool, hover preview).
+  - Android: native layer on `androidx.graphics.lowlatency` / Jetpack Ink.
+  - Desktop/web: canvas with `desynchronized: true`, `getCoalescedEvents` / `getPredictedEvents`.
+- **"Dry ink"** — finished strokes: sent to the core (`crates/ink`) and drawn by the shared
+  canvas renderer, cached in tiles.
+- Stroke geometry (smoothing, pressure, tilt, outline) is computed by **the same Rust code**,
+  so strokes look identical on every platform and across both layers.
 
-Функциональность:
-- карандаш рисует, пальцы — панорамирование/зум (palm rejection); режим «рисовать пальцем» опционально;
-- перо, маркер, ластик (штрихами и попиксельно), лассо (выделить → переместить/масштабировать/перекрасить);
-- «задержи в конце» → выпрямление в линию / фигуру (распознавание фигур);
-- плавный зум бесконечного полотна.
+Features:
+- pencil draws, fingers pan/zoom (palm rejection); optional "draw with finger" mode;
+- pen, highlighter, eraser (whole-stroke and partial), lasso (select → move/scale/recolor);
+- "hold at the end" → snap to line / shape (shape recognition);
+- smooth zoom on an infinite canvas.
 
-Хранение: `*.board` — JSON Lines, один элемент на строку, сортировка по id (читаемые диффы, простой merge).
+Storage: `*.board` — JSON Lines, one element per line, sorted by id (readable diffs, easy merges).
 
-### Сейчас (`crates/board`, доски в `crates/model`, экран `Board.tsx`)
-- **Ссылка из заметки:** `[[board:Имя доски]]` открывает доску; после `[[board:` редактор
-  подсказывает существующие доски. Это отдельный вид ссылки, не страница: не попадает в
-  отсутствующие страницы и обратные ссылки страниц, не меняется при переименовании страницы.
-- **Список досок:** отдельная адаптивная сетка карточек с названием и количеством элементов,
-  без загрузки содержимого и миниатюр. Фильтр, создание и удаление с подтверждением вторым
-  нажатием остаются в списке; длинные имена переносятся внутри карточки.
-- **Файл:** `boards/<имя>.board` (`/` в имени — папка; символы, которых не может быть в пути, при
-  создании выбрасываются из имени). Элемент — `{"id","type","x","y","w","h","z",…}`: id — 6 символов
-  `[a-z0-9]`; ключи в фиксированном порядке, нулевые и пустые поля не пишутся; координаты — целые.
-  Поля: `shape` (`rect`/`ellipse`/`diamond`), `color` (имя палитры или `#rrggbb`), `text` (markdown
-  карточки, подпись, заголовок фрейма), `tag`/`props` (тип и свойства локальной карточки), `page`/`block`
-  (ссылка на страницу или `^id` блока), `query`/`view`, `from`/`to` (концы стрелки — id элементов;
-  свободный конец — `(x, y)` → `(x + w, y + h)`). Незнакомые поля сохраняются как есть; строки, которые
-  не читаются как элемент (битый JSON, повтор id), остаются в конце файла с предупреждением. Пустая доска — пустой файл.
-- **Операции** — те же транзакции и undo, что у страниц: `CreateBoard`, `DeleteBoard`, `PutElement`
-  (добавить или заменить), `RemoveElement`. Поэтому «сохранить в граф» будет одним шагом. Внешняя правка
-  файла (git, редактор) применяется как разница по элементам; несохранённые правки побеждают.
-- **Команды API:** `create_board`, `delete_board`, `add_elements` (пустые/занятые id заменяются, стрелки
-  внутри вставленной группы следуют), `put_elements` (`typing` — правки текста одного элемента за 3 с —
-  один шаг undo), `remove_elements` (вместе с привязанными стрелками). `board(имя)` отдаёт элементы и
-  страницы/блоки, на которые ссылаются `ref`.
-- **Экран:** коробки — DOM в трансформируемом слое, стрелки и линии — один SVG поверх, штрихи — canvas
-  из тайлов поверх всего (см. «Чернила» ниже). Инструменты: V выбор, H рука, P перо, M маркер, E ластик, K лассо,
-  C карточка, S стикер, T текст, R/O/D фигуры, A стрелка, L линия, F фрейм, G страница графа. Перетаскивание — черновик в UI, команда при отпускании;
-  фрейм тащит то, что целиком внутри; стрелка к фигуре упирается в её контур (прямоугольник, эллипс, ромб).
-  Двойной клик — править текст или новая карточка; Delete, mod+C/X/V/D, стрелки (Shift — по 10),
-  mod+]/[ — наверх/вниз, mod+A. Панорама — колесо/два пальца, Space или средняя кнопка; зум — щипок
-  (WebKit присылает `gesturechange`, Chromium — ctrl+wheel), mod+колесо, mod+=/−, mod+0 — 100%, mod+1 —
-  всё на экране. Камера доски — локально (как свёрнутость), не в файле. На доске свои клавиши,
-  нормальный режим outliner'а там не работает.
-  Кнопки и команды зума используют общий множитель 1.1 и обратный ему для уменьшения;
-  чувствительность mod+колеса снижена втрое, крупные события колеса ограничены тем же шагом 1.1,
-  мелкие движения остаются плавными, точка под указателем сохраняется. Нативный щипок
-  WebKit и панорамирование без модификатора не меняются.
-- **Изображения из буфера:** на доске mod+V пропускается до нативного `paste`: файлы изображений
-  сохраняются через `save_asset` в `assets/` и добавляются Markdown-карточками в центр видимой
-  области, несколько — одним шагом undo. Начальный размер берётся из изображения, без увеличения,
-  с пределом 640×480 и 75% видимой области с учётом зума. Карточки с одним изображением (включая
-  старые) вписывают его в свои размеры через `object-fit: contain`, без обрезки и искажения;
-  нативный drag изображений внутри доски отключён: захват за картинку перемещает саму карточку.
-  Markdown с текстом сохраняет обычную раскладку. В текстовых полях вставка остаётся нативной.
-  Копирование/вырезание элементов хранит их во внутреннем буфере и заменяет системный буфер
-  текстовым маркером (чтобы не вставить старую картинку); без изображения `paste` вставляет элементы.
-  Из палитры команда пробует Clipboard API и при недоступности использует внутренний буфер.
-- **Карточка-запрос** (Q): `query` — тот же Lua, что в query-блоках, результат считается вместе с
-  доской и рисуется теми же collection views; `view` переключается в карточке. Внутри результатов
-  указатель не перехватывается (клики, канбан, прокрутка работают как на странице), тащить карточку — за
-  шапку. Объект, вытащенный из результатов за пределы карточки, становится ссылкой; блок получает `^id`
-  в том же шаге (`block_key` в `add_elements`).
-- **«В граф»** (`save_card`): карточка, стикер или текст → страница (имя по умолчанию — первая строка;
-  если первая строка и есть имя, она в тело не идёт; список `- …` становится блоками, другой текст — блок
-  на абзац; `tag` → `tags`, `props` → frontmatter) или блок в конце страницы / сегодняшнего журнала (`tag`,
-  `props` — свойства блока). Элемент становится `ref` с тем же id, местом, цветом и стрелками. Одна транзакция.
-- **Поиск и «Есть на досках»:** доски целиком в памяти, поэтому без SQLite: `search_boards` — все
-  слова запроса в тексте элемента (в mod+K — группа «Доска · …»), `boards_with(страница)` — ссылки на
-  страницу или её блоки и `[[…]]`/`#…` в тексте карточек; на странице — строка «Есть на досках», переход
-  открывает доску с выделенным элементом по центру.
-- **Merge** (`ntpd_board::merge_board`): по id элементов, при правке одного элемента с обеих сторон — по
-  полям (одно поле изменено по-разному — наше); удалено с одной стороны и изменено с другой — остаётся
-  изменённое. Конфликтов, требующих решения, у досок не бывает.
+### Current Implementation (`crates/board`, boards in `crates/model`, `Board.tsx` screen)
+- **Link from a note:** `[[board:Board Name]]` opens the board; after `[[board:`, the editor
+  autocompletes existing boards. This is a distinct link kind, not a page: it does not appear in
+  missing pages or page backlinks, and is unaffected by page renames.
+- **Board list:** a responsive grid of cards showing the name and element count,
+  without loading board contents or thumbnails. Filtering, creation, and two-click confirmed deletion
+  stay in the list; long names wrap inside the card.
+- **File:** `boards/<name>.board` (`/` in the name creates a folder; characters invalid in paths are
+  stripped on creation). Element format: `{"id","type","x","y","w","h","z",…}`: id is 6 chars
+  `[a-z0-9]`; keys in fixed order, zero/empty fields omitted; integer coordinates.
+  Fields: `shape` (`rect`/`ellipse`/`diamond`), `color` (palette name or `#rrggbb`), `text` (card
+  markdown, label, frame title), `tag`/`props` (type and properties of a local card), `page`/`block`
+  (reference to a page or block `^id`), `query`/`view`, `from`/`to` (arrow endpoints — element ids;
+  a free endpoint uses `(x, y)` → `(x + w, y + h)`). Unknown fields are preserved as-is; lines that
+  fail to parse as an element (corrupt JSON, duplicate id) are kept at the end of the file with a warning. An empty board is an empty file.
+- **Operations** share the same transaction and undo layer as pages: `CreateBoard`, `DeleteBoard`, `PutElement`
+  (insert or replace), `RemoveElement`. That makes "save to graph" a single step. External file edits
+  (git, external editor) are applied as an element-level diff; unsaved edits win.
+- **API commands:** `create_board`, `delete_board`, `add_elements` (empty/colliding ids are replaced, arrows
+  within a pasted group follow along), `put_elements` (`typing` — text edits to a single element within 3 s
+  coalesce into one undo step), `remove_elements` (along with attached arrows). `board(name)` returns elements and
+  the pages/blocks referenced by `ref` elements.
+- **Screen:** boxes are DOM nodes in a transformed layer, arrows and lines are a single SVG overlay, strokes are a tiled
+  canvas on top of everything (see "Ink" below). Tools: V select, H hand, P pen, M highlighter, E eraser, K lasso,
+  C card, S sticky, T text, R/O/D shapes, A arrow, L line, F frame, G graph page. Dragging keeps a UI draft and commits
+  a command on release; a frame drags everything fully inside it; an arrow to a shape clips to its contour (rectangle, ellipse, diamond).
+  Double-click edits text or creates a new card; Delete, mod+C/X/V/D, arrow keys (Shift moves by 10),
+  mod+]/[ bring forward/send backward, mod+A. Pan via wheel/two fingers, Space, or middle mouse button; zoom via pinch
+  (WebKit sends `gesturechange`, Chromium sends ctrl+wheel), mod+wheel, mod+=/−, mod+0 for 100%, mod+1 to
+  fit everything on screen. Board camera is stored locally (like collapsed state), not in the file. The board has its own keys;
+  outliner normal mode is inactive there.
+  Zoom buttons and commands use a shared 1.1 factor and its reciprocal for zooming out;
+  mod+wheel sensitivity is reduced by 3×, large wheel events are clamped to the same 1.1 step,
+  fine movements stay smooth, and the point under the pointer stays fixed. Native WebKit pinch
+  and unmodified panning are unchanged.
+- **Images from clipboard:** on the board, mod+V passes through to native `paste`: image files
+  are saved via `save_asset` into `assets/` and added as Markdown cards at the center of the viewport,
+  multiple images in a single undo step. Initial size is taken from the image without upscaling,
+  capped at 640×480 and 75% of the viewport accounting for zoom. Single-image cards (including
+  existing ones) fit the image within their bounds via `object-fit: contain` without cropping or distortion;
+  native image dragging inside the board is disabled so grabbing the image moves the card itself.
+  Markdown with text keeps normal layout. Inside text inputs, paste remains native.
+  Copying/cutting elements stores them in an internal clipboard and replaces the system clipboard
+  with a text marker (so an old image isn't pasted by mistake); when no image is present, `paste` inserts the elements.
+  When invoked from the command palette, paste tries the Clipboard API and falls back to the internal clipboard if unavailable.
+- **Query card** (Q): `query` is the same Lua as in query blocks; results are computed alongside the
+  board and rendered with the same collection views; `view` can be switched inside the card. Inside the results area,
+  pointer events are not intercepted (clicks, kanban, scrolling work just like on a page); drag the card by its
+  header. Dragging an object out of the results onto the board creates a reference; a block receives an `^id`
+  in the same step (`block_key` in `add_elements`).
+- **"Save to graph"** (`save_card`): a card, sticky note, or text → a page (default name is the first line;
+  if the first line equals the name, it is omitted from the body; `- …` lists become blocks, other text becomes one block
+  per paragraph; `tag` → `tags`, `props` → frontmatter) or a block at the end of a page / today's journal (`tag`,
+  `props` become block properties). The element turns into a `ref` with the same id, position, color, and arrows. Single transaction.
+- **Search and "On boards":** boards live fully in memory, so no SQLite is needed: `search_boards` matches all
+  query words in element text (in mod+K under the "Board · …" group), `boards_with(page)` finds references to
+  the page or its blocks as well as `[[…]]`/`#…` in card text; on a page, an "On boards" line jumps straight
+  to the board with the matching element selected and centered.
+- **Merge** (`ntpd_board::merge_board`): by element id; when the same element is edited on both sides, merged
+  field-by-field (if the same field changed differently, ours wins); deleted on one side and edited on the other keeps
+  the edited version. Boards never produce conflicts requiring manual resolution.
 
-### Чернила (`crates/board/src/ink.rs`, `crates/model/src/ink.rs`, `crates/api/src/ink.rs`, `ink.ts`)
+### Ink (`crates/board/src/ink.rs`, `crates/model/src/ink.rs`, `crates/api/src/ink.rs`, `ink.ts`)
 
-Штрихи — **бинарные**, сжатые, в каталоге рядом с доской:
+Strokes are **binary**, compressed, stored in a directory next to the board:
 ```
 boards/reading-plan.ink/
-  1761900000000-k3x9.ink   — сегмент: <мс записи>-<4 случайных>, после записи не меняется
+  1761900000000-k3x9.ink   — segment: <write ms>-<4 random chars>, immutable once written
   1761900420000-a0q2.ink
 ```
-- **Сегмент:** `NTPI`, версия `1`, записи. Штрих (`1`): id u64, инструмент (перо/маркер), флаги (есть
-  давление / наклон), цвет `0xRRGGBB`, толщина f32, число точек (varint), точки — x, y в 1/16 единицы
-  доски, первая абсолютно, дальше дельты (zigzag varint, обычно 2 байта на координату), затем байт
-  давления и байт наклона на точку. Надгробие (`2`): id. Штрих ~3–4 байта на точку.
-- **Штрих не меняется:** перемещение, масштаб, перекраска, частичное стирание — новые штрихи + надгробия.
-  Id = миллисекунды << 20 | случайные 20 бит: сортировка по id — порядок рисования (перемещённое — сверху).
-- **Живое множество** = все штрихи всех сегментов минус все надгробия — от порядка файлов не зависит.
-  Поэтому merge — просто объединение файлов (имена с разных устройств разные): git-конфликтов у чернил нет.
-- **Запись** — вместе с доской (тот же debounce сохранения): несохранённые добавления и удаления уходят одним
-  новым сегментом; старые файлы не трогаются, git растёт на объём новых штрихов. **Компактификация** — когда
-  сегментов ≥ 24 или записей больше чем 2 × живых + 64: всё живое в один сегмент, старые удаляются.
-- **Внешние изменения** (pull, другое устройство): живое множество из файлов, минус наши несохранённые
-  удаления, плюс наши несохранённые добавления — без конфликтов.
-- **Без Git LFS:** файлы маленькие (КБ–сотни КБ), а libgit2 LFS не поддерживает.
-- **Операции:** `AddStrokes`, `RemoveStrokes` (с обратными — undo как у всего). **Команды API:** `add_stroke`
-  (точки `[x, y, давление (<0 — нет), наклон]`), `remove_strokes`, `transform_ink` (сдвиг, масштаб вокруг
-  точки, цвет → новые id в `Outcome.elements`), `erase` (путь и радиус; `partial` — режет штрихи по
-  пройденному месту), всё одним шагом undo и внутри `batch`. `recognize_shape(точки)` — без ядра.
-- **Контуры** считает Rust (`crates/ink`, порт perfect-freehand; пресеты пера и маркера — в
-  `crates/api/src/ink.rs`, кэш по id): `board()` отдаёт `strokes` — `{id (hex), tool, color, size,
-  outline, bounds}`. Приложение берёт доску без контуров (`board_view(имя, false)`) и запрашивает
-  `stroke_outlines(доска, ids)` только для штрихов, которых ещё не видело: штрих под своим id не меняется. Наклон расширяет маркер (`tilt_width`), давление (или его имитация для мыши) — перо.
-- **Распознавание фигур** (`crates/ink/src/shapes.rs`): сначала эллипс (средняя радиальная ошибка ≤ 7 %),
-  иначе углы по RDP → отрезок, треугольник, прямоугольник (почти ровный — по осям), четырёхугольник.
-- **UI (десктоп):** сухие штрихи — canvas на весь экран над элементами, собранный из закэшированных тайлов
-  (`inkTiles.ts`): 256 css px при «ведре» масштаба (степень двойки не меньше зума, ⅛…4), так что тайл только
-  уменьшается, не больше чем вдвое. Пан и зум копируют несколько десятков битмапов вместо растеризации всех
-  путей (3000 штрихов — 60 fps). Штрихи — в сетке по bounds, `Path2D` по id; маркеры под перьями,
-  полупрозрачные. Тайлы, которые задело изменение, перерисовываются сразу (ничего не мигает), открытые
-  камерой — в бюджете ~6 мс на кадр, пока на их месте тайлы соседнего ведра; LRU на 96 тайлов. Выбранные,
-  стираемые и перемещаемые штрихи уходят из тайлов в SVG поверх (подсветка, трансформация). Мокрый штрих — canvas на весь экран с `desynchronized: true`, точки из
-  `getCoalescedEvents`, хвост из `getPredictedEvents`, контур — perfect-freehand JS с теми же пресетами;
-  законченный штрих остаётся на canvas, пока ядро не вернёт его в доске (без мигания). Удержание пера
-  ~0,6 с на месте → `recognize_shape`, штрих заменяется фигурой. Ластик: целиком — подсвечивает задетые
-  штрихи и удаляет ровно их (`remove_strokes`); E ещё раз — частичный (`erase`). Лассо берёт штрихи, у
-  которых больше половины контура внутри, и элементы с центром внутри; рамку тащат (угол — масштаб),
-  штрихи и элементы меняются одним `batch`; в панели — перекраска и удаление. Цвет `#000000` — «чернила»:
-  рисуется цветом текста темы. Цвет и толщина инструментов — локально. Мышь и тач давления не дают (имитация).
-- **Тач:** два пальца — пинч и панорама (по pointer-событиям; WebKit-овские `gesture*` на тач-экране
-  игнорируются, чтобы не масштабировать дважды); второй палец отменяет то, что начал первый. Если видели перо
-  (или это iPad с «Только Apple Pencil» в настройках), палец на инструментах рисования двигает доску;
-  «Пальцем» в панели инструмента — рисовать пальцем. На `pointer: coarse` — крупные кнопки, зум наверху.
-- **iPad** (`apps/app/plugins/ink`, Swift; мерили в спайке): пока выбран перо или маркер, Pencil в пределах
-  доски (минус её панели — JS шлёт прямоугольники) перехватывает свой `UIGestureRecognizer` над WKWebView, пальцы
-  идут в webview — это и есть palm rejection. Мокрый штрих — `CAShapeLayer` в слое с камерой доски
-  (`set_camera` в координатах webview, в полёте один вызов, хранится последний), точки — `coalescedTouches`,
-  хвост — `predictedTouches`, контур — `crates/ink` через C ABI с теми же пресетами (`set_tool` из `ink.ts`).
-  Удержание ~0,6 с → `ntpd_ink_recognize` (тот же распознаватель) и лёгкая вибрация. Законченный штрих →
-  `strokeEnded` → `add_stroke`; когда сухой штрих на доске и прошло 2 кадра — `ink_committed`, мокрый убирается.
-  Ластик и лассо — в вебе (Pencil приходит как `pointerType: pen`). Двойной тап / сжатие Pencil — по выбору в
-  Настройках: «на ластик» переключает ластик ↔ прежний инструмент, «на предыдущий» — прежний, палитры — к рисованию.
-  Ховер — кружок размера кисти. `Info.ios.plist` — 120 Гц для CADisplayLink. libgit2 на iOS/Android — с
-  вендоренным OpenSSL (системного там нет).
+- **Segment format:** `NTPI`, version `1`, records. Stroke (`1`): u64 id, tool (pen/highlighter), flags (has
+  pressure / tilt), color `0xRRGGBB`, width f32, point count (varint), points — x, y in 1/16 board units,
+  first absolute, rest deltas (zigzag varint, typically 2 bytes per coordinate), then one pressure byte
+  and one tilt byte per point. Tombstone (`2`): id. Roughly 3–4 bytes per point.
+- **Strokes are immutable:** moving, scaling, recoloring, or partial erasing writes new strokes + tombstones.
+  Id = milliseconds << 20 | 20 random bits: sorting by id yields draw order (moved strokes move to the top).
+- **Live set** = all strokes across all segments minus all tombstones — independent of file order.
+  Therefore merge is simply the union of files (filenames from different devices never collide): ink has no git conflicts.
+- **Writing** happens alongside the board (same save debounce): unsaved additions and deletions flush as a single
+  new segment; old files are untouched, so git only grows by the size of new strokes. **Compaction** triggers when
+  segment count ≥ 24 or total records exceed 2 × live + 64: all live strokes are rewritten into one segment and old ones deleted.
+- **External changes** (pull, another device): live set from files, minus our unsaved
+  deletions, plus our unsaved additions — conflict-free.
+- **No Git LFS:** files are small (KB to a few hundred KB), and libgit2 does not support LFS.
+- **Operations:** `AddStrokes`, `RemoveStrokes` (with inverses — undo works like everything else). **API commands:** `add_stroke`
+  (points `[x, y, pressure (<0 = none), tilt]`), `remove_strokes`, `transform_ink` (translate, scale around a
+  point, recolor → new ids in `Outcome.elements`), `erase` (path and radius; `partial` splits strokes along
+  the erased path), all in a single undo step and composable in `batch`. `recognize_shape(points)` runs without touching the core.
+- **Outlines** are computed in Rust (`crates/ink`, a port of perfect-freehand; pen and highlighter presets live in
+  `crates/api/src/ink.rs`, cached by id): `board()` returns `strokes` — `{id (hex), tool, color, size,
+  outline, bounds}`. The app fetches the board without outlines (`board_view(name, false)`) and requests
+  `stroke_outlines(board, ids)` only for strokes it has not seen yet, since a stroke under a given id never changes.
+  Tilt widens the highlighter (`tilt_width`), pressure (or simulated pressure for mouse) modulates the pen.
+- **Shape recognition** (`crates/ink/src/shapes.rs`): checks ellipse first (mean radial error ≤ 7%),
+  otherwise extracts corners via RDP → line segment, triangle, rectangle (axis-aligned if nearly straight), quadrilateral.
+- **UI (desktop):** dry strokes render on a full-screen canvas above elements, composited from cached tiles
+  (`inkTiles.ts`): 256 CSS px at a zoom "bucket" (next power of two ≥ zoom, ⅛…4), so a tile is only ever
+  downscaled, by at most 2×. Panning and zooming blit a few dozen bitmaps instead of rasterizing every
+  path (3000 strokes at 60 fps). Strokes are indexed in a spatial grid by bounds, with `Path2D` cached by id; highlighters
+  draw underneath pens, semi-transparent. Tiles touched by an edit repaint immediately (no flicker); tiles newly
+  revealed by the camera paint within a ~6 ms per-frame budget while adjacent-bucket tiles fill in; 96-tile LRU. Selected,
+  being-erased, and being-moved strokes leave the tile cache for an SVG overlay (highlight, transform). Wet stroke renders on a
+  full-screen canvas with `desynchronized: true`, points from `getCoalescedEvents`, tail from `getPredictedEvents`, outline via
+  perfect-freehand JS with the same presets; a finished stroke stays on the wet canvas until the core returns it on the board (no flicker).
+  Holding the pen ~0.6 s in place triggers `recognize_shape` and replaces the stroke with a shape. Eraser: whole-stroke mode highlights
+  touched strokes and deletes exactly those (`remove_strokes`); pressing E again switches to partial (`erase`). Lasso selects strokes
+  with more than half their outline inside and elements whose center is inside; dragging the bounding box moves (corner scales),
+  updating strokes and elements in one `batch`; the toolbar offers recolor and delete. Color `#000000` is "ink":
+  rendered in the theme's text color. Tool color and thickness are stored locally. Mouse and touch do not report pressure (simulated).
+- **Touch:** two fingers pinch and pan (via pointer events; WebKit `gesture*` events on touchscreens
+  are ignored to avoid double-zooming); a second finger cancels whatever the first started. Once a pen has been seen
+  (or on iPad with "Apple Pencil only" enabled in settings), a finger on drawing tools pans the board;
+  "Draw with finger" in the tool bar allows finger drawing. On `pointer: coarse`, buttons are larger and zoom sits at the top.
+- **iPad** (`apps/app/plugins/ink`, Swift; benchmarked in a spike): while pen or highlighter is active, Pencil input within
+  the board (excluding its toolbars — JS sends their rects) is intercepted by a custom `UIGestureRecognizer` over WKWebView while fingers
+  pass through to the webview — giving native palm rejection. Wet stroke uses a `CAShapeLayer` in a layer synced with the board camera
+  (`set_camera` in webview coordinates, one call in flight, latest kept), points from `coalescedTouches`,
+  tail from `predictedTouches`, outline from `crates/ink` over a C ABI with the same presets (`set_tool` from `ink.ts`).
+  Hold ~0.6 s → `ntpd_ink_recognize` (same recognizer) plus light haptic feedback. Finished stroke →
+  `strokeEnded` → `add_stroke`; once the dry stroke is on the board and 2 frames have elapsed → `ink_committed`, clearing the wet stroke.
+  Eraser and lasso stay in the web layer (Pencil arrives as `pointerType: pen`). Pencil double tap / squeeze is configurable in
+  Settings: "toggle eraser" switches eraser ↔ previous tool, "last tool" switches to the previous tool, palette options jump to drawing.
+  Hover shows a brush-size circle. `Info.ios.plist` enables 120 Hz for CADisplayLink. libgit2 on iOS/Android links
+  vendored OpenSSL (no system OpenSSL is available there).
 
 ---
 
 ## 8. Lua
 
-- **Запросы:** блоки ` ```query `, результат — через collection view.
-  Гибридный API: `where` / `sort` / `limit` декларативны и компилируются в SQL по индексу;
-  `filter` / `map` с произвольными функциями применяются к уже суженному результату.
+- **Queries:** ` ```query ` blocks, rendered via a collection view.
+  Hybrid API: `where` / `sort` / `limit` are declarative and compile to SQL against the index;
+  `filter` / `map` with arbitrary functions run on the already-narrowed result.
   ```lua
   objects("Book")
     :where{ status = "reading", rating = { gte = 4 } }   -- SQL
@@ -653,189 +653,188 @@ boards/reading-plan.ink/
     :filter(function(b) return #b.name > 10 end)          -- Lua
   ```
 
-### API запросов
+### Query API
 
-**Источники**
-| Функция | Что возвращает |
+**Sources**
+| Function | Returns |
 |---|---|
-| `objects("Book")` | объекты типа, **включая подтипы**; `objects("Book", { exact = true })` — без них |
-| `pages()`, `blocks()` | все страницы / блоки |
-| `tasks()` | блоки с маркером задачи (`TODO`/`DOING`/`DONE`… — встроенный тип `Task`) |
-| `search("текст")` | полнотекстовый поиск (FTS) |
-| `this` | текущая страница/блок, где выполняется запрос |
+| `objects("Book")` | objects of the type, **including subtypes**; `objects("Book", { exact = true })` excludes subtypes |
+| `pages()`, `blocks()` | all pages / blocks |
+| `tasks()` | blocks with a task marker (`TODO`/`DOING`/`DONE`… — built-in `Task` type) |
+| `search("text")` | full-text search (FTS) |
+| `this` | current page/block where the query is running |
 
-**Фильтры `where`** — таблица условий, ключи объединяются через И:
+**`where` filters** — table of conditions; keys are combined with AND:
 ```lua
 :where{
-  status  = "reading",                       -- равно
+  status  = "reading",                       -- equals
   rating  = { gte = 4 },                     -- eq ne gt gte lt lte
   genre   = { any = { "sf", "fantasy" } },   -- in
-  tags    = { has = "favorite" },            -- содержит
+  tags    = { has = "favorite" },            -- contains
   cover   = { exists = true },
-  created = { after = "-7d" },               -- относительные даты: today, -7d, +1w, start_of_month
-  ["author.country"] = "UK",                 -- путь через ref-свойство → JOIN
+  created = { after = "-7d" },               -- relative dates: today, -7d, +1w, start_of_month
+  ["author.country"] = "UK",                 -- path through ref property → JOIN
 }
-:where(any{ { status = "done" }, { rating = 5 } })   -- ИЛИ
-:where(none{ { status = "want" } })                  -- НЕ
+:where(any{ { status = "done" }, { rating = 5 } })   -- OR
+:where(none{ { status = "want" } })                  -- NOT
 ```
 
-**Обход графа:** `:children()`, `:parent()`, `:refs()` (на кого ссылается), `:backlinks()` (кто ссылается).
-Начать с одного объекта: `from(this)`, `from(page("Orwell"))`. Каждый объект в результате — один раз.
+**Graph traversal:** `:children()`, `:parent()`, `:refs()` (what it links to), `:backlinks()` (what links to it).
+Start from a single object: `from(this)`, `from(page("Orwell"))`. Each object appears in the result at most once.
 
-**Даты** в `where`: `after`, `before`, `on`; значения — `2026-10-30` или `[[2026-10-30]]`, сравнение —
-по дням; относительные: `today`, `yesterday`, `tomorrow`, `-7d`, `+2w`, `-1m`, `+1y`, `start_of_week`,
+**Dates** in `where`: `after`, `before`, `on`; values are `2026-10-30` or `[[2026-10-30]]`, compared
+by day; relative values: `today`, `yesterday`, `tomorrow`, `-7d`, `+2w`, `-1m`, `+1y`, `start_of_week`,
 `start_of_month`, `start_of_year`.
 
-**Сейчас:** `where` выполняется в памяти по уже собранным объектам; компиляция в SQL — оптимизация на
-потом (для личного графа хватает). Пути через ref ищут страницу по имени значения.
+**Current implementation:** `where` executes in memory over collected objects; SQL compilation is a future
+optimization (in-memory is fast enough for a personal graph). Paths through refs look up the page by value name.
 
-**Сортировка:** `:sort("-rating", "name")`; пути через ref тоже работают: `:sort("author.name")`.
-Глубина путей через ref — до 3 уровней.
+**Sorting:** `:sort("-rating", "name")`; ref paths work too: `:sort("author.name")`.
+Ref path depth is up to 3 levels.
 
-**Агрегации**
+**Aggregations**
 ```lua
-:count()                    -- число
+:count()                    -- number
 :sum("pages") :avg("rating") :min("created") :max("created")
-:group("status")            -- группы { key, items } → используется kanban-представлением
-:group("author"):count()    -- по группам
+:group("status")            -- groups { key, items } → used by kanban view
+:group("author"):count()    -- per group
 ```
 
-**Ленивость:** запрос — это построитель, он ничего не выполняет до терминальной операции
-(`:collect()`, `:count()`, `:first()`, итерации `for b in q do`). Если query-блок возвращает
-построитель, ядро выполняет его само.
+**Laziness:** a query is a builder and executes nothing until a terminal operation
+(`:collect()`, `:count()`, `:first()`, iterating `for b in q do`). If a query block returns
+a builder, the core executes it automatically.
 
-**Реактивность:** ядро запоминает зависимости запроса (типы, свойства, страницы, использованные в SQL-части)
-и перезапускает его при изменении этих данных, с debounce. Если в запросе есть `filter`/`map`,
-перезапуск идёт при любом изменении затронутых типов.
+**Reactivity:** the core records a query's dependencies (types, properties, pages used in the SQL portion)
+and re-runs it when those change, with debounce. If a query uses `filter`/`map`,
+it re-runs on any change to the affected types.
 
-**Результат query-блока:** построитель / список объектов → collection view;
-строка / таблица / UI-дерево → рендерится как есть (можно строить отчёты и mermaid из данных).
+**Query block output:** a builder / list of objects → collection view;
+a string / table / UI tree → rendered as-is (making it possible to build reports and mermaid diagrams from data).
 
-**Лимиты:** query-блок — 200 мс и 64 МБ по умолчанию (настраивается в конфиге графа);
-превышение показывает ошибку в блоке, а не подвешивает приложение.
+**Limits:** query block — 200 ms and 64 MB by default (configurable in graph config);
+exceeding the limit shows an error in the block instead of freezing the app.
 
-**Подсказки в коде** (`queryComplete.ts`): в ```` ```query ```` / ```` ```transform ```` редактор
-предлагает функции API, методы после `:`, типы в `objects("…")`, ключи (поля объекта и свойства) в
-`where{ … }`, `sort("…")`, `b.…`, значения свойств и статусы в кавычках, операторы и относительные даты.
-После `:` и в строке Enter берёт первую; для слов — только ↓ или Tab (Enter остаётся новой строкой).
+**Code completion** (`queryComplete.ts`): inside ```` ```query ```` / ```` ```transform ````, the editor
+suggests API functions, methods after `:`, types in `objects("…")`, keys (object fields and properties) in
+`where{ … }`, `sort("…")`, `b.…`, property values and statuses inside quotes, operators, and relative dates.
+After `:` and inside strings, Enter accepts the top match; for words, only ↓ or Tab accepts (Enter stays a newline).
 
-**Справка** (`guides.ts`, `Guide.tsx`): встроенные гайды, не в графе — то, чего не видно из интерфейса.
-Гайды: «Типы и свойства» (frontmatter, `kind`, `extends`, workflow), «Запросы», «Представления». Открываются из левой панели («Справка»), палитры («Справка: запросы»),
-«?» в шапке запроса, со страницы-представления и из «Карточки» типа.
-Markdown; ```` ```query ```` в гайде — живой пример: «Выполнить» считает его на открытом графе
-(`run_query`) и рисует тем же collection view, «Копировать» даёт блок-запрос; ```` ```transform ```` —
-только «Копировать» (правки — через предпросмотр в своём блоке); ```` ```view name=X ```` — код
-страницы-представления (CSS — после строки `/* css */`), «Создать страницу» делает её с `kind: view`.
-Код примеров переносится, не скроллится. Новый гайд — запись в
-`GUIDES`.
-- **Трансформации** — блок ```` ```transform ````: скрипт с тем же API запросов плюс функции правок.
-  Функции ничего не меняют сразу, а записывают изменения (`crates/query/src/transform.rs`); правки
-  одного блока сливаются в его итоговый текст. «Предпросмотр» показывает каждое изменение построчным
-  диффом, «Применить» вносит всё одной транзакцией: один Ctrl+Z отменяет всё, при ошибке посередине
-  уже сделанное откатывается. Применяется только то, что было показано: ядро перезапускает скрипт и
-  сверяет токен изменений, иначе просит посмотреть заново. Скрипт из чужого графа сам не запускается —
-  только по кнопке, и только с превью. Лимит — 2 с.
+**Guides** (`guides.ts`, `Guide.tsx`): built-in guides, not stored in the graph — covering what isn't obvious from the UI.
+Guides: "Types and Properties" (frontmatter, `kind`, `extends`, workflow), "Queries", "Views". Accessible from the left sidebar ("Help"), command palette ("Help: Queries"),
+"?" in a query header, a view page, and a type's "Card" section.
+Written in Markdown; ```` ```query ```` in a guide is a live example: "Run" executes it against the open graph
+(`run_query`) and renders it with the same collection view, "Copy" copies the query block; ```` ```transform ```` offers
+"Copy" only (edits always go through preview in your own block); ```` ```view name=X ```` contains view-page
+code (CSS after a `/* css */` line), and "Create page" creates it with `kind: view`.
+Example code wraps rather than scrolling. Adding a new guide is a single entry in `GUIDES`.
+- **Transforms** — a ```` ```transform ```` block: a script with the same query API plus mutation functions.
+  Mutation functions do not modify anything immediately; they record changes (`crates/query/src/transform.rs`), and multiple edits
+  to the same block merge into its final text. "Preview" shows each change as a line-by-line
+  diff; "Apply" commits everything in one transaction: a single Ctrl+Z undoes it all, and any error midway
+  rolls back everything done so far. Only what was previewed can be applied: the core re-runs the script and
+  verifies the change token, otherwise asks to preview again. A script from another graph never runs automatically —
+  only via explicit button click, and only after preview. Limit: 2 s.
   ```lua
   for b in objects("Book"):where{ status = "read" } do
-    set(b, "finished", true)          -- свойство блока или frontmatter страницы (nil — убрать)
-    add_tag(b, "archive")             -- remove_tag; у страниц — в frontmatter tags
+    set(b, "finished", true)          -- block property or page frontmatter (nil removes)
+    add_tag(b, "archive")             -- remove_tag; on pages, updates frontmatter tags
   end
-  replace(item, "colour", "color")    -- Lua-шаблон по тексту блока; set_content(item, text), content(item)
-  set_status(task, "DONE")            -- маркер с проверкой по workflow типа; nil — убрать
-  delete(block)  append("Inbox", "текст")  insert_after(block, "текст")
+  replace(item, "colour", "color")    -- Lua pattern over block text; set_content(item, text), content(item)
+  set_status(task, "DONE")            -- marker validated against type workflow; nil removes
+  delete(block)  append("Inbox", "text")  insert_after(block, "text")
   create_page("Name")  rename(page, "New name")
-  return "что показать в превью"
+  return "what to show in preview"
   ```
-- **Плагины** (в `.ntpd/plugins/<id>/`, едут с репозиторием) расширяют:
-  представления объектов и коллекций, рендереры свойств, рендереры кодовых блоков, команды, хоткеи.
-  UI плагинов — декларативный (UI-дерево, те же `ui.*`, что у Lua-представлений, CSS чистится так же).
+- **Plugins** (in `.ntpd/plugins/<id>/`, synced with the repository) can extend:
+  item and collection views, property renderers, code block renderers, commands, and hotkeys.
+  Plugin UI is declarative (UI tree, the same `ui.*` primitives as Lua views, with the same CSS sanitization).
 
   ```toml
   # .ntpd/plugins/reading/plugin.toml
-  name = "Чтение"
+  name = "Reading"
   version = "1.0"
-  description = "Книги: начать, закончить"
-  permissions = ["read", "write"]   # и "fs", "net"
-  hosts = ["api.example.com"]       # для "net"; пусто — куда угодно; "*.example.com" — с поддоменами
+  description = "Books: start, finish"
+  permissions = ["read", "write"]   # also "fs", "net"
+  hosts = ["api.example.com"]       # for "net"; empty = anywhere; "*.example.com" = with subdomains
   [keymap.editing]
   "mod+shift+r" = "reading.start"
   ```
   ```lua
   -- .ntpd/plugins/reading/main.lua
-  plugin.command{ id = "start", title = "Начать читать", context = "editing", label = "📖",
+  plugin.command{ id = "start", title = "Start reading", context = "editing", label = "📖",
     run = function(ctx)                -- ctx.context, ctx.block, ctx.selection, ctx.page
       set(ctx.block, "status", "reading")
-      return "Читаю"                   -- показывается коротким сообщением
+      return "Reading"                 -- shown as a brief toast message
     end }
   ```
   ```lua
-  plugin.view{ name = "Shelf", render = function(q, ctx) … end, css = "…" }   -- view=Shelf у запроса
+  plugin.view{ name = "Shelf", render = function(q, ctx) … end, css = "…" }   -- view=Shelf on a query
   plugin.view{ name = "Tile", kind = "card", render = function(obj, ctx) … end } -- views: { card: Tile }
-  plugin.code_block{ lang = "chart", render = function(src, ctx) … end }      -- блок ```chart
+  plugin.code_block{ lang = "chart", render = function(src, ctx) … end }      -- ```chart block
   plugin.property{ name = "dots", render = function(value, ctx) … end }      -- display: <id>.dots
   ```
-  Страница-представление с тем же именем важнее плагина. Виды коллекций плагинов — в переключателе видов
-  запроса. У кодового блока работают обработчики (`this` — сам блок, правки — с `write`); рендерер
-  свойства пока только показывает значение (клик — обычная правка). При рисовании файлы и сеть закрыты.
-  `main.lua` выполняется заново при каждом обращении (описание и каждый запуск команды) — состояния между
-  вызовами нет, только в файлах. Id команды — `<папка>.<id>`; контексты — `global`, `editing`, `selection`.
-  Правки команды — один шаг undo (как у трансформаций). Хоткеи плагина — только для его команд и только на
-  клавишах, свободных в его контексте и в `global` (занятые видны в палитре); слои графа и пользователя
-  могут привязать что угодно. Команды с `label` в `editing` можно поставить на панель над клавиатурой.
-- **Права** (`crates/query/src/plugin.rs`): `read` — API запросов по всему графу (без него — только то,
-  что передали в `ctx`); `write` — функции правок трансформаций; `fs` — `fs.read`/`fs.list` в папке графа
-  (кроме `.git`, без выхода через `..` и ссылки), `fs.write` — только в `.ntpd/plugin-data/<id>/`;
-  `net` — `http.request{ url, method, headers, body }` → `{ status, headers, body }` к своим хостам.
-  Чего нет в правах — функция есть, но объясняет отказ. На верхнем уровне `main.lua` файлы и сеть
-  недоступны. Лимиты: описание — 500 мс, команда — 2 с (с `net` — 15 с, запрос укладывается в остаток);
-  память — 64 МБ. Сеть пока идёт под замком ядра: долгий запрос задерживает остальные команды.
-- **Доверие** — на устройстве, не в графе (`<конфиг приложения>/trust.json`: папка графа → id плагина →
-  SHA-256 его файлов). Ядро запускает плагин, только пока его файлы дают тот же хэш, и проверяет это при
-  каждом запуске команды. Новый плагин или изменённый после `pull` — выключен, приложение спрашивает
-  (`PluginsDialog.tsx`: права словами, «изменён»); «Не сейчас» — до следующего открытия. «Плагины графа…»
-  (палитра, меню графа) — включить и выключить. После синхронизации плагины и раскладка перечитываются.
+  A view page with the same name takes precedence over a plugin. Plugin collection views appear in the query view
+  switcher. Code block renderers support handlers (`this` is the block itself; mutations require `write`); property
+  renderers are currently display-only (clicking opens normal editing). Files and network are closed during rendering.
+  `main.lua` runs fresh on every invocation (manifest registration and each command run) — there is no state between
+  calls except in files. Command id is `<folder>.<id>`; contexts are `global`, `editing`, `selection`.
+  Command edits commit as a single undo step (like transforms). Plugin hotkeys apply only to the plugin's own commands and only on
+  keys free in its context and in `global` (taken keys are reported in the palette); graph and user keymap layers
+  can bind anything. Commands with a `label` in `editing` can be placed on the toolbar above the on-screen keyboard.
+- **Permissions** (`crates/query/src/plugin.rs`): `read` — query API over the entire graph (without it, only what
+  is passed in `ctx`); `write` — transform mutation functions; `fs` — `fs.read`/`fs.list` inside the graph folder
+  (excluding `.git`, no `..` traversal or symlinks escaping the graph), `fs.write` — only inside `.ntpd/plugin-data/<id>/`;
+  `net` — `http.request{ url, method, headers, body }` → `{ status, headers, body }` to allowed hosts.
+  For missing permissions, the function exists but returns an error explaining the denial. At the top level of `main.lua`, files and network
+  are unavailable. Limits: manifest load 500 ms, command 2 s (with `net`: 15 s, requests bounded by remaining time);
+  memory 64 MB. Network requests currently hold the core lock, so a slow request delays other commands.
+- **Trust** is stored per device, not in the graph (`<app config>/trust.json`: graph folder → plugin id →
+  SHA-256 of its files). The core runs a plugin only while its files match the trusted hash, re-verifying on
+  every command invocation. A new plugin or one modified after `pull` is disabled and prompts the user
+  (`PluginsDialog.tsx`: plain-language permissions, "modified" badge); "Not now" defers until next open. "Graph plugins…"
+  (palette, graph menu) toggles them on and off. After sync, plugins and keymaps are reloaded.
 
 ---
 
-## 8a. Команды и хоткеи
+## 8a. Commands and Hotkeys
 
-- **Всё — команды** с id (`block.indent`, `nav.journals`, `board.tool.lasso`). Хоткеи, палитра команд,
-  меню, тулбары на тач-экранах и плагины работают через один реестр команд (`src/commands.ts`):
-  `registerCommands([{id, context, title, label?, enabled?, hidden?, run}])` возвращает снятие (экран
-  регистрирует свои при монтировании). Один id может жить в нескольких контекстах (`block.indent` при
-  редактировании и на выделении). Клавиша идёт в первый из активных контекстов, где она привязана и команда
-  доступна (`enabled`); иначе — дальше. Активны: при редактировании блока — `editing` (его разбирает сам
-  `Block.tsx`, до структурных Enter/Backspace/стрелок), на доске — `ink` (рисование), `board`, иначе —
-  `selection`; в конце всегда `global`. В текстовом поле — только глобальные аккорды с модификатором.
-- **Палитра команд** (`mod+shift+p`, `Palette.tsx`): доступные здесь команды с их клавишами, фильтр по
-  словам; вызванная из редактируемого блока — сначала возвращает блоку фокус. Внизу — проблемы раскладки.
-- **Раскладка по умолчанию** повторяет Logseq.
-- **Контексты:** `global`, `editing` (редактирование блока), `selection` (выделены блоки),
-  `board`, `ink` (активен инструмент рисования).
-- **Панель над клавиатурой** (тач-экраны, `EditorBar.tsx`): действия outliner'а — уровень, перемещение,
-  задача, `[[ ]]`, `(( ))`, `#`, `/`, undo/redo, «готово». Действия — в реестре команд, туда же
-  будут добавлять свои плагины (новое — выключено, пока не включат); набор и порядок — на устройстве (⋯).
-  Действия панели — команды контекста `editing` с `label`, те же, что и по клавишам.
-  Панель стоит над экранной клавиатурой по `visualViewport` и не забирает фокус у блока.
-- **Вставка** нескольких строк в блок — команда `paste`, Markdown приводится к outline (`ntpd_syntax::from_markdown`;
-  так же пишет MCP): под заголовком вложено то, что идёт за ним, по уровням; список — блоки как написан
-  (`*`, `+` → `-`, `[ ]`/`[x]` → TODO/DONE, номера остаются в тексте); абзац, код, цитата, таблица, `---` — по блоку;
-  наш outline проходит как есть; одна строка — просто текст. Первый блок продолжает текущий, хвост после курсора
-  уходит в конец последнего, а заголовок, код или таблица посреди текста начинают свой блок; один шаг undo.
-  Картинка без текста (скриншот) — файл в `assets/` графа (`Core::save_asset`, имя по времени: `image-20261108-153012.png`)
-  и `![](assets/…)` на месте курсора; если в буфере есть и текст (ячейки таблицы несут ещё и свою картинку) — вставляется текст.
-- **Печать** — «Напечатать» в палитре и в меню заголовка страницы, без клавиши и кнопки на экране: системный
-  диалог через webview (`print_page`), на бумагу идёт только страница, в светлой теме (`@media print`).
-  Поля по умолчанию — 15 мм с каждой стороны каждого листа (`@page`, на Linux также `GtkPageSetup`);
-  длинный код переносится, таблицы и изображения вписываются в ширину области печати.
-- **Последовательности** как в Logseq: `g j`, `t w`. `mod` = Cmd на macOS, Ctrl на остальных
-  (`platform.ts`); на macOS Ctrl остаётся текстовому полю (Emacs-клавиши Ctrl+A/E/K), «назад» —
-  ⌘[ (Option+← там — переход по словам), на остальных — Alt+←; «вперёд» — ⌘] / Alt+→. Боковые кнопки
-  мыши (DOM `button` 3 и 4) — тоже назад и вперёд; новый переход забывает «вперёд», как в браузере.
-  Подсказки пишут ⌘K / Ctrl+K.
-- **Слои:** по умолчанию → граф (`.ntpd/keymap.toml`) → пользователь (`~/.config/ntpd/keymap.toml`).
-  Пользователь всегда побеждает (мышечная память важнее настроек чужого графа);
-  слой графа нужен в основном для привязки команд его плагинов.
+- **Everything is a command** with an id (`block.indent`, `nav.journals`, `board.tool.lasso`). Hotkeys, command palette,
+  menus, touch toolbars, and plugins all go through a single command registry (`src/commands.ts`):
+  `registerCommands([{id, context, title, label?, enabled?, hidden?, run}])` returns a disposer (each screen
+  registers its own on mount). One id can exist in multiple contexts (`block.indent` in both
+  `editing` and `selection`). A keypress routes to the first active context where it is bound and the command
+  is `enabled`; otherwise it falls through. Active contexts: while editing a block — `editing` (handled by
+  `Block.tsx` itself before structural Enter/Backspace/arrows), on a board — `ink` (when drawing), `board`, otherwise —
+  `selection`; `global` is always last. Inside a text input, only global chords with a modifier fire.
+- **Command palette** (`mod+shift+p`, `Palette.tsx`): lists commands available here with their bindings, word-filtered;
+  invoked from an edited block, it restores focus to the block first. Keymap issues appear at the bottom.
+- **Default keymap** follows Logseq.
+- **Contexts:** `global`, `editing` (editing a block), `selection` (blocks selected),
+  `board`, `ink` (a drawing tool is active).
+- **Keyboard accessory bar** (touchscreens, `EditorBar.tsx`): outliner actions — indent/outdent, move,
+  task, `[[ ]]`, `(( ))`, `#`, `/`, undo/redo, "done". Actions live in the command registry, where plugins
+  can also contribute theirs (new ones start disabled until enabled); button set and order are per-device (⋯).
+  Bar actions are `editing` commands that have a `label`, identical to their hotkey counterparts.
+  The bar tracks the on-screen keyboard via `visualViewport` without stealing focus from the block.
+- **Pasting** multiple lines into a block runs the `paste` command, converting Markdown to outline (`ntpd_syntax::from_markdown`;
+  MCP writes the same way): content following a heading nests under it by level; lists become blocks as written
+  (`*`, `+` → `-`, `[ ]`/`[x]` → TODO/DONE, numbers stay in text); each paragraph, code block, quote, table, or `---` becomes a block;
+  our own outline passes through as-is; a single line is plain text. The first block continues the current one, text after the cursor
+  moves to the end of the last pasted block, while a heading, code block, or table mid-text starts its own block; single undo step.
+  An image without text (screenshot) is saved into the graph's `assets/` (`Core::save_asset`, timestamped: `image-20261108-153012.png`)
+  and inserted as `![](assets/…)` at the cursor; if the clipboard also contains text (spreadsheet cells carry both text and an image), text is pasted.
+- **Printing** — "Print" in the command palette and page title menu, with no default hotkey or on-screen button: native system
+  dialog via the webview (`print_page`), printing only the page in light theme (`@media print`).
+  Default margins are 15 mm on every side of each sheet (`@page`, plus `GtkPageSetup` on Linux);
+  long code wraps, and tables and images fit within the printable width.
+- **Key sequences** like Logseq: `g j`, `t w`. `mod` = Cmd on macOS, Ctrl elsewhere
+  (`platform.ts`); on macOS, Ctrl stays available to text inputs (Emacs keys Ctrl+A/E/K), "back" is
+  ⌘[ (since Option+← moves by word there), Alt+← elsewhere; "forward" is ⌘] / Alt+→. Mouse side buttons
+  (DOM `button` 3 and 4) also navigate back and forward; a new navigation clears forward history, like in a browser.
+  Hints display ⌘K / Ctrl+K.
+- **Layers:** defaults → graph (`.ntpd/keymap.toml`) → user (`~/.config/ntpd/keymap.toml`).
+  User always wins (muscle memory beats another graph's preferences);
+  the graph layer is mainly for binding its plugins' commands.
 
 ```toml
 [global]
@@ -849,149 +848,149 @@ Markdown; ```` ```query ```` в гайде — живой пример: «Вып
 
 [board]
 "p"           = "board.tool.pen"
-"mod+k"       = false            # отвязать
+"mod+k"       = false            # unbind
 ```
 
-- Слои читает ядро приложения (`src-tauri/src/keymap.rs`, команда `keymap`): заново при открытии графа,
-  после синхронизации и по команде «Перечитать раскладку клавиш». Хоткеи плагинов — слой под
-  умолчаниями (§8). Сочетания пишутся
-  `mod+shift+k`, `alt+up`, `g j` (последовательность ждёт следующую клавишу 1,5 с; не продолжилась — клавиша
-  считается одна); синонимы `cmd`, `option`, `esc`.
-- Проблемы — нечитаемый файл, не-клавиша, неизвестная команда, клавиша, закрывающая последовательность в
-  том же контексте (`g` и `g j`), — показываются внизу палитры команд.
+- Layers are loaded by the app core (`src-tauri/src/keymap.rs`, `keymap` command): reloaded on opening a graph,
+  after sync, and via "Reload keymap". Plugin hotkeys form a layer underneath
+  defaults (§8). Bindings use
+  `mod+shift+k`, `alt+up`, `g j` (a sequence waits 1.5 s for the next key; if none arrives, the key
+  fires on its own); aliases `cmd`, `option`, `esc`.
+- Issues — unreadable file, invalid key, unknown command, a key shadowing a sequence in
+  the same context (`g` and `g j`) — are shown at the bottom of the command palette.
 
-**Нормальный режим (vim-подобный, контекст `selection`)** — когда ни один блок не редактируется.
-Клавиши сопоставляются по физической позиции (`code`), поэтому работают в любой раскладке;
-заглавная буква считается с Shift и без него (Caps Lock), как в vim.
+**Normal mode (vim-like, `selection` context)** — active when no block is being edited.
+Keys match by physical position (`code`), so they work in any keyboard layout;
+uppercase letters match with Shift or Caps Lock, as in vim.
 
-| Клавиши | Действие |
+| Keys | Action |
 |---|---|
-| `j` / `k`, ↓ / ↑ | следующий / предыдущий видимый блок (Shift+↑↓ — расширить выделение) |
-| `h` / `l`, ← / → | свернуть или к родителю / развернуть или к первому ребёнку |
-| `gg` / `G` | первый / последний блок |
-| `i` / `a`, Enter | редактировать, курсор в начале / в конце |
-| `o` / `O` | новый блок ниже / выше и редактировать |
-| `v` | выделение диапазона (j/k расширяют) |
-| `dd`, Delete, Backspace | удалить выделенное |
-| `y`, mod+C | янк: выделенные блоки с детьми в буфер обмена (выделение остаётся); выделенный мышью текст копируется нативно |
-| mod+X | вырезать: янк и удалить |
-| `>` / `<`, Tab / Shift+Tab | отступ выделенного (одним шагом undo) |
-| `J` / `K`, Alt+Shift+↓↑ | перенести выделенное вниз / вверх |
-| mod+Enter | статус задачи по кругу (TODO → DOING → DONE → нет) |
-| `t l` / `t r` | левая / правая панель |
-| `zc` / `zo` / `za`, mod+↑ / mod+↓ | свернуть / развернуть / переключить |
+| `j` / `k`, ↓ / ↑ | next / previous visible block (Shift+↑↓ extends selection) |
+| `h` / `l`, ← / → | collapse or go to parent / expand or go to first child |
+| `gg` / `G` | first / last block |
+| `i` / `a`, Enter | edit, cursor at start / at end |
+| `o` / `O` | new block below / above and edit |
+| `v` | range selection (`j`/`k` extend) |
+| `dd`, Delete, Backspace | delete selection |
+| `y`, mod+C | yank: copy selected blocks with children to clipboard (selection stays); mouse-selected text copies natively |
+| mod+X | cut: yank and delete |
+| `>` / `<`, Tab / Shift+Tab | indent / outdent selection (single undo step) |
+| `J` / `K`, Alt+Shift+↓↑ | move selection down / up |
+| mod+Enter | cycle task status (TODO → DOING → DONE → none) |
+| `t l` / `t r` | toggle left / right sidebar |
+| `zc` / `zo` / `za`, mod+↑ / mod+↓ | collapse / expand / toggle |
 | `u`, mod+Z / mod+R, mod+Shift+Z | undo / redo |
-| Esc | в редакторе — выделить блок; иначе снять выделение |
+| Esc | in editor — select block; otherwise clear selection |
 
-Внутри текста блока vim-режима нет. Свёрнутость — UI-состояние: хранится локально (по позициям блоков
-на странице), не в файлах. Клик по буллету — «зум» в блок с хлебными крошками. Буллет можно тащить мышью (или пером): верхняя половина строки — перед блоком, нижняя — после, правее текста — внутрь; выделенные блоки едут вместе, одним шагом отмены.
+There is no vim mode inside block text. Collapsed state is UI state: stored locally (by block positions
+on the page), never in files. Clicking a bullet "zooms" into that block with breadcrumbs. A bullet can be dragged with a mouse (or stylus): top half of a row inserts before the block, bottom half after, to the right of text nests inside; selected blocks move together in a single undo step.
 
-**Буфер обмена** (`clipboard.ts`): всё копируемое блоками или страницей (янк `y`/mod+C, вырезание,
-меню буллета, «Скопировать страницу» в меню заголовка) кладётся в двух форматах — каноничный
-markdown-outline как `text/plain` и отрендеренный HTML как `text/html`; Word и браузеры вставляют
-форматирование, текстовые редакторы — markdown. HTML рисует тот же безопасный рендер, что и блок
-в покое: сырой HTML остаётся текстом, ссылки — только http(s)/mailto, а `((ref))`, `[[страница]]` и
-`#тег` остаются как в файле. Двух форматов нет (старый webview, отказ) — уходит один markdown.
+**Clipboard** (`clipboard.ts`): everything copied as blocks or a page (yank `y`/mod+C, cut,
+bullet menu, "Copy page" in the title menu) is placed in two formats — canonical
+markdown outline as `text/plain` and rendered HTML as `text/html`; Word and browsers paste
+formatted content, while text editors paste Markdown. HTML uses the same safe renderer as an idle
+block: raw HTML stays text, links allow only http(s)/mailto, and `((ref))`, `[[page]]`, and
+`#tag` stay as written in the file. If dual-format clipboard fails (older webview, permission denied), it falls back to plain Markdown.
 
-**В редакторе блока:** `/` в начале или после пробела открывает меню команд с поиском (статусы,
-ссылки, даты, заголовки, цитата, код, ссылка/картинка, свойство, запрос, диаграмма; ищется по началу
-слова названия или английскому имени, как в Logseq). `[[` и `((` закрываются сами и открывают автодополнение (страницы / блоки
-из полнотекстового поиска; выбранный блок получает `^id`, если его не было). Enter в конце строки
-`ключ:: значение` превращает её в свойство блока. Свойства под блоком правятся по клику на имя или
-значение; пустое имя удаляет свойство.
-- На iPad с клавиатурой — те же хоткеи; без клавиатуры — контекстный тулбар над клавиатурой
-  (indent/outdent, move, ссылка, задача), набор кнопок — тоже команды, настраивается.
+**In the block editor:** `/` at the start or after a space opens the searchable command menu (statuses,
+links, dates, headings, quote, code, link/image, property, query, diagram; matches by word prefix
+or English name, like in Logseq). `[[` and `((` auto-close and open autocomplete (pages / blocks
+from full-text search; selecting a block assigns it an `^id` if it didn't have one). Pressing Enter at the end of a
+`key:: value` line turns it into a block property. Properties below a block are edited by clicking the key or
+value; clearing the key deletes the property.
+- On iPad with a hardware keyboard, the same hotkeys apply; without one, a contextual toolbar sits above the on-screen keyboard
+  (indent/outdent, move, link, task) — its buttons are also commands and configurable.
 
-## 8b. Внешний вид
+## 8b. Appearance
 
-Как Logseq: левая панель (граф, «Журналы», «Все страницы», «Недавние»), правая панель (Shift+клик по
-ссылке или буллету открывает там страницу или блок, их можно править; один блок может быть на экране
-дважды, поэтому редактор помнит, в какой он панели), шапка с кнопками панелей, поиска и «назад»,
-статусы задач — иконки (○ ◐ ✓ ⊗, клик завершает / возвращает), колонка контента ~760px, буллеты с направляющими линиями, свойства в мягкой
-плашке, чекбоксы задач. Настроек темы нет: светлая/тёмная и акцентный цвет берутся из системы.
-На Linux — из XDG desktop portal (`org.freedesktop.appearance`: `color-scheme`, `accent-color`),
-изменения приходят на лету (`src-tauri/src/appearance.rs` → событие `appearance` → `theme.ts`);
-без портала решает `prefers-color-scheme` вебвью, акцент по умолчанию. На macOS светлую/тёмную
-вебвью берёт сам, акцент — `NSColor.controlAccentColor` (перечитывается по
-`NSSystemColorsDidChangeNotification`). Остальные цвета
-выводятся из акцента через `color-mix` так, чтобы ссылки читались на любом фоне.
+Logseq-inspired: left sidebar (graph switcher, "Journals", "All Pages", "Recent"), right sidebar (Shift+click on a
+link or bullet opens the page or block there, editable; a block can appear on screen
+twice, so the editor tracks which pane it belongs to), header with sidebar toggles, search, and "back",
+task statuses as icons (○ ◐ ✓ ⊗, click completes / reopens), ~760px content column, bullets with guide lines, properties in a subtle
+pill, task checkboxes. There are no theme settings: light/dark mode and accent color come from the OS.
+On Linux — via the XDG desktop portal (`org.freedesktop.appearance`: `color-scheme`, `accent-color`),
+with live updates (`src-tauri/src/appearance.rs` → `appearance` event → `theme.ts`);
+without the portal, webview `prefers-color-scheme` and a default accent are used. On macOS, the webview handles light/dark
+automatically, and accent comes from `NSColor.controlAccentColor` (re-read on
+`NSSystemColorsDidChangeNotification`). Other colors are derived from the accent via `color-mix`
+so links remain legible on any background.
 
-## 9. Синхронизация
+## 9. Sync
 
-`crates/vcs` (git2), оркестрация — `crates/api/src/git.rs`, экран «Синхронизация» в приложении.
+`crates/vcs` (git2), orchestration in `crates/api/src/git.rs`, "Sync" screen in the app.
 
-- **Графы.** Граф — папка (обычно git-репозиторий). Меню под именем графа: недавние графы,
-  «Открыть папку…», «Клонировать репозиторий…» (в новую папку внутри выбранной). Список — в конфиге
-  приложения, не в графе. Папку без git экран синхронизации предлагает сделать репозиторием.
-- **Режимы** (`[sync]` в `.ntpd/config.toml`, общий для устройств):
-  - **manual** (по умолчанию) — список изменённых файлов с диффом, галочки, сообщение коммита
-    (пустое — по шаблону), кнопка «Синхронизировать»;
-  - **auto** — коммит всего после паузы в правках (`idle`, 30 с), синк раз в `interval` (5 мин) и
-    при открытии графа. Шаблон `{{date}} {{device}}: {{pages}}`; устройство — имя хоста (`NTPD_DEVICE`).
-- **Синк** = коммит (auto) → fetch → merge → push. Ядро блокируется только на локальные шаги
-  (сохранение, коммит, слияние + перечитывание страниц), сеть идёт без блокировки — печать не ждёт.
-  Рабочее дерево обновляется безопасным checkout: файлы с незакоммиченными правками не перезаписываются
-  (слияние откладывается, в auto — до следующего коммита). Push отвергнут — следующий синк сначала получит.
-- **Слияние в памяти, всегда заканчивается коммитом** — репозиторий не остаётся «посреди merge»:
-  - страницы, изменённые с обеих сторон, — **по блокам**: три версии разбираются в плоский список
-    блоков с глубиной, diff3 по блокам (правки разных блоков не конфликтуют, какие бы строки ни задели);
-    вставки в одно место с обеих сторон — обе (наши первыми); правка одного блока — слияние по свойствам
-    (по ключу) и тексту (по строкам); frontmatter — по ключам;
-  - неразрешимое — обе версии рядом, с `conflict:: N ours` / `conflict:: N theirs`. В приложении у
-    таких блоков полоса «Конфликт слияния… — Оставить эту»: удаляет другую версию группы, снимает
-    пометку и возвращает `^id`, который отдала копия (один шаг undo). Список страниц с конфликтами —
-    на экране синхронизации, счётчик — в боковой панели;
-  - удалено с одной стороны, изменено с другой — остаётся изменённое; прочие файлы — построчное
-    слияние git, при конфликте наша версия + их копия `имя.conflict-<коммит>.ext`.
-- **Секреты.** SSH: ssh-agent, затем `~/.ssh/id_ed25519|id_ecdsa|id_rsa` (пароль ключа — из
-  системной связки ключей). HTTPS: токен в связке ключей (Secret Service/KWallet, Keychain, Windows),
-  при отказе экран просит его и сохраняет. В файлах графа и конфиге приложения учётных данных нет.
-- **Проверка на секреты в заметках:** изменённые файлы сканируются на пароли в ссылках, токены
-  GitHub/GitLab/Slack, ключи API/AWS, закрытые ключи — предупреждение у файла и над коммитом;
-  auto-режим такие файлы не коммитит (только явной кнопкой).
-- Индикатор в шапке: всё отправлено / есть неотправленное / идёт синк / ошибка или конфликт.
-- Доски: merge по элементам и полям (§7).
+- **Graphs.** A graph is a folder (typically a git repository). Menu under the graph name: recent graphs,
+  "Open folder…", "Clone repository…" (into a new folder inside the chosen one). The list lives in the app
+  config, not in the graph. For a folder without git, the Sync screen offers to initialize a repository.
+- **Modes** (`[sync]` in `.ntpd/config.toml`, shared across devices):
+  - **manual** (default) — list of changed files with diffs, checkboxes, commit message
+    (empty uses the template), "Sync" button;
+  - **auto** — commits everything after an editing pause (`idle`, 30 s), syncs every `interval` (5 min) and
+    on opening a graph. Template `{{date}} {{device}}: {{pages}}`; device defaults to hostname (`NTPD_DEVICE`).
+- **Sync** = commit (auto) → fetch → merge → push. The core is locked only for local steps
+  (saving, committing, merging + reloading pages); network I/O runs unlocked so typing never stalls.
+  The working tree is updated with a safe checkout: files with uncommitted edits are not overwritten
+  (merge is deferred, in auto mode until the next commit). If push is rejected, the next sync pulls first.
+- **In-memory merge, always finishes with a commit** — the repository is never left "mid-merge":
+  - pages modified on both sides are merged **at the block level**: all three versions are parsed into a flat list
+    of blocks with depth, diff3 over blocks (edits to different blocks never conflict regardless of which lines they touch);
+    insertions at the same spot on both sides keep both (ours first); edits to the same block merge properties
+    (by key) and text (by line); frontmatter merges by key;
+  - unresolvable conflicts keep both versions side-by-side tagged with `conflict:: N ours` / `conflict:: N theirs`. In the app,
+    these blocks show a "Merge conflict… — Keep this one" bar: deletes the other version in the group, strips
+    the marker, and restores the `^id` yielded by the copy (single undo step). Pages with conflicts are listed
+    on the Sync screen, with a badge count in the sidebar;
+  - deleted on one side, edited on the other keeps the edited version; other files use git's line-based
+    merge, and on conflict keep our version alongside their copy `name.conflict-<commit>.ext`.
+- **Secrets.** SSH: ssh-agent, then `~/.ssh/id_ed25519|id_ecdsa|id_rsa` (key passphrase from the
+  system keychain). HTTPS: token stored in the system keychain (Secret Service/KWallet, Keychain, Windows);
+  on auth failure the screen prompts for it and saves it. No credentials are stored in graph files or app config.
+- **Secret scanning in notes:** changed files are scanned for passwords in URLs,
+  GitHub/GitLab/Slack tokens, API/AWS keys, and private keys — warning shown next to the file and above the commit;
+  auto mode refuses to commit flagged files (manual button only).
+- Header indicator: all pushed / unpushed changes / syncing / error or conflict.
+- Boards: merged by element and field (§7).
 
-## 10. Коллаборация (заложено, не планируется ближайше)
+## 10. Collaboration (Planned Foundation, Not Near-Term)
 
-Хост открывает сессию → документы переходят на CRDT (Loro) поверх того же слоя операций →
-sync-сервер — релей → изменения материализуются в md у хоста, хост коммитит.
-Веб-клиент работает через сессию, без git.
-
----
-
-## 11. Этапы
-
-0. **Спайки (снятие рисков):**
-   - задержка стилуса: нативный слой мокрых чернил на iPad поверх WebView в Tauri, синхронизация камеры;
-   - холодный старт Tauri на iOS/Android;
-   - Luau (`mlua`) в WASM;
-   - `git2` на iOS/Android (SSH, HTTPS);
-   - парсер + каноничный сериализатор на реальном графе Logseq (импорт → запись → повторное чтение без потери данных).
-1. **Outliner MVP (десктоп):** страницы, журналы, блоки, ссылки, обратные ссылки, свойства, поиск, хоткеи, undo, импорт из Logseq.
-2. **Типы и представления:** схема типов, наследование, рендереры свойств, item/collection views, query-блоки, mermaid.
-3. **Lua:** трансформации с превью, API для представлений.
-4. **Git:** несколько графов, секреты, auto/manual, block-level merge.
-5. **Доска:** элементы, карточки, запросы, фигуры, стрелки, фреймы, «сохранить в граф».
-6. **Чернила и мобильные:** нативный слой на iPad, инструменты, лассо, распознавание фигур, тач-адаптация, Android.
-   Готово: чернила на десктопе (6a), слой Pencil и тач на iPad (6b), тайловый кэш сухих чернил. Впереди: Android (`androidx.graphics.lowlatency`).
-7. **Плагины:** манифест, права, доверие. Готово: команды, хоткеи, панель над клавиатурой (7a); представления,
-   кодовые блоки и рендереры свойств (7b). Впереди: интерактивные рендереры свойств, сеть вне замка ядра.
-8. **Коллаборация и веб.**
+The host opens a session → documents switch to CRDT (Loro) over the same operation layer →
+sync server relays updates → changes materialize into `.md` on the host, and the host commits.
+The web client works through the session, without git.
 
 ---
 
-## 12. Открытые вопросы
+## 11. Milestones
 
-Пока нет — новые появятся по ходу спайков.
+0. **Spikes (risk reduction):**
+   - stylus latency: native wet-ink layer on iPad above WebView in Tauri, camera synchronization;
+   - Tauri cold start on iOS/Android;
+   - Luau (`mlua`) in WASM;
+   - `git2` on iOS/Android (SSH, HTTPS);
+   - parser + canonical serializer on a real Logseq graph (import → write → re-read with zero data loss).
+1. **Outliner MVP (desktop):** pages, journals, blocks, links, backlinks, properties, search, hotkeys, undo, Logseq import.
+2. **Types and views:** type schema, inheritance, property renderers, item/collection views, query blocks, mermaid.
+3. **Lua:** transforms with preview, view API.
+4. **Git:** multiple graphs, secrets, auto/manual sync, block-level merge.
+5. **Board:** elements, cards, queries, shapes, arrows, frames, "save to graph".
+6. **Ink and mobile:** native layer on iPad, tools, lasso, shape recognition, touch adaptation, Android.
+   Done: desktop ink (6a), Pencil layer and touch on iPad (6b), dry-ink tile cache. Remaining: Android (`androidx.graphics.lowlatency`).
+7. **Plugins:** manifest, permissions, trust. Done: commands, hotkeys, keyboard accessory bar (7a); views,
+   code blocks, and property renderers (7b). Remaining: interactive property renderers, network I/O outside the core lock.
+8. **Collaboration and web.**
 
-### Принятые решения
-- Id блока `^xxxxxx`, свойства `key:: value` (§4).
-- Только outline-страницы; каноничная сериализация вместо lossless-парсера (§4).
-- Штрихи — бинарные append-only сегменты, без LFS (§7).
-- Гибридный API запросов: декларативное → SQL, функции → Lua (§8).
-- UI-примитивы с интерактивностью через операции; CSS в Shadow DOM с ограничениями (§6).
-- API запросов: источники, `where`-таблицы с путями через ref, агрегации, ленивость, реактивность, лимиты (§8).
-- Единый реестр команд; keymap в TOML по контекстам; пользователь > граф > умолчания (§8a).
-- Задачи: задача = объект с workflow-свойством (наследование не требуется); `Task` — тип по умолчанию;
-  workflow можно объявлять в типе или отдельной страницей в `properties/` и переиспользовать (§5).
+---
+
+## 12. Open Questions
+
+None for now — new ones will surface during spikes.
+
+### Settled Decisions
+- Block id `^xxxxxx`, properties `key:: value` (§4).
+- Outline-only pages; canonical serialization instead of a lossless parser (§4).
+- Strokes as binary append-only segments, no LFS (§7).
+- Hybrid query API: declarative → SQL, functions → Lua (§8).
+- UI primitives with interactivity via operations; CSS in Shadow DOM with restrictions (§6).
+- Query API: sources, `where` tables with ref paths, aggregations, laziness, reactivity, limits (§8).
+- Unified command registry; TOML keymap per context; user > graph > defaults (§8a).
+- Tasks: a task = any object with a workflow property (inheritance not required); `Task` is the default type;
+  workflows can be declared on a type or on a standalone page in `properties/` and reused (§5).

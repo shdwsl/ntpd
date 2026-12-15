@@ -1,41 +1,41 @@
 # ntpd-bot
 
-Telegram-бот компаньон для `ntpd`: быстрая запись заметок, фото и файлов в журнал по дате сообщения, вложенные блоки через Reply, редактирование сообщений и автоматическая git-синхронизация с блочным merge.
+Telegram companion bot for `ntpd`: quick capture of notes, photos, and files into the journal for the message date, nested blocks via Reply, live message edits, and automatic git sync with block-level merge.
 
-## Безопасность
+## Security
 
-- Авторизация в git работает **только через SSH Deploy Key** (никаких паролей и токенов в чате Telegram).
-- Для каждого пользователя бот генерирует собственную пару ключей `ed25519` и отдаёт только **публичный ключ** (добавляется в GitHub/GitLab как Deploy Key с правом записи на один репозиторий заметок).
-- Приватные ключи хранятся в SQLite в зашифрованном виде (`ChaCha20-Poly1305` с мастер-ключом `master_key` и привязкой AAD к `tg_user_id`), а при `fetch`/`push` передаются в `libgit2` строго в оперативной памяти (`Cred::ssh_key_from_memory`) и никогда не записываются на диск.
-- `config.toml` создаётся с правами `0600`.
+- Git authentication uses **SSH Deploy Keys only** (no passwords or tokens in Telegram chat).
+- For each user, the bot generates a dedicated `ed25519` keypair and exposes only the **public key** (add it to GitHub/GitLab as a Deploy Key with write access to a single notes repository).
+- Private keys are stored encrypted in SQLite (`ChaCha20-Poly1305` with `master_key` and `tg_user_id` bound as AAD) and passed to `libgit2` strictly in memory (`Cred::ssh_key_from_memory`) during `fetch`/`push` — never written to disk.
+- `config.toml` is created with `0600` permissions.
 
-## Быстрое развёртывание на сервере (один бинарник + user systemd)
+## Quick server deployment (single binary + user systemd)
 
-1. Соберите релизный бинарник и скопируйте его на сервер (например, в `~/.local/bin/ntpd-bot`):
+1. Build the release binary and copy it to your server (e.g. `~/.local/bin/ntpd-bot`):
    ```sh
    cargo build -p ntpd-bot --release
    scp target/release/ntpd-bot user@server:~/.local/bin/ntpd-bot
    ```
-2. На сервере сгенерируйте `config.toml` (со свежим случайным `master_key` и правами `0600`) и user-юнит systemd одной командой:
+2. On the server, generate `config.toml` (with a fresh random `master_key` and `0600` permissions) and a user systemd unit in one command:
    ```sh
    ~/.local/bin/ntpd-bot init \
      --bot-token 123456:ABC... \
      --allowed-users 123456789 \
      --default-timezone Europe/Moscow
    ```
-   (Если не передавать `--bot-token`, бот положит шаблон в `~/.config/ntpd-bot/config.toml` — его можно заполнить позже. Флаг `--print` выведет оба файла в stdout без записи на диск.)
-3. Запустите сервис от текущего пользователя и включите linger, чтобы бот не останавливался после выхода из SSH:
+   (If `--bot-token` is omitted, the bot writes a template to `~/.config/ntpd-bot/config.toml` that you can fill in later. `--print` prints both files to stdout without writing to disk.)
+3. Start the user service and enable lingering so the bot keeps running after you log out of SSH:
    ```sh
    systemctl --user daemon-reload
    systemctl --user enable --now ntpd-bot.service
    loginctl enable-linger "$USER"
    journalctl --user -u ntpd-bot.service -f
    ```
-4. В Telegram откройте бота → `/start` → `/key` → добавьте ключ в Deploy Keys репозитория с правом записи (**Allow write access**) → `/connect git@github.com:user/notes.git`.
+4. Open the bot in Telegram → `/start` → `/key` → add the key to your repository's Deploy Keys with **Allow write access** → `/connect git@github.com:user/notes.git`.
 
-## Запуск без конфига (через переменные окружения)
+## Running without a config file (environment variables)
 
-Приоритет настроек: флаги CLI / переменные окружения > `config.toml` (по умолчанию `~/.config/ntpd-bot/config.toml`) > значения по умолчанию.
+Precedence: CLI flags / environment variables > `config.toml` (default `~/.config/ntpd-bot/config.toml`) > defaults.
 
 ```sh
 TELEGRAM_BOT_TOKEN=123456:ABC... \
@@ -47,46 +47,46 @@ NTPD_BOT_DATA_DIR=./ntpd-bot-data \
 ntpd-bot run
 ```
 
-## Hosted / multi-user режим
+## Hosted / multi-user mode
 
-- Для свободной регистрации укажите `open_registration = true` в `config.toml` (или `--open-registration` при `ntpd-bot init`).
-- Либо оставьте `open_registration = false`, укажите свой ID в `admin_users` и выдавайте доступ командами `/allow <tg_user_id>`, `/revoke <tg_user_id>`, `/stats`.
+- For open sign-up, set `open_registration = true` in `config.toml` (or pass `--open-registration` to `ntpd-bot init`).
+- Otherwise leave `open_registration = false`, put your ID in `admin_users`, and manage access via `/allow <tg_user_id>`, `/revoke <tg_user_id>`, `/stats`.
 
-## Команды в Telegram
+## Telegram commands
 
-| Команда | Действие |
+| Command | Action |
 |---|---|
-| Любой текст / пересланное / фото / документ | Записать в журнал `YYYY-MM-DD` по дате сообщения в таймзоне пользователя |
-| `[[Страница]] текст` или `/p Страница текст` | Записать на указанную страницу |
-| **Reply** на ранее отправленную заметку | Добавить дочерним блоком к исходному блоку |
-| **Редактирование** сообщения | Обновить текст соответствующего блока |
-| `/key` / `/key rotate` | Показать или пересоздать публичный SSH Deploy Key |
-| `/connect <ssh-url>` | Клонировать и подключить репозиторий |
-| `/tz [Europe/Moscow]` | Показать или задать часовой пояс (IANA) |
-| `/today [YYYY-MM-DD]` | Показать журнал за сегодня или выбранную страницу |
-| `/search <запрос>` | Полнотекстовый поиск по графу |
-| `/todo` | Показать открытые задачи (`TODO` / `DOING`) |
-| `/sync` | Принудительная синхронизация с git |
-| `/status` | Состояние репозитория, таймзоны и последнего sync |
-| `/disconnect` | Отключить репозиторий и удалить локальную копию |
+| Any text / forwarded message / photo / document | Append to journal `YYYY-MM-DD` for the message date in the user's timezone |
+| `[[Page]] text` or `/p Page text` | Append to the specified page |
+| **Reply** to a previously sent note | Add as a child block under the original block |
+| **Edit** a message | Update the corresponding block's text |
+| `/key` / `/key rotate` | Show or rotate the public SSH Deploy Key |
+| `/connect <ssh-url>` | Clone and connect a repository |
+| `/tz [Europe/Moscow]` | Show or set timezone (IANA) |
+| `/today [YYYY-MM-DD]` | Show today's journal or the specified page |
+| `/search <query>` | Full-text search across the graph |
+| `/todo` | Show open tasks (`TODO` / `DOING`) |
+| `/sync` | Force git sync |
+| `/status` | Repository status, timezone, and last sync |
+| `/disconnect` | Disconnect repository and delete local copy |
 
-## Очередь тикетов (второй бот, опционально)
+## Moderated ticket intake (optional second bot)
 
-Чтобы принимать баги и задачи от других пользователей (и от себя) без смешивания с личными заметками, можно подключить **второго Telegram-бота** (отдельный токен от `@BotFather`) в том же процессе `ntpd-bot`. Оба бота делят один локальный клон графа, `GraphManager` и `git sync`.
+To accept bug reports and tasks from other users (and yourself) without mixing them into personal notes, you can run a **second Telegram bot** (separate token from `@BotFather`) inside the same `ntpd-bot` process. Both bots share the same local graph clone, `GraphManager`, and `git sync`.
 
-Добавьте в `config.toml` (или через переменные окружения `INTAKE_BOT_TOKEN`, `INTAKE_OWNER_ID`):
+Add to `config.toml` (or via `INTAKE_BOT_TOKEN`, `INTAKE_OWNER_ID` environment variables):
 
 ```toml
 intake_bot_token = "987654:XYZ..."
 intake_owner_id = 123456789
-intake_project_tag = "Project"   # страницы с tags: [Project] становятся кнопками
-intake_ticket_tag = "Ticket"     # тег публикуемого блока (TODO ... #Ticket)
-intake_max_asset_bytes = 5242880 # лимит вложений (5 МБ по умолчанию)
-intake_daily_limit = 20          # лимит заявок в сутки UTC для сторонних пользователей
+intake_project_tag = "Project"   # pages with tags: [Project] become buttons
+intake_ticket_tag = "Ticket"     # tag for published blocks (TODO ... #Ticket)
+intake_max_asset_bytes = 5242880 # attachment size limit (5 MB default)
+intake_daily_limit = 20          # daily UTC submission limit for external users
 ```
 
-Как это работает:
-- Внешние пользователи пишут второму боту текст, фото или документ — заявка сохраняется в SQLite и **не попадает в git** до проверки.
-- Владелец (`intake_owner_id`) получает постоянную карточку с кнопками: выбирает проект (из страниц `#Project` своего графа) или нажимает **«Отклонить»**.
-- Сразу после выбора проекта тикет сохраняется как блок `TODO <заголовок> #Ticket` со свойствами `project: [[<Проект>]]`, `author`, `intake_id` и вложением в `assets/` в журнале дня (`YYYY-MM-DD`), когда пришла заявка, после чего автоматически синхронизируется с git. Отправитель получает нейтральное уведомление «Заявка принята в работу» без раскрытия названий проектов.
-- Команды владельца во втором боте: `/projects` (скрыть/показать проекты из `#Project`), `/pending` (необработанные заявки), `/inbox` (вся очередь).
+How it works:
+- External users send text, photos, or documents to the second bot — submissions are stored in SQLite and **never enter git** until reviewed.
+- The owner (`intake_owner_id`) receives a persistent card with buttons to assign a project (from `#Project` pages in their graph) or click **Reject**.
+- Once a project is chosen, the ticket is saved as a `TODO <title> #Ticket` block with properties `project: [[<Project>]]`, `author`, `intake_id`, and any attachment in `assets/` on the journal page (`YYYY-MM-DD`) of the arrival day, then automatically synced to git. The submitter receives a neutral acknowledgment without exposing project names.
+- Owner commands in the intake bot: `/projects` (hide/show `#Project` pages), `/pending` (unreviewed submissions), `/inbox` (full queue).
