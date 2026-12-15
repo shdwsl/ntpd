@@ -1139,6 +1139,95 @@ impl Core {
         unreachable!()
     }
 
+    /// Lists all files in `assets/` with size, mtime (unix secs), and pages/boards referencing them.
+    pub fn assets(&self) -> Result<Vec<AssetInfo>> {
+        let dir = self.root().join("assets");
+        if !dir.is_dir() {
+            return Ok(Vec::new());
+        }
+        let mut refs: std::collections::HashMap<String, Vec<String>> =
+            std::collections::HashMap::new();
+        let mut add_ref = |file: String, source: &str| {
+            let entry = refs.entry(file).or_default();
+            if !entry.iter().any(|s| s == source) {
+                entry.push(source.to_owned());
+            }
+        };
+        for (pk, page) in self.graph.pages() {
+            let mut found = std::collections::HashSet::new();
+            if let Some(fm) = &page.frontmatter {
+                match fm {
+                    ntpd_model::Frontmatter::Map(m) => {
+                        if let Ok(s) = serde_yaml_ng::to_string(m) {
+                            collect_asset_refs(&s, &mut found);
+                        }
+                    }
+                    ntpd_model::Frontmatter::Raw(s) => collect_asset_refs(s, &mut found),
+                }
+            }
+            if let Ok(blocks) = self.graph.blocks_in_order(pk) {
+                for bk in blocks {
+                    if let Some(b) = self.graph.block(bk) {
+                        collect_asset_refs(&b.content, &mut found);
+                        for (_, v) in &b.properties {
+                            collect_asset_refs(v, &mut found);
+                        }
+                    }
+                }
+            }
+            for f in found {
+                add_ref(f, &page.name);
+            }
+        }
+        for (_, board) in self.graph.boards() {
+            let mut found = std::collections::HashSet::new();
+            for el in board.elements.values() {
+                collect_asset_refs(&el.text, &mut found);
+                for (_, v) in &el.props {
+                    collect_asset_refs(v, &mut found);
+                }
+                for v in el.extra.values() {
+                    collect_json_asset_refs(v, &mut found);
+                }
+            }
+            let label = format!("Доска: {}", board.name);
+            for f in found {
+                add_ref(f, &label);
+            }
+        }
+
+        let mut list = Vec::new();
+        for entry in std::fs::read_dir(&dir)? {
+            let entry = entry?;
+            let meta = entry.metadata()?;
+            if !meta.is_file() {
+                continue;
+            }
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if name.starts_with('.') {
+                continue;
+            }
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let mut used_in = refs.remove(&name).unwrap_or_default();
+            used_in.sort();
+            list.push(AssetInfo {
+                path: format!("assets/{name}"),
+                bytes: meta.len(),
+                modified,
+                used_in,
+            });
+        }
+        list.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| b.path.cmp(&a.path)));
+        Ok(list)
+    }
+
     /// Files in `assets/` that are not referenced by any page, property, or board.
     pub fn unused_assets(&self) -> Result<Vec<UnusedAsset>> {
         let dir = self.root().join("assets");
@@ -1777,6 +1866,15 @@ pub(crate) fn utf16_to_byte(s: &str, units: usize) -> usize {
 
 pub(crate) fn byte_to_utf16(s: &str, byte: usize) -> usize {
     s[..byte.min(s.len())].encode_utf16().count()
+}
+
+/// An image/file in `assets/` with metadata and where it is referenced.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssetInfo {
+    pub path: String,
+    pub bytes: u64,
+    pub modified: u64,
+    pub used_in: Vec<String>,
 }
 
 /// An image/file in `assets/` that no page or board references.

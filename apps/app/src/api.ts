@@ -393,6 +393,13 @@ export interface QueryView {
   custom: UiView | null;
 }
 
+export interface AssetInfo {
+  path: string;
+  bytes: number;
+  modified: number;
+  used_in: string[];
+}
+
 export interface UnusedAsset {
   path: string;
   bytes: number;
@@ -463,6 +470,8 @@ export const api = {
   saveAssetFromPath: (path: string) => invoke<string>("save_asset_from_path", { path }),
   /** Reads copied image files or raw image data directly from the native clipboard (Linux/Wayland fallback). */
   saveClipboardImages: () => invoke<string[]>("save_clipboard_images"),
+  /** All files in `assets/` with where they are referenced (newest first). */
+  assets: () => invoke<AssetInfo[]>("assets"),
   /** Files in `assets/` not referenced by any page, property, or board. */
   unusedAssets: () => invoke<UnusedAsset[]>("unused_assets"),
   /** Deletes the given `assets/<name>` files. */

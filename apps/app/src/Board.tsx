@@ -16,7 +16,7 @@
 
 import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { convertFileSrc, isTauri } from "@tauri-apps/api/core";
-import { api, type BoardElement, type BoardView, type EditCmd, type InkPoint, type InkTool, type StrokeView } from "./api";
+import { api, type AssetInfo, type BoardElement, type BoardView, type EditCmd, type InkPoint, type InkTool, type StrokeView } from "./api";
 import { BoardItem, isTextual } from "./BoardItem";
 import { clickLink } from "./html";
 import { DryInk } from "./inkTiles";
@@ -57,7 +57,7 @@ export async function dropAssetsOnBoard(paths: string[], clientX: number, client
   return true;
 }
 
-export type Tool = "select" | "hand" | "pen" | "marker" | "eraser" | "lasso" | "card" | "sticky" | "text" | "rect" | "ellipse" | "diamond" | "arrow" | "line" | "frame" | "overlay" | "grid" | "query" | "page";
+export type Tool = "select" | "hand" | "pen" | "marker" | "eraser" | "lasso" | "card" | "sticky" | "text" | "rect" | "ellipse" | "diamond" | "arrow" | "line" | "frame" | "overlay" | "grid" | "query" | "page" | "asset";
 
 /** Keys: `board.tool.<tool>` commands (commands.ts). */
 const TOOLS: { tool: Tool; label: string }[] = [
@@ -80,6 +80,7 @@ const TOOLS: { tool: Tool; label: string }[] = [
   { tool: "grid", label: "Сетка пропорций" },
   { tool: "query", label: "Запрос (живой результат)" },
   { tool: "page", label: "Страница или блок графа" },
+  { tool: "asset", label: "Изображение из assets/" },
 ];
 const toolTitle = (t: (typeof TOOLS)[number]) => {
   const k = keysOf("board", `board.tool.${t.tool}`)[0];
@@ -240,6 +241,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
   const [editingId, setEditingId] = createSignal<string | null>(null);
   const [drag, setDrag] = createSignal<Drag | null>(null);
   const [picking, setPicking] = createSignal<Pt | null>(null);
+  const [pickingAsset, setPickingAsset] = createSignal(false);
   const [boardGrayscale, setBoardGrayscale] = createSignal(false);
   const [layersOpen, setLayersOpen] = createSignal(false);
   const [cropOpen, setCropOpen] = createSignal(false);
@@ -813,6 +815,11 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     }
     if (t === "page") {
       setPicking(p);
+      setTool("select");
+      return;
+    }
+    if (t === "asset") {
+      setPickingAsset(true);
       setTool("select");
       return;
     }
@@ -1523,7 +1530,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
 
   // Keys are `board` commands (commands.ts; App dispatches them while the board is in front),
   // `ink` too while drawing. Space held is panning, not a command.
-  createEffect(() => setScreenContexts(picking() ? [] : isInkTool(tool()) ? ["ink", "board"] : ["board"]));
+  createEffect(() => setScreenContexts(picking() || pickingAsset() ? [] : isInkTool(tool()) ? ["ink", "board"] : ["board"]));
   onCleanup(() => setScreenContexts([]));
   const hasSel = () => selected().size > 0;
   const nudgeBy = (dx: number, dy: number) => () => nudge(dx, dy);
@@ -1531,6 +1538,8 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     if (t === "page") {
       const r = container.getBoundingClientRect();
       setPicking(toWorld(r.left + r.width / 2, r.top + r.height / 2));
+    } else if (t === "asset") {
+      setPickingAsset(true);
     } else if (t === "eraser" && tool() === "eraser") setInk({ ...ink(), partial: !ink().partial });
     else setTool(t);
   };
@@ -1969,6 +1978,8 @@ export function BoardScreen(props: { name: string; focus?: string }) {
                   if (t.tool === "page") {
                     const r = container.getBoundingClientRect();
                     setPicking(toWorld(r.left + r.width / 2, r.top + r.height / 2));
+                  } else if (t.tool === "asset") {
+                    setPickingAsset(true);
                   } else setTool(t.tool);
                 }}
               >
@@ -2197,6 +2208,15 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       <Show when={picking()}>
         <RefPicker onPick={(t) => void placeRef(t)} onClose={() => setPicking(null)} />
       </Show>
+      <Show when={pickingAsset()}>
+        <AssetPicker
+          onPick={(path, keepOpen) => {
+            if (!keepOpen) setPickingAsset(false);
+            void insertAssetPaths([path]);
+          }}
+          onClose={() => setPickingAsset(false)}
+        />
+      </Show>
     </div>
   );
 
@@ -2269,6 +2289,70 @@ function RefPicker(props: { onPick: (t: { page?: string; block?: string }) => vo
           </div>
         )}
       </For>
+    </div>
+  );
+}
+
+/** Visual gallery & search over existing files in `assets/` (searchable by filename and referencing pages/boards). */
+function AssetPicker(props: { onPick: (path: string, keepOpen: boolean) => void; onClose: () => void }) {
+  const [q, setQ] = createSignal("");
+  const [all] = createResource(() => api.assets().catch(() => [] as AssetInfo[]));
+  const filtered = createMemo(() => {
+    const query = q().trim().toLowerCase();
+    const list = (all() ?? []).filter((a) => /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i.test(a.path));
+    if (!query) return list;
+    return list.filter(
+      (a) =>
+        a.path.toLowerCase().includes(query) ||
+        a.used_in.some((u) => u.toLowerCase().includes(query)),
+    );
+  });
+  let input!: HTMLInputElement;
+  onMount(() => input.focus());
+  return (
+    <div class="overlay centered" onMouseDown={(e) => e.target === e.currentTarget && props.onClose()}>
+      <div class="board-ui asset-picker" onPointerDown={(e) => e.stopPropagation()}>
+        <div class="asset-picker-head">
+          <input
+            ref={input}
+            placeholder="Поиск изображений по имени файла, странице или доске…"
+            value={q()}
+            onInput={(e) => setQ(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Escape") props.onClose();
+              if (e.key === "Enter" && filtered().length) props.onPick(filtered()[0].path, e.shiftKey);
+            }}
+          />
+          <button class="text-button" title="Закрыть (Esc)" onClick={() => props.onClose()}>
+            ×
+          </button>
+        </div>
+        <div class="asset-picker-grid">
+          <Show when={filtered().length} fallback={<div class="asset-picker-empty">Изображения не найдены</div>}>
+            <For each={filtered()}>
+              {(a) => (
+                <button
+                  type="button"
+                  class="asset-tile"
+                  title={`${a.path}${a.used_in.length ? `\nИспользуется: ${a.used_in.join(", ")}` : "\nНигде не используется"}\nShift+клик — вставить несколько`}
+                  onClick={(e) => props.onPick(a.path, e.shiftKey)}
+                >
+                  <div class="asset-thumb">
+                    <img src={convertFileSrc(`${graphRoot()}/${decodeURI(a.path)}`)} alt={a.path} loading="lazy" />
+                  </div>
+                  <div class="asset-meta">
+                    <span class="asset-name">{a.path.replace(/^assets\//, "")}</span>
+                    <Show when={a.used_in.length}>
+                      <span class="asset-used">{a.used_in.join(", ")}</span>
+                    </Show>
+                  </div>
+                </button>
+              )}
+            </For>
+          </Show>
+        </div>
+      </div>
     </div>
   );
 }
