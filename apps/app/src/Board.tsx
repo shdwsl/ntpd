@@ -42,7 +42,7 @@ import {
 } from "./ink";
 import { type Command, keyLabel, keysOf, registerCommands, setScreenContexts } from "./commands";
 import { shortcut } from "./platform";
-import { alwaysOnTop, exec, graphRoot, navigate, refMode, refresh, setError, setRefMode, toggleAlwaysOnTop, version } from "./state";
+import { alwaysOnTop, exec, graphRoot, navigate, openInSidebar, openPage, refMode, refresh, setError, setRefMode, toggleAlwaysOnTop, version } from "./state";
 import { dark } from "./theme";
 
 const ZOOM_IN = 1.1;
@@ -251,6 +251,18 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     setCropOpen(false);
   });
   createEffect(on(() => props.name, () => setRenaming(null)));
+
+  const linkedPage = createMemo(() => {
+    const refEl = elements().find((e) => e.type === "ref" && e.page);
+    return refEl?.page ?? props.name;
+  });
+
+  function openLinkedDoc(fullPage: boolean) {
+    const name = linkedPage();
+    if (refMode()) setRefMode(false);
+    if (fullPage) openPage(name);
+    else openInSidebar({ kind: "page", name });
+  }
 
   async function commitRename() {
     const next = renaming()?.trim();
@@ -1794,6 +1806,13 @@ export function BoardScreen(props: { name: string; focus?: string }) {
         </Show>
       </div>
       <div class="board-ui board-refbar">
+        <button
+          class="text-button"
+          title={`Открыть документ «${linkedPage()}» справа (Shift+клик — на весь экран)`}
+          onClick={(e) => openLinkedDoc(e.shiftKey)}
+        >
+          Документ
+        </button>
         <Show when={isTauri()}>
           <button
             class="text-button"

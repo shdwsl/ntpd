@@ -2462,6 +2462,20 @@ main.board-pane {
   vector-effect: non-scaling-stroke;
 }
 /* Top-right PureRef & Layers bar */
+.page-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.page-head .title,
+.page-head .title-input {
+  flex: 1;
+  min-width: 0;
+}
+.page-board-btn {
+  flex-shrink: 0;
+  font-size: 12px;
+}
 .board-title-name {
   cursor: pointer;
 }

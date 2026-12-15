@@ -262,6 +262,38 @@ export function OnBoards(props: { name: string }) {
 
 export function PageScreen(props: { name: string }) {
   const [renaming, setRenaming] = createSignal(false);
+  const [linkedBoard] = createResource(
+    () => [props.name, version()] as const,
+    async ([name]): Promise<string | null> => {
+      const [p, onBoards, allBoards] = await Promise.all([
+        api.page(name).catch(() => null),
+        api.boardsWith(name).catch(() => []),
+        api.boards().catch(() => []),
+      ]);
+      // 1. Explicit `board: [[board:...]]` (or any property linking a board)
+      for (const [k, v] of p?.properties ?? []) {
+        const m = /\[\[board:([^\]]+)\]\]/i.exec(v);
+        if (m) return m[1].trim();
+        if (k.toLowerCase() === "board" && v.trim()) return v.trim();
+      }
+      // 2. Board that contains a ref to this page
+      if (onBoards.length) return onBoards[0].board;
+      // 3. Board with the same name as this page
+      const same = allBoards.find((b) => b.name.toLowerCase() === name.toLowerCase());
+      return same ? same.name : null;
+    },
+  );
+  const openOrCreateBoard = async () => {
+    const existing = linkedBoard();
+    if (existing) {
+      navigate({ kind: "board", name: existing });
+      return;
+    }
+    const out = await exec({ cmd: "create_board", name: props.name });
+    const boardName = out?.boards[0] ?? props.name;
+    await exec({ cmd: "set_page_property", page: props.name, key: "board", value: `[[board:${boardName}]]` });
+    navigate({ kind: "board", name: boardName });
+  };
   const rename = async (to: string) => {
     setRenaming(false);
     to = to.trim();
@@ -272,47 +304,57 @@ export function PageScreen(props: { name: string }) {
   };
   return (
     <article class="page">
-      <Show
-        when={renaming()}
-        fallback={
-          <h1
-            class="title"
-            title="Нажмите, чтобы переименовать"
-            onClick={() => setRenaming(true)}
-            onContextMenu={(e) =>
-              openMenu(e, [
-                { label: "Переименовать", run: () => setRenaming(true) },
-                { label: "Добавить свойство", run: () => setAddingPageProp(props.name) },
-                { label: "Открыть справа", run: () => openInSidebar({ kind: "page", name: props.name }) },
-                { label: "Скопировать ссылку", run: () => copyText(`[[${props.name}]]`) },
-                {
-                  label: "Скопировать страницу",
-                  run: () =>
-                    void copyPage(props.name)
-                      .then((ok) => setNotice(ok ? "Скопирована страница" : "На странице пока нет блоков"))
-                      .catch((e) => setError(String(e))),
-                },
-                { label: "Напечатать", run: () => void api.print().catch((e) => setError(String(e))) },
-                "separator",
-                { label: "Удалить страницу", hint: shortcut("Z") + " — отменить", danger: true, run: () => deletePage(props.name) },
-              ])
-            }
-          >
-            {props.name}
-          </h1>
-        }
-      >
-        <input
-          class="title-input"
-          value={props.name}
-          ref={(el) => queueMicrotask(() => el.select())}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") void rename(e.currentTarget.value);
-            if (e.key === "Escape") setRenaming(false);
-          }}
-          onBlur={(e) => void rename(e.currentTarget.value)}
-        />
-      </Show>
+      <div class="page-head">
+        <Show
+          when={renaming()}
+          fallback={
+            <h1
+              class="title"
+              title="Нажмите, чтобы переименовать"
+              onClick={() => setRenaming(true)}
+              onContextMenu={(e) =>
+                openMenu(e, [
+                  { label: "Переименовать", run: () => setRenaming(true) },
+                  { label: linkedBoard() ? `Открыть доску «${linkedBoard()}»` : "Создать и привязать доску", run: () => void openOrCreateBoard() },
+                  { label: "Добавить свойство", run: () => setAddingPageProp(props.name) },
+                  { label: "Открыть справа", run: () => openInSidebar({ kind: "page", name: props.name }) },
+                  { label: "Скопировать ссылку", run: () => copyText(`[[${props.name}]]`) },
+                  {
+                    label: "Скопировать страницу",
+                    run: () =>
+                      void copyPage(props.name)
+                        .then((ok) => setNotice(ok ? "Скопирована страница" : "На странице пока нет блоков"))
+                        .catch((e) => setError(String(e))),
+                  },
+                  { label: "Напечатать", run: () => void api.print().catch((e) => setError(String(e))) },
+                  "separator",
+                  { label: "Удалить страницу", hint: shortcut("Z") + " — отменить", danger: true, run: () => deletePage(props.name) },
+                ])
+              }
+            >
+              {props.name}
+            </h1>
+          }
+        >
+          <input
+            class="title-input"
+            value={props.name}
+            ref={(el) => queueMicrotask(() => el.select())}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void rename(e.currentTarget.value);
+              if (e.key === "Escape") setRenaming(false);
+            }}
+            onBlur={(e) => void rename(e.currentTarget.value)}
+          />
+        </Show>
+        <button
+          class="view-button page-board-btn"
+          title={linkedBoard() ? `Открыть привязанную доску «${linkedBoard()}»` : `Создать доску «${props.name}» и привязать к документу`}
+          onClick={() => void openOrCreateBoard()}
+        >
+          {linkedBoard() ? "Доска" : "+ Доска"}
+        </button>
+      </div>
       <PageBody name={props.name} />
       <OnBoards name={props.name} />
       <Backlinks name={props.name} />
