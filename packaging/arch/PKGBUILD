@@ -15,7 +15,7 @@ depends=('webkit2gtk-4.1' 'gtk3' 'libsoup3' 'glib2' 'cairo' 'pango' 'gdk-pixbuf2
          'openssl' 'libssh2' 'zlib' 'dbus' 'hicolor-icon-theme')
 makedepends=('cargo' 'nodejs' 'npm' 'git' 'pkgconf')
 # Bundled C (SQLite, Luau, libgit2) as LTO bitcode in static libs doesn't always link with Rust.
-options=('!lto')
+options=('!lto' '!debug')
 
 _repo=$(realpath "$startdir/../..")
 
