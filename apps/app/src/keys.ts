@@ -18,6 +18,7 @@ import {
   select,
   selectedRoots,
   selection,
+  setAddingPageProp,
   setCollapsedFor,
   arePropsShown,
   togglePropsShown,
@@ -225,6 +226,39 @@ const pageOnScreen = () => {
   return r.kind === "page" ? r.name : r.kind === "block" ? r.page : null;
 };
 
+async function activePageName(): Promise<string | null> {
+  const direct = pageOnScreen();
+  if (direct) return direct;
+  const s = selection();
+  if (s) {
+    const p = pageOf.get(s.head);
+    if (p) return p;
+  }
+  if (route().kind === "journals") return api.journalName().catch(() => null);
+  return null;
+}
+
+async function focusFrontmatter() {
+  const s = selection();
+  const scope =
+    (s ? rowOf(s.head)?.closest<HTMLElement>("article.journal, article.page") : null) ??
+    document.querySelector<HTMLElement>("main article.page, main article.journal");
+  const firstProp = scope?.querySelector<HTMLElement>(".page-props .prop");
+  if (firstProp) {
+    select(null);
+    firstProp.scrollIntoView({ block: "nearest" });
+    firstProp.focus();
+    return;
+  }
+  const page = await activePageName();
+  if (page) setAddingPageProp(page);
+}
+
+async function addFrontmatterProp() {
+  const page = await activePageName();
+  if (page) setAddingPageProp(page);
+}
+
 // Keys in keymap order are in commands.ts (DEFAULTS.selection, .global).
 registerCommands([
   sel({ id: "selection.down", title: "Следующий блок", hidden: true, run: () => step(1, visual()) }),
@@ -235,6 +269,8 @@ registerCommands([
   sel({ id: "selection.child", title: "К первому вложенному (или развернуть)", hidden: true, enabled: has, run: childOrExpand }),
   sel({ id: "selection.first", title: "К первому блоку", hidden: true, run: () => moveTo(edgeRows()[0], visual()) }),
   sel({ id: "selection.last", title: "К последнему блоку", hidden: true, run: () => moveTo(edgeRows().at(-1), visual()) }),
+  sel({ id: "page.props", title: "Свойства страницы (frontmatter)", run: () => void focusFrontmatter() }),
+  sel({ id: "page.add-prop", title: "Добавить свойство страницы", run: () => void addFrontmatterProp() }),
   sel({ id: "selection.visual", title: "Визуальный режим: j/k расширяют выделение", enabled: has, run: toggleVisual }),
   sel({ id: "selection.clear", title: "Снять выделение", hidden: true, run: clear }),
   sel({ id: "block.edit-start", title: "Редактировать с начала", enabled: has, run: () => edit(false) }),

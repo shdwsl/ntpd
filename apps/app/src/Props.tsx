@@ -147,12 +147,56 @@ export function PropsBox(props: {
     return [...own, ...found.filter((k) => !own.includes(k))].slice(0, 10);
   };
   const canAdd = () => !props.readonly && !props.only && !!props.addable;
+  const onPropKeyDown = (e: KeyboardEvent, row: Row) => {
+    if (e.target !== e.currentTarget || props.readonly) return;
+    const el = e.currentTarget as HTMLElement;
+    const list = [...(el.closest(".props")?.querySelectorAll<HTMLElement>(".prop, .prop-add") ?? [])];
+    const idx = list.indexOf(el);
+    if (e.key === "j" || e.key === "ArrowDown") {
+      e.preventDefault();
+      e.stopPropagation();
+      list[Math.min(idx + 1, list.length - 1)]?.focus();
+    } else if (e.key === "k" || e.key === "ArrowUp") {
+      e.preventDefault();
+      e.stopPropagation();
+      list[Math.max(idx - 1, 0)]?.focus();
+    } else if (e.key === "Enter" || e.key === "i" || e.key === "a") {
+      e.preventDefault();
+      e.stopPropagation();
+      const t = row.spec?.type ?? "text";
+      if (t === "bool") el.querySelector<HTMLInputElement>(".prop-check")?.click();
+      else if (t === "enum") el.querySelector<HTMLElement>(".prop-enum")?.click();
+      else edit(row, "value");
+    } else if (e.key === "r" || e.key === "c") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (row.at >= 0) edit(row, "key");
+    } else if (e.key === "o" && canAdd()) {
+      e.preventDefault();
+      e.stopPropagation();
+      setAdding("key");
+    } else if ((e.key === "d" || e.key === "Backspace" || e.key === "Delete") && row.at >= 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      setValue(row, "");
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      el.blur();
+    }
+  };
   return (
     <Show when={rows().length > 0 || adding()}>
       <div class="props" classList={{ "props-addable": canAdd() }}>
         <For each={rows()}>
           {(row) => (
-            <div class="prop" classList={{ unset: row.at < 0, invalid: !!problem(row) }} title={problem(row) ?? row.spec?.description ?? undefined}>
+            <div
+              class="prop"
+              classList={{ unset: row.at < 0, invalid: !!problem(row) }}
+              tabIndex={props.readonly ? undefined : 0}
+              title={problem(row) ?? row.spec?.description ?? undefined}
+              onKeyDown={(e) => onPropKeyDown(e, row)}
+            >
               <Show
                 when={isEditing(row, "key")}
                 fallback={
@@ -164,6 +208,17 @@ export function PropsBox(props: {
                 <TextInput class="prop-key" value={row.key} suggest={(q) => api.propertyKeys(q, 8)} onDone={(v) => (v === null ? setEditing(null) : setKey(row, v))} />
               </Show>
               <Value row={row} readonly={props.readonly} editing={isEditing(row, "value")} onEdit={() => edit(row, "value")} onSet={(v) => setValue(row, v)} onCancel={() => (setEditing(null), adding() === row.key && setAdding(null))} />
+              <Show when={!props.readonly && !isEditing(row, "value") && row.spec?.type !== "bool" && row.spec?.type !== "enum"}>
+                <button
+                  type="button"
+                  class="prop-edit"
+                  title="Изменить значение"
+                  aria-label={`Изменить ${row.key}`}
+                  onClick={(e) => (e.stopPropagation(), edit(row, "value"))}
+                >
+                  ✎
+                </button>
+              </Show>
             </div>
           )}
         </For>
@@ -171,7 +226,22 @@ export function PropsBox(props: {
           <Show
             when={adding() === "key"}
             fallback={
-              <button class="prop-add" onClick={() => setAdding("key")}>
+              <button
+                class="prop-add"
+                onClick={() => setAdding("key")}
+                onKeyDown={(e) => {
+                  if (e.key === "k" || e.key === "ArrowUp") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const prev = [...(e.currentTarget.closest(".props")?.querySelectorAll<HTMLElement>(".prop") ?? [])].at(-1);
+                    prev?.focus();
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.currentTarget.blur();
+                  }
+                }}
+              >
                 + свойство
               </button>
             }
@@ -311,6 +381,24 @@ function Value(props: {
   const done = (x: string | null) => (x === null ? props.onCancel() : props.onSet(x));
   const textClick = (e: MouseEvent) => clickLink(e) || props.onEdit();
 
+  const suggestValues = async (q: string) => {
+    if (type() === "ref") {
+      const clean = q.trim().replace(/^\[\[|\]\]$/g, "");
+      const [vals, pages] = await Promise.all([api.propertyValues(props.row.key, clean, 6), api.findPages(clean, 8)]);
+      const seen = new Set<string>();
+      const out: string[] = [];
+      for (const item of [...vals, ...pages.map((p) => `[[${p}]]`)]) {
+        const key = item.replace(/^\[\[|\]\]$/g, "").toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push(item);
+        }
+      }
+      return out.slice(0, 8);
+    }
+    return api.propertyValues(props.row.key, q, 8);
+  };
+
   return (
     <Switch
       fallback={
@@ -322,7 +410,7 @@ function Value(props: {
             class="prop-value"
             type={type() === "number" ? "number" : "text"}
             value={v()}
-            suggest={type() === "number" ? undefined : (q) => api.propertyValues(props.row.key, q, 8)}
+            suggest={type() === "number" ? undefined : suggestValues}
             onDone={done}
           />
         </Show>

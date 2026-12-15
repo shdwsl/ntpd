@@ -148,6 +148,8 @@ const DEFAULTS: Keymap = {
     right: "selection.child",
     "g g": "selection.first",
     "shift+g": "selection.last",
+    "g p": "page.props",
+    "g shift+p": "page.add-prop",
     i: "block.edit-start",
     a: "block.edit-end",
     enter: "block.edit-end",
