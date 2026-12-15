@@ -1,6 +1,19 @@
-# ntpd
+<p align="center">
+  <img src="apps/app/src-tauri/icons/128x128@2x.png" alt="ntpd icon" width="84" height="84" />
+</p>
 
-A local-first note-taking app in the spirit of Logseq: outliner, typed objects, Lua queries and views, an infinite board with stylus ink, stored as plain Markdown + git. Core in Rust, UI in Tauri 2 + SolidJS.
+<h1 align="center">ntpd</h1>
+
+<p align="center">
+  A local-first note-taking app in the spirit of Logseq: outliner, typed objects, Lua queries and views, an infinite board with stylus ink, stored as plain Markdown + git. Core in Rust, UI in Tauri 2 + SolidJS.
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/outliner.png" alt="Outliner, typed objects, and Lua Kanban query" width="880" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/board.png" alt="Infinite board with cards, connectors, page references, and stylus ink" width="880" />
+</p>
 
 ## Features & Status
 
