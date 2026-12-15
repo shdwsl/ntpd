@@ -218,6 +218,19 @@ export interface BoardElement {
   view?: string;
   from?: string;
   to?: string;
+  locked?: boolean;
+  hidden?: boolean;
+  opacity?: number;
+  flipX?: boolean;
+  flipY?: boolean;
+  grayscale?: boolean;
+  /** Non-destructive crop insets [left, top, right, bottom] in 0..0.95 fractions. */
+  crop?: [number, number, number, number];
+  /** Proportion grid (`type: "grid"`). */
+  cols?: number;
+  rows?: number;
+  diagonals?: boolean;
+  centerCross?: boolean;
   [extra: string]: unknown;
 }
 
@@ -379,6 +392,11 @@ export interface QueryView {
   custom: UiView | null;
 }
 
+export interface UnusedAsset {
+  path: string;
+  bytes: number;
+}
+
 export interface SyncConfig {
   mode: "auto" | "manual";
   interval: number;
@@ -444,6 +462,10 @@ export const api = {
   saveAssetFromPath: (path: string) => invoke<string>("save_asset_from_path", { path }),
   /** Reads copied image files or raw image data directly from the native clipboard (Linux/Wayland fallback). */
   saveClipboardImages: () => invoke<string[]>("save_clipboard_images"),
+  /** Files in `assets/` not referenced by any page, property, or board. */
+  unusedAssets: () => invoke<UnusedAsset[]>("unused_assets"),
+  /** Deletes the given `assets/<name>` files. */
+  deleteAssets: (paths: string[]) => invoke<number>("delete_assets", { paths }),
   schema: () => invoke<Schema>("schema"),
   previewTransform: (block: BlockKey) => invoke<TransformPreview>("preview_transform", { block }),
   applyTransform: (block: BlockKey, token: string) => invoke<Outcome>("apply_transform", { block, token }),

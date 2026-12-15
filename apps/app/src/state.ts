@@ -5,6 +5,8 @@
 // so visible pages refetch.
 
 import { createContext, createSignal } from "solid-js";
+import { isTauri } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { narrow, shortcut } from "./platform";
 import {
   api,
@@ -635,6 +637,24 @@ export async function saveNow() {
   }
   const s = gitStatus() ?? (await loadGitStatus());
   if (s?.repo && s.config.mode === "auto") await syncNow();
+}
+
+/** Clean PureRef-like reference mode (hides sidebars and top header) + Always-on-Top window pin. */
+const [refMode, setRefMode] = createSignal(false);
+const [alwaysOnTop, setAlwaysOnTopSignal] = createSignal(false);
+export { refMode, setRefMode, alwaysOnTop };
+
+export async function toggleAlwaysOnTop() {
+  const next = !alwaysOnTop();
+  if (isTauri()) {
+    try {
+      await getCurrentWindow().setAlwaysOnTop(next);
+    } catch (e) {
+      setError(`Не удалось закрепить окно поверх остальных: ${e}`);
+      return;
+    }
+  }
+  setAlwaysOnTopSignal(next);
 }
 
 /** Commit (if auto), fetch, merge, push. Progress also arrives as `git-sync` events. */

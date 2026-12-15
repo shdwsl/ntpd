@@ -1,41 +1,74 @@
 import { createResource, createSignal, For, onMount, Show } from "solid-js";
 import { api } from "./api";
 import { mod, shortcut } from "./platform";
-import { deletePage, navigate, openPage, version } from "./state";
+import { deletePage, exec, navigate, openPage, version } from "./state";
 
 type Item =
   | { kind: "page"; name: string }
+  | { kind: "board"; name: string; elements: number }
   | { kind: "block"; page: string; snippet: [string, boolean][] }
-  | { kind: "element"; board: string; element: string; snippet: [string, boolean][] };
+  | { kind: "element"; board: string; element: string; snippet: [string, boolean][] }
+  | { kind: "create-page"; name: string }
+  | { kind: "create-board"; name: string };
 
-/** `mod+k`: pages by name, then blocks by text, then board elements. A page found can be deleted:
- * × or mod+Backspace, twice (WKWebView shows no confirm()). */
+/** `mod+k`: pages and boards by name, then blocks and board elements by text, plus quick create.
+ *  A page or board found can be deleted: × or mod+Backspace, twice (WKWebView shows no confirm()). */
 export function Search(props: { onClose: () => void }) {
   let input!: HTMLInputElement;
   const [query, setQuery] = createSignal("");
   const [sel, setSel] = createSignal(0);
   const [deleting, setDeleting] = createSignal<string | null>(null);
   const [items] = createResource(() => [query(), version()] as const, async ([q]): Promise<Item[]> => {
-    if (!q.trim()) return [];
-    const [pages, blocks, elements] = await Promise.all([api.findPages(q, 6), api.search(q, 30), api.searchBoards(q, 10)]);
+    const trimmed = q.trim();
+    if (!trimmed) return [];
+    const lower = trimmed.toLowerCase();
+    const [pages, allBoards, blocks, elements] = await Promise.all([
+      api.findPages(trimmed, 6),
+      api.boards(),
+      api.search(trimmed, 30),
+      api.searchBoards(trimmed, 10),
+    ]);
+    const boards = allBoards
+      .filter((b) => b.name.toLowerCase().includes(lower))
+      .sort((a, b) => {
+        const ap = a.name.toLowerCase().startsWith(lower) ? 0 : 1;
+        const bp = b.name.toLowerCase().startsWith(lower) ? 0 : 1;
+        return ap - bp || a.name.localeCompare(b.name);
+      })
+      .slice(0, 6);
     setSel(0);
-    return [
+    const out: Item[] = [
       ...pages.map((name) => ({ kind: "page" as const, name })),
+      ...boards.map((b) => ({ kind: "board" as const, name: b.name, elements: b.elements })),
       ...blocks.map((b) => ({ kind: "block" as const, page: b.page, snippet: b.snippet })),
       ...elements.map((e) => ({ kind: "element" as const, board: e.board, element: e.element, snippet: e.snippet })),
     ];
+    if (!pages.some((n) => n.toLowerCase() === lower)) {
+      out.push({ kind: "create-page", name: trimmed });
+    }
+    if (!allBoards.some((b) => b.name.toLowerCase() === lower)) {
+      out.push({ kind: "create-board", name: trimmed });
+    }
+    return out;
   });
   onMount(() => input.focus());
 
-  const open = (it: Item) => {
+  const open = async (it: Item) => {
     props.onClose();
     if (it.kind === "element") navigate({ kind: "board", name: it.board, focus: it.element });
-    else openPage(it.kind === "page" ? it.name : it.page);
+    else if (it.kind === "board") navigate({ kind: "board", name: it.name });
+    else if (it.kind === "create-board") {
+      if (await exec({ cmd: "create_board", name: it.name })) navigate({ kind: "board", name: it.name });
+    } else if (it.kind === "create-page" || it.kind === "page") openPage(it.name);
+    else openPage(it.page);
   };
-  const del = (name: string) => {
-    if (deleting() !== name) return setDeleting(name);
+  const delKey = (it: { kind: "page" | "board"; name: string }) => `${it.kind}:${it.name}`;
+  const del = (it: { kind: "page" | "board"; name: string }) => {
+    const k = delKey(it);
+    if (deleting() !== k) return setDeleting(k);
     setDeleting(null);
-    void deletePage(name);
+    if (it.kind === "board") void exec({ cmd: "delete_board", name: it.name });
+    else void deletePage(it.name);
   };
   const onKeyDown = (e: KeyboardEvent) => {
     const list = items() ?? [];
@@ -43,18 +76,17 @@ export function Search(props: { onClose: () => void }) {
     // Any other key takes «Удалить?» back (not the modifier pressed for the second time).
     if (!["Backspace", "Control", "Meta", "Shift", "Alt"].includes(e.key) || (e.key === "Backspace" && !mod(e))) setDeleting(null);
     if (e.key === "Escape") props.onClose();
-    else if (e.key === "Backspace" && mod(e) && it?.kind === "page") {
+    else if (e.key === "Backspace" && mod(e) && (it?.kind === "page" || it?.kind === "board")) {
       e.preventDefault();
-      del(it.name);
-    }
-    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      del(it);
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       const n = Math.max(list.length, 1);
       setSel((s) => (s + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
     } else if (e.key === "Enter") {
       e.preventDefault();
-      if (list[sel()]) open(list[sel()]);
-      else if (query().trim()) open({ kind: "page", name: query().trim() });
+      if (list[sel()]) void open(list[sel()]);
+      else if (query().trim()) void open({ kind: "create-page", name: query().trim() });
     }
   };
 
@@ -63,7 +95,7 @@ export function Search(props: { onClose: () => void }) {
       <div class="search">
         <input
           ref={input}
-          placeholder="Поиск страниц и текста"
+          placeholder="Поиск страниц, досок и текста"
           value={query()}
           onInput={(e) => setQuery(e.currentTarget.value)}
           onKeyDown={onKeyDown}
@@ -71,37 +103,51 @@ export function Search(props: { onClose: () => void }) {
         <div class="results">
           <For each={items()}>
             {(it, i) => (
-              <div class="result" classList={{ sel: i() === sel() }} onMouseEnter={() => setSel(i())} onClick={() => open(it)}>
-                <Show
-                  when={it.kind !== "page" && it}
-                  fallback={
-                    <>
-                      <span class="result-page">{(it as { name: string }).name}</span>
-                      <button
-                        class="text-button danger result-delete"
-                        title={`Удалить страницу (${shortcut("⌫")}, дважды)`}
-                        onClick={(e) => (e.stopPropagation(), del((it as { name: string }).name))}
-                      >
-                        {deleting() === (it as { name: string }).name ? "Удалить?" : "×"}
-                      </button>
-                    </>
-                  }
-                >
-                  {(b) => (
-                    <>
-                      <span class="result-in">{b().kind === "element" ? `Доска · ${(b() as { board: string }).board}` : (b() as { page: string }).page}</span>
-                      <span class="snippet">
-                        <For each={b().snippet}>{([t, m]) => (m ? <mark>{t}</mark> : t)}</For>
-                      </span>
-                    </>
-                  )}
+              <div class="result" classList={{ sel: i() === sel() }} onMouseEnter={() => setSel(i())} onClick={() => void open(it)}>
+                <Show when={it.kind === "page" || it.kind === "board"}>
+                  {(() => {
+                    const named = it as { kind: "page" | "board"; name: string; elements?: number };
+                    return (
+                      <>
+                        <span class="result-page">
+                          <Show when={named.kind === "board"}>
+                            <span class="result-in">Доска · </span>
+                          </Show>
+                          {named.name}
+                        </span>
+                        <button
+                          class="text-button danger result-delete"
+                          title={`Удалить ${named.kind === "board" ? "доску" : "страницу"} (${shortcut("⌫")}, дважды)`}
+                          onClick={(e) => (e.stopPropagation(), del(named))}
+                        >
+                          {deleting() === delKey(named) ? "Удалить?" : "×"}
+                        </button>
+                      </>
+                    );
+                  })()}
+                </Show>
+                <Show when={it.kind === "block" || it.kind === "element"}>
+                  {(() => {
+                    const b = it as { kind: "block"; page: string; snippet: [string, boolean][] } | { kind: "element"; board: string; snippet: [string, boolean][] };
+                    return (
+                      <>
+                        <span class="result-in">{b.kind === "element" ? `Доска · ${b.board}` : b.page}</span>
+                        <span class="snippet">
+                          <For each={b.snippet}>{([t, m]) => (m ? <mark>{t}</mark> : t)}</For>
+                        </span>
+                      </>
+                    );
+                  })()}
+                </Show>
+                <Show when={it.kind === "create-page"}>
+                  <span class="muted">Создать страницу «{(it as { name: string }).name}»</span>
+                </Show>
+                <Show when={it.kind === "create-board"}>
+                  <span class="muted">Создать доску «{(it as { name: string }).name}»</span>
                 </Show>
               </div>
             )}
           </For>
-          <Show when={query().trim() && items()?.length === 0}>
-            <div class="result muted">Enter — открыть или создать «{query().trim()}»</div>
-          </Show>
         </div>
       </div>
     </div>

@@ -12,7 +12,7 @@ import { completeLink, type LinkSuggestion } from "./linkComplete";
 import { exec, setError } from "./state";
 
 /** Kinds whose `text` is edited on the board. */
-export const isTextual = (e: BoardElement) => ["card", "sticky", "text", "shape", "frame", "query"].includes(e.type);
+export const isTextual = (e: BoardElement) => ["card", "sticky", "text", "shape", "frame", "overlay", "query"].includes(e.type);
 
 export function BoardItem(props: {
   el: BoardElement;
@@ -33,12 +33,30 @@ export function BoardItem(props: {
     width: `${n(e().w)}px`,
     height: `${n(e().h)}px`,
     "--el-color": colorVar(e().color),
+    opacity: e().opacity !== undefined ? String(e().opacity) : undefined,
+    display: e().hidden ? "none" : undefined,
   });
-  const known = () => ["card", "sticky", "text", "shape", "frame", "ref", "query"].includes(e().type);
+  const imgStyle = () => {
+    const sx = e().flipX ? -1 : 1;
+    const sy = e().flipY ? -1 : 1;
+    const crop = e().crop;
+    return {
+      transform: sx !== 1 || sy !== 1 ? `scale(${sx}, ${sy})` : undefined,
+      filter: e().grayscale ? "grayscale(1)" : undefined,
+      "clip-path": crop ? `inset(${crop[1] * 100}% ${crop[2] * 100}% ${crop[3] * 100}% ${crop[0] * 100}%)` : undefined,
+    };
+  };
+  const known = () => ["card", "sticky", "text", "shape", "frame", "overlay", "grid", "ref", "query"].includes(e().type);
   return (
     <div
       class={`board-el board-${known() ? e().type : "unknown"}`}
-      classList={{ selected: props.selected, colored: !!e().color, editing: props.editing, "board-image": imageOnly() }}
+      classList={{
+        selected: props.selected,
+        colored: !!e().color,
+        editing: props.editing,
+        locked: !!e().locked,
+        "board-image": imageOnly(),
+      }}
       data-el={e().id}
       style={style()}
     >
@@ -48,7 +66,9 @@ export function BoardItem(props: {
         </Match>
         <Match when={e().type === "card" || e().type === "sticky" || e().type === "text"}>
           <Show when={e().text} fallback={<span class="board-empty">{e().type === "text" ? "Текст" : ""}</span>}>
-            <Html class="board-md" html={html()} onClick={() => {}} />
+            <div class="board-md-wrap" style={imageOnly() ? imgStyle() : undefined}>
+              <Html class="board-md" html={html()} onClick={() => {}} />
+            </div>
           </Show>
         </Match>
         <Match when={e().type === "shape"}>
@@ -59,6 +79,20 @@ export function BoardItem(props: {
         </Match>
         <Match when={e().type === "frame"}>
           <div class="board-frame-title">{e().text || "Фрейм"}</div>
+        </Match>
+        <Match when={e().type === "overlay"}>
+          <div class="board-overlay-head" data-overlay-handle={e().id}>
+            <span class="board-overlay-title">{e().text || "Калька"}</span>
+            <Show when={e().opacity !== undefined && e().opacity! < 1}>
+              <span class="board-overlay-meta">{Math.round(e().opacity! * 100)}%</span>
+            </Show>
+            <Show when={e().locked}>
+              <span class="board-overlay-meta" title="Заблокировано">🔒</span>
+            </Show>
+          </div>
+        </Match>
+        <Match when={e().type === "grid"}>
+          <ProportionGrid el={e()} />
         </Match>
         <Match when={e().type === "ref"}>
           <Ref el={e()} view={props.view} />
@@ -75,6 +109,30 @@ export function BoardItem(props: {
         </Match>
       </Switch>
     </div>
+  );
+}
+
+function ProportionGrid(props: { el: BoardElement }) {
+  const w = () => Math.max(1, n(props.el.w));
+  const h = () => Math.max(1, n(props.el.h));
+  const cols = () => Math.max(1, Math.min(24, Math.round(props.el.cols ?? 3)));
+  const rows = () => Math.max(1, Math.min(24, Math.round(props.el.rows ?? 3)));
+  const vLines = () => Array.from({ length: cols() - 1 }, (_, i) => ((i + 1) * w()) / cols());
+  const hLines = () => Array.from({ length: rows() - 1 }, (_, i) => ((i + 1) * h()) / rows());
+  return (
+    <svg class="board-grid-svg" viewBox={`0 0 ${w()} ${h()}`} preserveAspectRatio="none">
+      <rect class="grid-border" x="0.5" y="0.5" width={Math.max(0, w() - 1)} height={Math.max(0, h() - 1)} />
+      <For each={vLines()}>{(x) => <line class="grid-line" x1={x} y1={0} x2={x} y2={h()} />}</For>
+      <For each={hLines()}>{(y) => <line class="grid-line" x1={0} y1={y} x2={w()} y2={y} />}</For>
+      <Show when={props.el.centerCross}>
+        <line class="grid-axis" x1={w() / 2} y1={0} x2={w() / 2} y2={h()} />
+        <line class="grid-axis" x1={0} y1={h() / 2} x2={w()} y2={h() / 2} />
+      </Show>
+      <Show when={props.el.diagonals}>
+        <line class="grid-diag" x1={0} y1={0} x2={w()} y2={h()} />
+        <line class="grid-diag" x1={w()} y1={0} x2={0} y2={h()} />
+      </Show>
+    </svg>
   );
 }
 

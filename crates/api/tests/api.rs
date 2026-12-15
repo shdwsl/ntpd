@@ -926,3 +926,53 @@ fn the_view_switcher_is_set_in_the_graphs_config() {
     assert_eq!(core.view_switcher(), None);
     assert!(!read(root, ".ntpd/config.toml").contains("views"));
 }
+
+#[test]
+fn assets_deduplicate_and_prune_unused() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (mut core, _) = Core::open(root).unwrap();
+
+    // Identical bytes deduplicate to the same asset path.
+    let a1 = core.save_asset("png", b"same-image-bytes").unwrap();
+    let a2 = core.save_asset("png", b"same-image-bytes").unwrap();
+    assert_eq!(a1, a2);
+    let b1 = core.save_asset("jpg", b"board-ref-bytes").unwrap();
+    let orphan = core.save_asset("webp", b"orphan-bytes").unwrap();
+
+    // Reference `a1` on a page and `b1` on a board; leave `orphan` unreferenced.
+    core.run(EditCmd::Append {
+        page: "Refs".into(),
+        content: format!("![]({a1})"),
+    })
+    .unwrap();
+    core.run(EditCmd::CreateBoard {
+        name: "Moodboard".into(),
+    })
+    .unwrap();
+    core.run(EditCmd::AddElements {
+        board: "Moodboard".into(),
+        elements: vec![ntpd_board::Element {
+            id: String::new(),
+            kind: ntpd_board::kind::CARD.into(),
+            text: format!("![]({b1})"),
+            ..Default::default()
+        }],
+    })
+    .unwrap();
+
+    let unused = core.unused_assets().unwrap();
+    assert_eq!(unused.len(), 1);
+    assert_eq!(unused[0].path, orphan);
+    assert_eq!(unused[0].bytes, b"orphan-bytes".len() as u64);
+
+    // Path traversal is ignored; valid orphan is deleted.
+    let deleted = core
+        .delete_assets(&["../Cargo.toml".into(), "assets/../escape".into(), orphan.clone()])
+        .unwrap();
+    assert_eq!(deleted, 1);
+    assert!(core.unused_assets().unwrap().is_empty());
+    assert!(root.join(&a1).is_file());
+    assert!(root.join(&b1).is_file());
+    assert!(!root.join(&orphan).exists());
+}

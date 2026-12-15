@@ -2,9 +2,9 @@
 // and the sync settings (`.ntpd/config.toml`). Tokens go to the system keyring, never to files.
 
 import { createEffect, createSignal, For, on, onMount, Show } from "solid-js";
-import { api, type FileChange, type GitStatus, type SyncConfig, type SyncReport } from "./api";
+import { api, type FileChange, type GitStatus, type SyncConfig, type SyncReport, type UnusedAsset } from "./api";
 import { diff } from "./Transform";
-import { gitStatus, lastSync, loadGitStatus, openPage, setError, syncError, syncing, syncNow, version } from "./state";
+import { gitStatus, lastSync, loadGitStatus, openPage, setError, setNotice, syncError, syncing, syncNow, version } from "./state";
 
 const STATE_MARK: Record<FileChange["state"], string> = { new: "A", modified: "M", deleted: "D" };
 const STATE_TITLE: Record<FileChange["state"], string> = { new: "новый", modified: "изменён", deleted: "удалён" };
@@ -36,12 +36,84 @@ export function GitScreen() {
           <Show when={s().repo} fallback={<NotRepo />}>
             <Summary status={s()} />
             <Conflicts status={s()} />
+            <UnusedAssets />
             <Changes status={s()} />
             <Settings status={s()} />
           </Show>
         )}
       </Show>
     </div>
+  );
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} Б`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} МБ`;
+}
+
+function UnusedAssets() {
+  const [items, setItems] = createSignal<UnusedAsset[]>([]);
+  const [expanded, setExpanded] = createSignal(false);
+  const [busy, setBusy] = createSignal(false);
+
+  const load = async () => {
+    try {
+      setItems(await api.unusedAssets());
+    } catch {
+      setItems([]);
+    }
+  };
+  onMount(() => void load());
+  createEffect(on(version, () => void load(), { defer: true }));
+
+  const totalBytes = () => items().reduce((acc, x) => acc + x.bytes, 0);
+  const pruneAll = async () => {
+    const list = items();
+    if (!list.length || busy()) return;
+    setBusy(true);
+    try {
+      const n = await api.deleteAssets(list.map((x) => x.path));
+      setNotice(`Удалено неиспользуемых файлов: ${n} (${formatBytes(totalBytes())})`, 3000);
+      await load();
+      void loadGitStatus();
+    } catch (e) {
+      setError(`Не удалось удалить файлы: ${e}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Show when={items().length > 0}>
+      <section class="git-section">
+        <div class="git-line">
+          <span>
+            Неиспользуемые файлы в <code>assets/</code>: <strong>{items().length}</strong> ({formatBytes(totalBytes())})
+          </span>
+          <span class="spacer" />
+          <button class="view-button" onClick={() => setExpanded((v) => !v)}>
+            {expanded() ? "Скрыть" : "Показать"}
+          </button>
+          <button class="view-button danger" disabled={busy()} onClick={() => void pruneAll()}>
+            {busy() ? "Удаление…" : "Очистить"}
+          </button>
+        </div>
+        <Show when={expanded()}>
+          <div class="git-files" style={{ "margin-top": "8px" }}>
+            <For each={items()}>
+              {(a) => (
+                <div class="git-file">
+                  <span class="git-path">{a.path}</span>
+                  <span class="spacer" />
+                  <span class="muted">{formatBytes(a.bytes)}</span>
+                </div>
+              )}
+            </For>
+          </div>
+        </Show>
+      </section>
+    </Show>
   );
 }
 

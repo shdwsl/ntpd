@@ -15,7 +15,7 @@
 // ctrl+wheel), two fingers on a touch screen, mod+wheel, mod+=/-/0.
 
 import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { convertFileSrc, isTauri } from "@tauri-apps/api/core";
 import { api, type BoardElement, type BoardView, type EditCmd, type InkPoint, type InkTool, type StrokeView } from "./api";
 import { BoardItem, isTextual } from "./BoardItem";
 import { clickLink } from "./html";
@@ -42,7 +42,7 @@ import {
 } from "./ink";
 import { type Command, keyLabel, keysOf, registerCommands, setScreenContexts } from "./commands";
 import { shortcut } from "./platform";
-import { exec, graphRoot, navigate, refresh, setError, version } from "./state";
+import { alwaysOnTop, exec, graphRoot, navigate, refMode, refresh, setError, setRefMode, toggleAlwaysOnTop, version } from "./state";
 import { dark } from "./theme";
 
 const ZOOM_IN = 1.1;
@@ -57,7 +57,7 @@ export async function dropAssetsOnBoard(paths: string[], clientX: number, client
   return true;
 }
 
-export type Tool = "select" | "hand" | "pen" | "marker" | "eraser" | "lasso" | "card" | "sticky" | "text" | "rect" | "ellipse" | "diamond" | "arrow" | "line" | "frame" | "query" | "page";
+export type Tool = "select" | "hand" | "pen" | "marker" | "eraser" | "lasso" | "card" | "sticky" | "text" | "rect" | "ellipse" | "diamond" | "arrow" | "line" | "frame" | "overlay" | "grid" | "query" | "page";
 
 /** Keys: `board.tool.<tool>` commands (commands.ts). */
 const TOOLS: { tool: Tool; label: string }[] = [
@@ -76,6 +76,8 @@ const TOOLS: { tool: Tool; label: string }[] = [
   { tool: "arrow", label: "Стрелка" },
   { tool: "line", label: "Линия" },
   { tool: "frame", label: "Фрейм" },
+  { tool: "overlay", label: "Слой-калька (перетаскивается и масштабируется со штрихами)" },
+  { tool: "grid", label: "Сетка пропорций" },
   { tool: "query", label: "Запрос (живой результат)" },
   { tool: "page", label: "Страница или блок графа" },
 ];
@@ -97,6 +99,8 @@ const DEFAULT_SIZE: Record<string, [number, number]> = {
   text: [200, 40],
   shape: [160, 100],
   frame: [480, 320],
+  overlay: [360, 360],
+  grid: [280, 280],
   ref: [300, 220],
   query: [460, 300],
 };
@@ -107,7 +111,13 @@ type Pt = { x: number; y: number };
 export const n = (v: number | undefined) => v ?? 0;
 const boxOf = (e: BoardElement): Box => ({ x: n(e.x), y: n(e.y), w: n(e.w), h: n(e.h) });
 const isConnector = (e: BoardElement) => e.type === "arrow" || e.type === "line";
+const isImageElement = (e: BoardElement) =>
+  /^(card|sticky|text)$/.test(e.type) && /^\s*!\[[^\]]*\]\([^)]+\)\s*$/.test(e.text ?? "");
 const inside = (a: Box, b: Box) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h;
+const strokeInside = (s: StrokeView, b: Box) => {
+  const [x1, y1, x2, y2] = s.bounds;
+  return x1 >= b.x && y1 >= b.y && x2 <= b.x + b.w && y2 <= b.y + b.h;
+};
 const intersects = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 const normBox = (a: Pt, b: Pt): Box => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) });
 
@@ -160,8 +170,8 @@ interface Camera {
 
 type Drag =
   | { kind: "pan"; start: Pt; cam: Camera }
-  | { kind: "move"; start: Pt; orig: BoardElement[]; moved: boolean; down: PointerEvent }
-  | { kind: "resize"; start: Pt; orig: BoardElement; corner: string }
+  | { kind: "move"; start: Pt; orig: BoardElement[]; strokeIds: Set<string>; moved: boolean; down: PointerEvent }
+  | { kind: "resize"; start: Pt; orig: BoardElement; corner: string; children: BoardElement[]; strokeIds: Set<string> }
   | { kind: "marquee"; start: Pt; now: Pt; base: Set<string> }
   | { kind: "create"; tool: Tool; start: Pt; now: Pt }
   | { kind: "connect"; tool: "arrow" | "line"; from: string | null; start: Pt; now: Pt; over: string | null }
@@ -230,7 +240,15 @@ export function BoardScreen(props: { name: string; focus?: string }) {
   const [editingId, setEditingId] = createSignal<string | null>(null);
   const [drag, setDrag] = createSignal<Drag | null>(null);
   const [picking, setPicking] = createSignal<Pt | null>(null);
+  const [boardGrayscale, setBoardGrayscale] = createSignal(false);
+  const [layersOpen, setLayersOpen] = createSignal(false);
+  const [cropOpen, setCropOpen] = createSignal(false);
+  let prevFocusCam: Camera | null = null;
   let space = false;
+  createEffect(() => {
+    selected();
+    setCropOpen(false);
+  });
 
   // --- ink state ---
   const strokes = createMemo(() => view.latest?.strokes ?? []);
@@ -590,30 +608,64 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     if (kind === "shape") e.shape = t;
     if (kind === "sticky") e.color = "yellow";
     if (kind === "frame") e.text = "Фрейм";
+    if (kind === "overlay") {
+      const count = elements().filter((x) => x.type === "overlay").length + 1;
+      e.text = `Калька ${count}`;
+    }
+    if (kind === "grid") {
+      e.cols = 3;
+      e.rows = 3;
+      e.opacity = 0.75;
+    }
     if (kind === "query") e.query = "return tasks()";
     return e;
   }
 
-  /** Elements dragged along with the selection: what's inside selected frames. */
-  function withFrameContents(ids: Set<string>): BoardElement[] {
+  /** Elements and ink strokes contained inside a tracing overlay (excluding locked items & images underneath). */
+  function overlayContents(overlay: BoardElement): { elements: BoardElement[]; strokeIds: Set<string> } {
+    const ob = boxOf(overlay);
+    const els: BoardElement[] = [];
+    for (const o of elements()) {
+      if (o.id === overlay.id || o.locked || o.hidden) continue;
+      if (o.type === "frame") continue;
+      // Don't pull a reference image that sits underneath this overlay.
+      if (isImageElement(o) && n(o.z) < n(overlay.z)) continue;
+      const free = isConnector(o) && !o.from && !o.to;
+      const b = free ? normBox({ x: n(o.x), y: n(o.y) }, { x: n(o.x) + n(o.w), y: n(o.y) + n(o.h) }) : boxOf(o);
+      if ((!isConnector(o) || free) && inside(b, ob)) els.push(o);
+    }
+    const strokeIds = new Set<string>();
+    for (const s of strokes()) {
+      if (strokeInside(s, ob)) strokeIds.add(s.id);
+    }
+    return { elements: els, strokeIds };
+  }
+
+  /** Elements dragged along with the selection: what's inside selected frames and tracing overlays. */
+  function withFrameContents(ids: Set<string>): { elements: BoardElement[]; strokeIds: Set<string> } {
     const all = elements();
     const out = new Map<string, BoardElement>();
+    const strokeIds = new Set<string>();
     for (const id of ids) {
       const e = byId().get(id);
-      if (!e) continue;
+      if (!e || e.locked) continue;
       out.set(id, e);
       if (e.type === "frame") {
         const fb = boxOf(e);
         for (const o of all) {
-          if (o.id === id || out.has(o.id)) continue;
+          if (o.id === id || o.locked || out.has(o.id)) continue;
           const free = isConnector(o) && !o.from && !o.to;
           const ob = free ? normBox({ x: n(o.x), y: n(o.y) }, { x: n(o.x) + n(o.w), y: n(o.y) + n(o.h) }) : boxOf(o);
           if ((!isConnector(o) || free) && inside(ob, fb)) out.set(o.id, o);
         }
+      } else if (e.type === "overlay") {
+        const c = overlayContents(e);
+        for (const o of c.elements) if (!out.has(o.id)) out.set(o.id, o);
+        for (const sid of c.strokeIds) strokeIds.add(sid);
       }
     }
     // Bound arrows follow their ends by themselves.
-    return [...out.values()].filter((e) => !isConnector(e) || (!e.from && !e.to));
+    return { elements: [...out.values()].filter((e) => !isConnector(e) || (!e.from && !e.to)), strokeIds };
   }
 
   // --- pointer ---
@@ -705,17 +757,26 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     if (t === "select") {
       const handle = target.closest<HTMLElement>("[data-handle]")?.dataset.handle;
       if (handle && id) {
-        start(e, { kind: "resize", start: p, orig: byId().get(id)!, corner: handle });
+        const orig = byId().get(id)!;
+        if (orig.locked) return;
+        const c = orig.type === "overlay" ? overlayContents(orig) : { elements: [], strokeIds: new Set<string>() };
+        start(e, { kind: "resize", start: p, orig, corner: handle, children: c.elements, strokeIds: c.strokeIds });
         return;
       }
       if (id) {
+        const el = byId().get(id);
         let sel = new Set(selected());
         if (e.shiftKey) {
           if (sel.has(id)) sel.delete(id);
           else sel.add(id);
         } else if (!sel.has(id)) sel = new Set([id]);
         setSelected(sel);
-        if (sel.has(id)) start(e, { kind: "move", start: p, orig: withFrameContents(sel), moved: false, down: e });
+        if (sel.has(id) && !el?.locked) {
+          const moved = withFrameContents(sel);
+          if (moved.elements.length) {
+            start(e, { kind: "move", start: p, orig: moved.elements, strokeIds: moved.strokeIds, moved: false, down: e });
+          }
+        }
         return;
       }
       const base = e.shiftKey ? new Set(selected()) : new Set<string>();
@@ -848,6 +909,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
         if (!d.moved && Math.hypot(dx, dy) * cam().z < 3) return;
         d.moved = true;
         setDraft(new Map(d.orig.map((o) => [o.id, { ...o, x: n(o.x) + dx, y: n(o.y) + dy }])));
+        if (d.strokeIds.size) setInkXf({ ids: d.strokeIds, dx, dy, scale: 1, origin: { x: 0, y: 0 } });
         break;
       }
       case "resize": {
@@ -855,20 +917,43 @@ export function BoardScreen(props: { name: string; focus?: string }) {
         let { x, y, w, h } = o;
         const dx = Math.round(p.x - d.start.x);
         const dy = Math.round(p.y - d.start.y);
-        if (d.corner.includes("e")) w = o.w + dx;
-        if (d.corner.includes("s")) h = o.h + dy;
-        if (d.corner.includes("w")) (x = o.x + Math.min(dx, o.w - 20)), (w = o.w - dx);
-        if (d.corner.includes("n")) (y = o.y + Math.min(dy, o.h - 20)), (h = o.h - dy);
-        setDraft(new Map([[d.orig.id, { ...d.orig, x, y, w: Math.max(20, w), h: Math.max(20, h) }]]));
+        const keepAspect = (isImageElement(d.orig) || d.orig.type === "overlay") && !e.shiftKey && o.w > 0 && o.h > 0;
+        if (keepAspect) {
+          // Anchor at the opposite corner and scale uniformly.
+          const ox = d.corner.includes("w") ? o.x + o.w : o.x;
+          const oy = d.corner.includes("n") ? o.y + o.h : o.y;
+          const rawW = d.corner.includes("e") ? o.w + dx : o.w - dx;
+          const rawH = d.corner.includes("s") ? o.h + dy : o.h - dy;
+          const scale = Math.max(20 / Math.min(o.w, o.h), Math.abs(dx) >= Math.abs(dy) ? rawW / o.w : rawH / o.h);
+          w = Math.max(20, Math.round(o.w * scale));
+          h = Math.max(20, Math.round(o.h * scale));
+          x = d.corner.includes("w") ? ox - w : ox;
+          y = d.corner.includes("n") ? oy - h : oy;
+          const next = new Map<string, BoardElement>([[d.orig.id, { ...d.orig, x, y, w, h }]]);
+          if (d.orig.type === "overlay") {
+            const actualScale = w / o.w;
+            const t: InkXf = { ids: d.strokeIds, dx: 0, dy: 0, scale: actualScale, origin: { x: ox, y: oy } };
+            for (const c of d.children) next.set(c.id, xfElement(c, t));
+            if (d.strokeIds.size) setInkXf(t);
+          }
+          setDraft(next);
+        } else {
+          if (d.corner.includes("e")) w = o.w + dx;
+          if (d.corner.includes("s")) h = o.h + dy;
+          if (d.corner.includes("w")) (x = o.x + Math.min(dx, o.w - 20)), (w = o.w - dx);
+          if (d.corner.includes("n")) (y = o.y + Math.min(dy, o.h - 20)), (h = o.h - dy);
+          setDraft(new Map([[d.orig.id, { ...d.orig, x, y, w: Math.max(20, w), h: Math.max(20, h) }]]));
+        }
         break;
       }
       case "marquee": {
         const m = normBox(d.start, p);
         const sel = new Set(d.base);
         for (const el of elements()) {
+          if (el.locked || el.hidden) continue;
           const b = isConnector(el) ? connectorBox(el) : boxOf(el);
-          // Frames only when wholly inside, so selecting things on a frame doesn't take it too.
-          if (b && (el.type === "frame" ? inside(b, m) : intersects(b, m))) sel.add(el.id);
+          // Frames & overlays only when wholly inside, so selecting things on them doesn't take them too.
+          if (b && (el.type === "frame" || el.type === "overlay" ? inside(b, m) : intersects(b, m))) sel.add(el.id);
         }
         setSelected(sel);
         setDrag({ ...d, now: p });
@@ -937,13 +1022,36 @@ export function BoardScreen(props: { name: string; focus?: string }) {
         break;
       }
       case "move":
-        if (d.moved) await put([...draft().values()]);
+        if (d.moved) {
+          const t = inkXf();
+          const els = [...draft().values()];
+          if (t && t.ids.size) {
+            const cmds: EditCmd[] = [
+              { cmd: "put_elements", board: board(), elements: els },
+              { cmd: "transform_ink", board: board(), ids: [...t.ids], dx: t.dx, dy: t.dy, scale: 1, origin: [0, 0] },
+            ];
+            if (!(await exec({ cmd: "batch", cmds }))) (setInkXf(null), setDraft(new Map()));
+          } else {
+            await put(els);
+          }
+        }
         // The pointer is captured, so links and code copy controls in cards get no click of their own.
         else clickLink(d.down);
         break;
-      case "resize":
-        await put([...draft().values()]);
+      case "resize": {
+        const t = inkXf();
+        const els = [...draft().values()];
+        if (t && t.ids.size) {
+          const cmds: EditCmd[] = [
+            { cmd: "put_elements", board: board(), elements: els },
+            { cmd: "transform_ink", board: board(), ids: [...t.ids], dx: t.dx, dy: t.dy, scale: t.scale, origin: [t.origin.x, t.origin.y] },
+          ];
+          if (!(await exec({ cmd: "batch", cmds }))) (setInkXf(null), setDraft(new Map()));
+        } else {
+          await put(els);
+        }
         break;
+      }
       case "create": {
         const el = newElement(d.tool, normBox(d.start, d.now));
         setTool("select");
@@ -972,6 +1080,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     if ((e.target as HTMLElement).closest(".board-ui, .board-editing, button.code-copy")) return;
     const id = elementAt(e.target);
     const el = id ? byId().get(id) : undefined;
+    if (el?.locked) return;
     if (el && isTextual(el)) {
       setSelected(new Set([el.id]));
       setEditingId(el.id);
@@ -1024,8 +1133,16 @@ export function BoardScreen(props: { name: string; focus?: string }) {
 
   // --- keyboard ---
   function nudge(dx: number, dy: number) {
-    const els = withFrameContents(selected());
-    void put(els.map((o) => ({ ...o, x: n(o.x) + dx, y: n(o.y) + dy })));
+    const { elements: els, strokeIds } = withFrameContents(selected());
+    const moved = els.map((o) => ({ ...o, x: n(o.x) + dx, y: n(o.y) + dy }));
+    if (strokeIds.size) {
+      const cmds: EditCmd[] = [];
+      if (moved.length) cmds.push({ cmd: "put_elements", board: board(), elements: moved });
+      cmds.push({ cmd: "transform_ink", board: board(), ids: [...strokeIds], dx, dy, scale: 1, origin: [0, 0] });
+      void exec({ cmd: "batch", cmds });
+    } else if (moved.length) {
+      void put(moved);
+    }
   }
 
   function copy(writeClipboard = true) {
@@ -1189,6 +1306,199 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     void put(els.map((e, i) => ({ ...e, z: edge + i })));
   }
 
+  // --- PureRef & 3D blocking actions ---
+  const selectedEls = createMemo(() => elements().filter((e) => selected().has(e.id)));
+  const selectedBoxes = createMemo(() => selectedEls().filter((e) => !isConnector(e)));
+  const selectedImages = createMemo(() => selectedBoxes().filter(isImageElement));
+  const selectedGrid = createMemo(() => (selectedBoxes().length === 1 && selectedBoxes()[0].type === "grid" ? selectedBoxes()[0] : null));
+  const allLocked = createMemo(() => selectedEls().length > 0 && selectedEls().every((e) => !!e.locked));
+
+  const patchSelected = (fn: (e: BoardElement) => BoardElement) => {
+    const els = selectedEls();
+    if (els.length) void put(els.map(fn));
+  };
+
+  const toggleLocked = () => {
+    const next = !allLocked();
+    patchSelected((e) => ({ ...e, locked: next || undefined }));
+  };
+
+  const toggleFlip = (axis: "x" | "y") => {
+    const key = axis === "x" ? "flipX" : "flipY";
+    const imgs = selectedImages();
+    if (!imgs.length) return;
+    void put(imgs.map((e) => ({ ...e, [key]: !e[key] || undefined })));
+  };
+
+  const toggleGrayscale = () => {
+    const imgs = selectedImages();
+    if (!imgs.length) return;
+    const next = !imgs.every((e) => !!e.grayscale);
+    void put(imgs.map((e) => ({ ...e, grayscale: next || undefined })));
+  };
+
+  const setOpacity = (v: number) => {
+    const clamped = Math.round(Math.max(0.1, Math.min(1, v)) * 100) / 100;
+    patchSelected((e) => ({ ...e, opacity: clamped >= 1 ? undefined : clamped }));
+  };
+
+  const setCropEdge = (edge: 0 | 1 | 2 | 3, val: number) => {
+    const e = selectionBox();
+    if (!e || !isImageElement(e)) return;
+    const cur: [number, number, number, number] = [...(e.crop ?? [0, 0, 0, 0])] as [number, number, number, number];
+    cur[edge] = Math.round(Math.max(0, Math.min(0.45, val)) * 100) / 100;
+    const isZero = cur.every((x) => x === 0);
+    void put([{ ...e, crop: isZero ? undefined : cur }]);
+  };
+
+  /** Focuses camera on selected elements (or restores previous camera if already focused). */
+  function focusSelection() {
+    if (prevFocusCam) {
+      setCam(prevFocusCam);
+      prevFocusCam = null;
+      return;
+    }
+    const els = selectedBoxes();
+    if (!els.length) return;
+    const x1 = Math.min(...els.map((e) => n(e.x)));
+    const y1 = Math.min(...els.map((e) => n(e.y)));
+    const x2 = Math.max(...els.map((e) => n(e.x) + n(e.w)));
+    const y2 = Math.max(...els.map((e) => n(e.y) + n(e.h)));
+    const r = container.getBoundingClientRect();
+    const pad = 48;
+    const bw = Math.max(1, x2 - x1);
+    const bh = Math.max(1, y2 - y1);
+    const z = Math.min(4, Math.max(0.1, Math.min((r.width - pad * 2) / bw, (r.height - pad * 2) / bh)));
+    prevFocusCam = cam();
+    setCam({ x: r.width / 2 - ((x1 + x2) / 2) * z, y: r.height / 2 - ((y1 + y2) / 2) * z, z });
+  }
+
+  /** Shelf-packs selected boxes (or all unlocked images when <2 selected) tightly without overlap. */
+  function packSelection() {
+    const sel = selectedBoxes().filter((e) => !e.locked && e.type !== "frame" && e.type !== "overlay");
+    const items = sel.length >= 2 ? sel : elements().filter((e) => isImageElement(e) && !e.locked && !e.hidden);
+    if (items.length < 2) return;
+    const gap = 12;
+    const originX = Math.min(...items.map((e) => n(e.x)));
+    const originY = Math.min(...items.map((e) => n(e.y)));
+    const totalArea = items.reduce((a, e) => a + Math.max(20, n(e.w)) * Math.max(20, n(e.h)), 0);
+    const targetRowW = Math.max(Math.sqrt(totalArea) * 1.35, ...items.map((e) => n(e.w)));
+    const sorted = [...items].sort((a, b) => n(b.h) - n(a.h));
+    let cx = originX;
+    let cy = originY;
+    let rowH = 0;
+    const updated: BoardElement[] = [];
+    for (const el of sorted) {
+      const w = Math.max(20, n(el.w));
+      const h = Math.max(20, n(el.h));
+      if (cx > originX && cx - originX + w > targetRowW) {
+        cx = originX;
+        cy += rowH + gap;
+        rowH = 0;
+      }
+      updated.push({ ...el, x: Math.round(cx), y: Math.round(cy) });
+      cx += w + gap;
+      rowH = Math.max(rowH, h);
+    }
+    void put(updated);
+  }
+
+  /** Normalizes heights of selected boxes preserving aspect ratios and lays them out in a row. */
+  function sameHeightSelection() {
+    const items = selectedBoxes().filter((e) => !e.locked && e.type !== "frame" && e.type !== "overlay");
+    if (items.length < 2) return;
+    const gap = 12;
+    const avgH = Math.max(40, Math.round(items.reduce((a, e) => a + Math.max(20, n(e.h)), 0) / items.length));
+    const sorted = [...items].sort((a, b) => n(a.x) - n(b.x));
+    let cx = Math.min(...sorted.map((e) => n(e.x)));
+    const cy = Math.min(...sorted.map((e) => n(e.y)));
+    const updated = sorted.map((el) => {
+      const aspect = Math.max(20, n(el.w)) / Math.max(20, n(el.h));
+      const w = Math.max(20, Math.round(avgH * aspect));
+      const next = { ...el, x: Math.round(cx), y: Math.round(cy), w, h: avgH };
+      cx += w + gap;
+      return next;
+    });
+    void put(updated);
+  }
+
+  /** Option A: locks the selected reference image and creates a tracing overlay directly over it. */
+  async function addOverlayOnSelected() {
+    const target = selectionBox();
+    if (!target) return;
+    const count = elements().filter((x) => x.type === "overlay").length + 1;
+    const overlay: BoardElement = {
+      id: "",
+      type: "overlay",
+      x: n(target.x),
+      y: n(target.y),
+      w: Math.max(40, n(target.w)),
+      h: Math.max(40, n(target.h)),
+      z: Math.max(maxZ(), n(target.z)) + 1,
+      text: `Калька ${count}`,
+    };
+    const cmds: EditCmd[] = [];
+    if (!target.locked) cmds.push({ cmd: "put_elements", board: board(), elements: [{ ...target, locked: true }] });
+    cmds.push({ cmd: "add_elements", board: board(), elements: [overlay] });
+    const out = await exec({ cmd: "batch", cmds });
+    if (out?.elements.length) setSelected(new Set(out.elements));
+  }
+
+  /** Option B: wraps selected elements and/or ink strokes in a new movable/scalable tracing overlay. */
+  async function groupIntoOverlay() {
+    const boxes = selectedBoxes().filter((e) => e.type !== "frame" && e.type !== "overlay");
+    const selStrokes = [...inkSel()].map((id) => strokeById().get(id)).filter((s): s is StrokeView => !!s);
+    if (!boxes.length && !selStrokes.length) return;
+    const xs1: number[] = boxes.map((e) => n(e.x));
+    const ys1: number[] = boxes.map((e) => n(e.y));
+    const xs2: number[] = boxes.map((e) => n(e.x) + n(e.w));
+    const ys2: number[] = boxes.map((e) => n(e.y) + n(e.h));
+    for (const s of selStrokes) {
+      xs1.push(s.bounds[0]);
+      ys1.push(s.bounds[1]);
+      xs2.push(s.bounds[2]);
+      ys2.push(s.bounds[3]);
+    }
+    const pad = 16;
+    const x = Math.round(Math.min(...xs1) - pad);
+    const y = Math.round(Math.min(...ys1) - pad);
+    const w = Math.max(60, Math.round(Math.max(...xs2) - Math.min(...xs1) + pad * 2));
+    const h = Math.max(60, Math.round(Math.max(...ys2) - Math.min(...ys1) + pad * 2));
+    const count = elements().filter((el) => el.type === "overlay").length + 1;
+    const minElZ = boxes.length ? Math.min(...boxes.map((e) => n(e.z))) : maxZ() + 1;
+    const overlay: BoardElement = { id: "", type: "overlay", x, y, w, h, z: minElZ, text: `Калька ${count}` };
+    const out = await add([overlay]);
+    if (out?.length) {
+      setInkSel(new Set<string>());
+      setSelected(new Set(out));
+    }
+  }
+
+  const layersList = createMemo(() =>
+    elements()
+      .filter((e) => e.type === "overlay" || e.type === "grid" || e.type === "frame" || isImageElement(e))
+      .sort((a, b) => n(b.z) - n(a.z)),
+  );
+
+  function layerLabel(e: BoardElement): string {
+    if (e.type === "overlay") return e.text || "Калька";
+    if (e.type === "frame") return e.text || "Фрейм";
+    if (e.type === "grid") return `Сетка ${e.cols ?? 3}×${e.rows ?? 3}`;
+    return "Референс";
+  }
+
+  function nudgeLayerZ(e: BoardElement, dir: 1 | -1) {
+    const list = layersList();
+    const idx = list.findIndex((x) => x.id === e.id);
+    const swapIdx = idx - dir; // list is sorted descending by z
+    if (swapIdx < 0 || swapIdx >= list.length) return;
+    const other = list[swapIdx];
+    const z1 = n(e.z);
+    const z2 = n(other.z);
+    if (z1 === z2) void put([{ ...e, z: z1 + dir }]);
+    else void put([{ ...e, z: z2 }, { ...other, z: z1 }]);
+  }
+
   // Keys are `board` commands (commands.ts; App dispatches them while the board is in front),
   // `ink` too while drawing. Space held is panning, not a command.
   createEffect(() => setScreenContexts(picking() ? [] : isInkTool(tool()) ? ["ink", "board"] : ["board"]));
@@ -1218,6 +1528,17 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       bc("board.fit", "Показать всё", () => fit()),
       bc("board.to-front", "На передний план", () => setZ(true), { enabled: hasSel }),
       bc("board.to-back", "На задний план", () => setZ(false), { enabled: hasSel }),
+      bc("board.focus", "Фокус на выделенном", () => focusSelection(), { enabled: () => selectedBoxes().length > 0 || !!prevFocusCam }),
+      bc("board.pack", "Упаковать референсы (Pack)", () => packSelection()),
+      bc("board.same-height", "Выровнять по одной высоте", () => sameHeightSelection(), { enabled: () => selectedBoxes().length >= 2 }),
+      bc("board.lock", "Заблокировать / разблокировать", () => toggleLocked(), { enabled: hasSel }),
+      bc("board.flip-h", "Отразить по горизонтали", () => toggleFlip("x"), { enabled: () => selectedImages().length > 0 }),
+      bc("board.flip-v", "Отразить по вертикали", () => toggleFlip("y"), { enabled: () => selectedImages().length > 0 }),
+      bc("board.grayscale", "Чёрно-белый (выделенное)", () => toggleGrayscale(), { enabled: () => selectedImages().length > 0 }),
+      bc("board.board-grayscale", "Чёрно-белый режим всей доски", () => setBoardGrayscale((v) => !v)),
+      bc("board.overlay-over", "Добавить кальку поверх референса", () => void addOverlayOnSelected(), { enabled: () => !!selectionBox() }),
+      bc("board.group-overlay", "Сгруппировать в слой-кальку", () => void groupIntoOverlay(), { enabled: () => selectedBoxes().length > 0 || inkSel().size > 0 }),
+      bc("board.layers", "Панель слоёв", () => setLayersOpen((v) => !v)),
       bc("board.delete", "Удалить выделенное", () => void removeSelection(), { enabled: () => hasSel() || inkSel().size > 0 }),
       bc("board.deselect", "Снять выделение", () => (setSelected(new Set<string>()), setInkSel(new Set<string>()), setTool("select")), { hidden: true }),
       bc("board.edit", "Редактировать текст", () => setEditingId([...selected()][0]), {
@@ -1319,7 +1640,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     <div
       ref={container}
       class={`board tool-${tool()}`}
-      classList={{ panning: drag()?.kind === "pan" }}
+      classList={{ panning: drag()?.kind === "pan", "board-grayscale": boardGrayscale() }}
       style={grid()}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -1427,7 +1748,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
             );
           }}
         </Show>
-        <Show when={tool() === "select" && !drag() && !inkSel().size && selectionBox()}>
+        <Show when={tool() === "select" && !drag() && !inkSel().size && !selectionBox()?.locked ? selectionBox() : null}>
           {(e) => (
             <div class="board-handles" style={{ left: `${n(e().x)}px`, top: `${n(e().y)}px`, width: `${n(e().w)}px`, height: `${n(e().h)}px`, "--z": cam().z }}>
               <For each={["nw", "ne", "sw", "se"]}>{(c) => <div class={`board-handle ${c}`} data-el={e().id} data-handle={c} />}</For>
@@ -1440,6 +1761,134 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       <div class="board-ui board-title">
         <a onClick={() => navigate({ kind: "boards" })}>Доски</a> / {props.name}
       </div>
+      <div class="board-ui board-refbar">
+        <Show when={isTauri()}>
+          <button
+            class="text-button"
+            classList={{ active: alwaysOnTop() }}
+            title="Закрепить окно поверх остальных (PureRef / Always on Top)"
+            onClick={() => void toggleAlwaysOnTop()}
+          >
+            📌
+          </button>
+        </Show>
+        <button
+          class="text-button"
+          classList={{ active: refMode() }}
+          title="Режим референсов: скрыть боковые панели и шапку"
+          onClick={() => setRefMode((v) => !v)}
+        >
+          {refMode() ? "Выйти" : "Чистый экран"}
+        </button>
+        <button
+          class="text-button"
+          classList={{ active: boardGrayscale() }}
+          title="Чёрно-белый режим доски (проверка тона и силуэта)"
+          onClick={() => setBoardGrayscale((v) => !v)}
+        >
+          Ч/Б
+        </button>
+        <button
+          class="text-button"
+          classList={{ active: layersOpen() }}
+          title="Панель слоёв и калек"
+          onClick={() => setLayersOpen((v) => !v)}
+        >
+          Слои
+        </button>
+      </div>
+      <Show when={layersOpen()}>
+        <div class="board-ui board-layers" onPointerDown={(e) => e.stopPropagation()}>
+          <div class="board-layers-head">
+            <span>Слои</span>
+            <span class="spacer" />
+            <button
+              class="text-button"
+              title="Добавить слой-кальку в центр экрана"
+              onClick={() => {
+                const r = container.getBoundingClientRect();
+                const c = toWorld(r.left + r.width / 2, r.top + r.height / 2);
+                void add([newElement("overlay", { x: c.x, y: c.y, w: 0, h: 0 })]);
+              }}
+            >
+              + Калька
+            </button>
+            <button
+              class="text-button"
+              title="Добавить сетку пропорций в центр экрана"
+              onClick={() => {
+                const r = container.getBoundingClientRect();
+                const c = toWorld(r.left + r.width / 2, r.top + r.height / 2);
+                void add([newElement("grid", { x: c.x, y: c.y, w: 0, h: 0 })]);
+              }}
+            >
+              + Сетка
+            </button>
+          </div>
+          <div class="board-layers-list">
+            <Show when={layersList().length} fallback={<div class="board-layers-empty">Нет калек, сеток или референсов</div>}>
+              <For each={layersList()}>
+                {(el) => (
+                  <div
+                    class="board-layer-row"
+                    classList={{ selected: selected().has(el.id), hidden: !!el.hidden }}
+                    onClick={() => setSelected(new Set([el.id]))}
+                    onDblClick={() => {
+                      setSelected(new Set([el.id]));
+                      prevFocusCam = null;
+                      focusSelection();
+                    }}
+                  >
+                    <span class="board-layer-name" title={layerLabel(el)}>
+                      {layerLabel(el)}
+                    </span>
+                    <button
+                      class="icon-button"
+                      title={el.hidden ? "Показать" : "Скрыть"}
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        void put([{ ...el, hidden: !el.hidden || undefined }]);
+                      }}
+                    >
+                      {el.hidden ? "○" : "●"}
+                    </button>
+                    <button
+                      class="icon-button"
+                      title={el.locked ? "Разблокировать" : "Заблокировать"}
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        void put([{ ...el, locked: !el.locked || undefined }]);
+                      }}
+                    >
+                      {el.locked ? "🔒" : "🔓"}
+                    </button>
+                    <button
+                      class="icon-button"
+                      title="Выше"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        nudgeLayerZ(el, 1);
+                      }}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      class="icon-button"
+                      title="Ниже"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        nudgeLayerZ(el, -1);
+                      }}
+                    >
+                      ↓
+                    </button>
+                  </div>
+                )}
+              </For>
+            </Show>
+          </div>
+        </div>
+      </Show>
       <div class="board-ui board-toolbar">
         <div class="board-history">
           <For each={[{ cmd: "undo", label: "Отменить", icon: "↶" }, { cmd: "redo", label: "Повторить", icon: "↷" }] as const}>
@@ -1553,6 +2002,75 @@ export function BoardScreen(props: { name: string; focus?: string }) {
           <button class="text-button" title={`Вниз (${shortcut("[")})`} onClick={() => setZ(false)}>
             Вниз
           </button>
+          <span class="sep" />
+          <button class="text-button" classList={{ active: allLocked() }} title="Заблокировать / разблокировать (чтобы не сдвигать реф при рисовании)" onClick={() => toggleLocked()}>
+            {allLocked() ? "🔓" : "🔒"}
+          </button>
+          <button class="text-button" title="Приблизить выделенное на весь экран (повторно — вернуть камеру)" onClick={() => focusSelection()}>
+            Фокус
+          </button>
+          <label class="board-opacity" title="Прозрачность">
+            <input
+              type="range"
+              min="0.1"
+              max="1"
+              step="0.05"
+              value={selectedEls()[0]?.opacity ?? 1}
+              onInput={(ev) => setOpacity(Number(ev.currentTarget.value))}
+            />
+          </label>
+          <Show when={selectedImages().length > 0}>
+            <span class="sep" />
+            <button class="text-button" title="Отразить по горизонтали" onClick={() => toggleFlip("x")}>
+              ⇄
+            </button>
+            <button class="text-button" title="Отразить по вертикали" onClick={() => toggleFlip("y")}>
+              ⇅
+            </button>
+            <button class="text-button" classList={{ active: selectedImages().every((e) => !!e.grayscale) }} title="Чёрно-белый" onClick={() => toggleGrayscale()}>
+              Ч/Б
+            </button>
+            <Show when={selectedImages().length === 1}>
+              <button class="text-button" classList={{ active: cropOpen() }} title="Недеструктивная обрезка (Crop)" onClick={() => setCropOpen((v) => !v)}>
+                Crop
+              </button>
+              <button class="text-button" title="Залочить реф и положить прозрачный слой-кальку поверх" onClick={() => void addOverlayOnSelected()}>
+                + Калька поверх
+              </button>
+            </Show>
+          </Show>
+          <Show when={selectedGrid()}>
+            {(g) => (
+              <>
+                <span class="sep" />
+                <button class="text-button" onClick={() => void put([{ ...g(), cols: 2, rows: 2, centerCross: true }])}>2×2</button>
+                <button class="text-button" onClick={() => void put([{ ...g(), cols: 3, rows: 3 }])}>3×3</button>
+                <button class="text-button" onClick={() => void put([{ ...g(), cols: 4, rows: 4 }])}>4×4</button>
+                <button class="text-button" title="Пропорции 8 голов" onClick={() => void put([{ ...g(), cols: 1, rows: 8 }])}>1×8</button>
+                <button class="text-button" classList={{ active: !!g().centerCross }} title="Оси симметрии" onClick={() => void put([{ ...g(), centerCross: !g().centerCross || undefined }])}>Оси</button>
+                <button class="text-button" classList={{ active: !!g().diagonals }} title="Диагонали" onClick={() => void put([{ ...g(), diagonals: !g().diagonals || undefined }])}>Диаг.</button>
+              </>
+            )}
+          </Show>
+          <Show when={selectedBoxes().length >= 2}>
+            <span class="sep" />
+            <button class="text-button" title="Упаковать выделенные референсы сеткой без наложений" onClick={() => packSelection()}>
+              Упаковать
+            </button>
+            <button class="text-button" title="Привести к одной высоте в ряд" onClick={() => sameHeightSelection()}>
+              Одна высота
+            </button>
+          </Show>
+          <Show when={selectedBoxes().some((e) => e.type !== "frame" && e.type !== "overlay") || inkSel().size > 0}>
+            <button class="text-button" title="Сгруппировать выделенные элементы и штрихи в перетаскиваемую кальку" onClick={() => void groupIntoOverlay()}>
+              В кальку
+            </button>
+          </Show>
+          </Show>
+          <Show when={selected().size === 0 && inkSel().size > 0}>
+            <button class="text-button" title="Сгруппировать штрихи в перетаскиваемую кальку" onClick={() => void groupIntoOverlay()}>
+              В кальку
+            </button>
           </Show>
           <button class="text-button danger" title="Удалить (Delete)" onClick={() => void removeSelection()}>
             Удалить
@@ -1592,6 +2110,26 @@ export function BoardScreen(props: { name: string; focus?: string }) {
               </>
             )}
           </Show>
+        </div>
+      </Show>
+      <Show when={cropOpen() && selectionBox() && isImageElement(selectionBox()!)}>
+        <div class="board-ui board-cropbar" onPointerDown={(e) => e.stopPropagation()}>
+          {(["Слева", "Сверху", "Справа", "Снизу"] as const).map((label, idx) => (
+            <label class="board-crop-field">
+              <span>{label}</span>
+              <input
+                type="range"
+                min="0"
+                max="0.45"
+                step="0.01"
+                value={selectionBox()!.crop?.[idx] ?? 0}
+                onInput={(ev) => setCropEdge(idx as 0 | 1 | 2 | 3, Number(ev.currentTarget.value))}
+              />
+            </label>
+          ))}
+          <button class="text-button" onClick={() => void put([{ ...selectionBox()!, crop: undefined }])}>
+            Сброс
+          </button>
         </div>
       </Show>
       <div class="board-ui board-zoom">

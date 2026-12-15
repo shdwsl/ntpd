@@ -32,8 +32,14 @@ pub mod kind {
     pub const LINE: &str = "line";
     /// A titled area; elements inside move with it.
     pub const FRAME: &str = "frame";
+    /// A transparent tracing layer; elements and ink strokes inside move and scale with it.
+    pub const OVERLAY: &str = "overlay";
+    /// A proportion/composition grid for 3D blocking and reference comparison.
+    pub const GRID: &str = "grid";
 
-    pub const ALL: [&str; 9] = [CARD, REF, QUERY, SHAPE, TEXT, STICKY, ARROW, LINE, FRAME];
+    pub const ALL: [&str; 11] = [
+        CARD, REF, QUERY, SHAPE, TEXT, STICKY, ARROW, LINE, FRAME, OVERLAY, GRID,
+    ];
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

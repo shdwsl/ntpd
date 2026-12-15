@@ -531,6 +531,16 @@ async fn save_clipboard_images(app: AppHandle, state: State<'_, App>) -> Res<Vec
 }
 
 #[tauri::command]
+async fn unused_assets(state: State<'_, App>) -> Res<Vec<ntpd_api::UnusedAsset>> {
+    state.with(|c| c.unused_assets())
+}
+
+#[tauri::command]
+async fn delete_assets(state: State<'_, App>, paths: Vec<String>) -> Res<usize> {
+    state.with(|c| c.delete_assets(&paths))
+}
+
+#[tauri::command]
 async fn undo(state: State<'_, App>) -> Res<Outcome> {
     state.with(|c| c.undo())
 }
@@ -723,6 +733,8 @@ pub fn run() {
             save_asset,
             save_asset_from_path,
             save_clipboard_images,
+            unused_assets,
+            delete_assets,
             backlinks,
             schema,
             query,

@@ -1031,9 +1031,10 @@ impl Core {
     // --- changes ---
 
     /// A file for the graph's `assets/` (a pasted image), named by the time with `ext` as
-    /// given if it is a plain extension. Returns its path from the graph root, as Markdown
-    /// links it: `assets/image-20261108-153012.png`.
+    /// given if it is a plain extension. Deduplicates identical bytes against existing files
+    /// in `assets/` via SHA-256. Returns its path from the graph root: `assets/image-....png`.
     pub fn save_asset(&self, ext: &str, data: &[u8]) -> Result<String> {
+        use sha2::Digest;
         let ext = if !ext.is_empty()
             && ext.len() <= 8
             && ext.bytes().all(|b| b.is_ascii_alphanumeric())
@@ -1044,6 +1045,35 @@ impl Core {
         };
         let dir = self.root().join("assets");
         std::fs::create_dir_all(&dir)?;
+
+        // Deduplicate: check existing files with the same byte length via SHA-256.
+        let target_len = data.len() as u64;
+        let target_hash = sha2::Sha256::digest(data);
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            let mut candidates: Vec<(String, PathBuf)> = entries
+                .flatten()
+                .filter_map(|e| {
+                    let meta = e.metadata().ok()?;
+                    if !meta.is_file() || meta.len() != target_len {
+                        return None;
+                    }
+                    let name = e.file_name().to_str()?.to_owned();
+                    if name.starts_with('.') {
+                        return None;
+                    }
+                    Some((name, e.path()))
+                })
+                .collect();
+            candidates.sort_by(|a, b| a.0.cmp(&b.0));
+            for (name, path) in candidates {
+                if let Ok(existing) = std::fs::read(&path) {
+                    if sha2::Sha256::digest(&existing) == target_hash {
+                        return Ok(format!("assets/{name}"));
+                    }
+                }
+            }
+        }
+
         let stem = format!("image-{}", jiff::Zoned::now().strftime("%Y%m%d-%H%M%S"));
         for n in 1.. {
             let name = match n {
@@ -1065,6 +1095,96 @@ impl Core {
             }
         }
         unreachable!()
+    }
+
+    /// Files in `assets/` that are not referenced by any page, property, or board.
+    pub fn unused_assets(&self) -> Result<Vec<UnusedAsset>> {
+        let dir = self.root().join("assets");
+        if !dir.is_dir() {
+            return Ok(Vec::new());
+        }
+        let mut referenced = std::collections::HashSet::new();
+        for (pk, page) in self.graph.pages() {
+            if let Some(fm) = &page.frontmatter {
+                match fm {
+                    ntpd_model::Frontmatter::Map(m) => {
+                        if let Ok(s) = serde_yaml_ng::to_string(m) {
+                            collect_asset_refs(&s, &mut referenced);
+                        }
+                    }
+                    ntpd_model::Frontmatter::Raw(s) => collect_asset_refs(s, &mut referenced),
+                }
+            }
+            if let Ok(blocks) = self.graph.blocks_in_order(pk) {
+                for bk in blocks {
+                    if let Some(b) = self.graph.block(bk) {
+                        collect_asset_refs(&b.content, &mut referenced);
+                        for (_, v) in &b.properties {
+                            collect_asset_refs(v, &mut referenced);
+                        }
+                    }
+                }
+            }
+        }
+        for (_, board) in self.graph.boards() {
+            for el in board.elements.values() {
+                collect_asset_refs(&el.text, &mut referenced);
+                for (_, v) in &el.props {
+                    collect_asset_refs(v, &mut referenced);
+                }
+                for v in el.extra.values() {
+                    collect_json_asset_refs(v, &mut referenced);
+                }
+            }
+        }
+
+        let mut unused = Vec::new();
+        for entry in std::fs::read_dir(&dir)? {
+            let entry = entry?;
+            let meta = entry.metadata()?;
+            if !meta.is_file() {
+                continue;
+            }
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if name.starts_with('.') {
+                continue;
+            }
+            if !referenced.contains(&name) {
+                unused.push(UnusedAsset {
+                    path: format!("assets/{name}"),
+                    bytes: meta.len(),
+                });
+            }
+        }
+        unused.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(unused)
+    }
+
+    /// Deletes the given `assets/<name>` files from the graph's `assets/` folder.
+    pub fn delete_assets(&self, paths: &[String]) -> Result<usize> {
+        let dir = self.root().join("assets");
+        let mut deleted = 0;
+        for raw in paths {
+            let Some(name) = raw.strip_prefix("assets/") else {
+                continue;
+            };
+            if name.is_empty()
+                || name.starts_with('.')
+                || name.contains('/')
+                || name.contains('\\')
+                || name.contains("..")
+            {
+                continue;
+            }
+            let p = dir.join(name);
+            if p.is_file() {
+                std::fs::remove_file(&p)?;
+                deleted += 1;
+            }
+        }
+        Ok(deleted)
     }
 
     pub fn run(&mut self, cmd: EditCmd) -> Result<Outcome> {
@@ -1611,4 +1731,60 @@ pub(crate) fn utf16_to_byte(s: &str, units: usize) -> usize {
 
 pub(crate) fn byte_to_utf16(s: &str, byte: usize) -> usize {
     s[..byte.min(s.len())].encode_utf16().count()
+}
+
+/// An image/file in `assets/` that no page or board references.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnusedAsset {
+    pub path: String,
+    pub bytes: u64,
+}
+
+/// Scans `text` for `assets/<filename>` references and inserts decoded filenames into `out`.
+fn collect_asset_refs(text: &str, out: &mut std::collections::HashSet<String>) {
+    let mut rest = text;
+    while let Some(pos) = rest.find("assets/") {
+        rest = &rest[pos + "assets/".len()..];
+        let end = rest
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, ')' | ']' | '"' | '\'' | '<' | '>' | '#' | '?' | '\\' | '/')
+            })
+            .unwrap_or(rest.len());
+        let raw = &rest[..end];
+        if !raw.is_empty() {
+            out.insert(raw.to_owned());
+            if raw.contains('%') {
+                let bytes = raw.as_bytes();
+                let mut decoded = Vec::with_capacity(bytes.len());
+                let mut i = 0;
+                while i < bytes.len() {
+                    if bytes[i] == b'%' && i + 2 < bytes.len() {
+                        if let (Some(h), Some(l)) = (
+                            (bytes[i + 1] as char).to_digit(16),
+                            (bytes[i + 2] as char).to_digit(16),
+                        ) {
+                            decoded.push(((h << 4) | l) as u8);
+                            i += 3;
+                            continue;
+                        }
+                    }
+                    decoded.push(bytes[i]);
+                    i += 1;
+                }
+                if let Ok(s) = String::from_utf8(decoded) {
+                    out.insert(s);
+                }
+            }
+        }
+        rest = &rest[end..];
+    }
+}
+
+fn collect_json_asset_refs(v: &serde_json::Value, out: &mut std::collections::HashSet<String>) {
+    match v {
+        serde_json::Value::String(s) => collect_asset_refs(s, out),
+        serde_json::Value::Array(arr) => arr.iter().for_each(|x| collect_json_asset_refs(x, out)),
+        serde_json::Value::Object(map) => map.values().for_each(|x| collect_json_asset_refs(x, out)),
+        _ => {}
+    }
 }

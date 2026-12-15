@@ -220,4 +220,17 @@ export const TOOL_ICONS: Record<string, () => any> = {
       <path d="M5 17c0 1.42 .316 2.805 1 4" />
     </Svg>
   ),
+  overlay: () => (
+    <Svg>
+      <path d="M12 4l-8 4l8 4l8 -4l-8 -4" />
+      <path d="M4 12l8 4l8 -4" />
+      <path d="M4 16l8 4l8 -4" />
+    </Svg>
+  ),
+  grid: () => (
+    <Svg>
+      <path d="M4 4h16v16h-16z" />
+      <path d="M9.33 4v16M14.67 4v16M4 9.33h16M4 14.67h16" />
+    </Svg>
+  ),
 };

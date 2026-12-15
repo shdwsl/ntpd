@@ -101,6 +101,12 @@ enum Cmd {
     Sync,
     /// Print problems in the graph's files; fails if there are any
     Check,
+    /// Remove files in `assets/` not referenced by any page or board
+    Gc {
+        /// List unused assets without deleting them
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Import another app's notes into the graph (created if missing); existing pages are kept
     Import {
         #[arg(value_enum)]
@@ -369,6 +375,46 @@ fn run(cli: Cli) -> Res<ExitCode> {
             warnings.iter().for_each(|w| say(warning(w)));
             if !warnings.is_empty() {
                 return Ok(ExitCode::FAILURE);
+            }
+        }
+        Cmd::Gc { dry_run } => {
+            let unused = core.unused_assets().map_err(|e| e.to_string())?;
+            let total_bytes: u64 = unused.iter().map(|u| u.bytes).sum();
+            let deleted = if dry_run || unused.is_empty() {
+                0
+            } else {
+                let paths: Vec<String> = unused.iter().map(|u| u.path.clone()).collect();
+                core.delete_assets(&paths).map_err(|e| e.to_string())?
+            };
+            if cli.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "dry_run": dry_run,
+                        "deleted": deleted,
+                        "total_bytes": total_bytes,
+                        "assets": unused,
+                    }))
+                    .map_err(|e| e.to_string())?
+                );
+            } else {
+                for a in &unused {
+                    println!("{}\t{}", a.path, a.bytes);
+                }
+                if unused.is_empty() {
+                    say("no unused assets");
+                } else if dry_run {
+                    say(format!(
+                        "{} unused asset(s) ({:.1} KiB) — dry run, nothing deleted",
+                        unused.len(),
+                        total_bytes as f64 / 1024.0
+                    ));
+                } else {
+                    say(format!(
+                        "deleted {deleted} unused asset(s) ({:.1} KiB)",
+                        total_bytes as f64 / 1024.0
+                    ));
+                }
             }
         }
         Cmd::Repl => repl::run(core, &dir),

@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, type GraphInfo, type SyncEvent } from "./api";
-import { GitScreen } from "./Git";
+import { describeSync, GitScreen } from "./Git";
 import { EditorBar } from "./EditorBar";
 import { Gestures, openGestures } from "./Gestures";
 import { ContextMenu, menuOpen } from "./Menu";
@@ -40,12 +40,14 @@ import {
   setSyncing,
   syncError,
   syncing,
+  syncNow,
   leftOpen,
   loadRecent,
   loadSideItems,
   navigate,
   openPage,
   recent,
+  refMode,
   refresh,
   rightOpen,
   route,
@@ -57,7 +59,9 @@ import {
   setGraphRoot,
   setLeftOpen,
   setEditing,
+  setRefMode,
   setRightOpen,
+  toggleAlwaysOnTop,
 } from "./state";
 
 /** The panels' slide on a phone (styles.css). */
@@ -325,12 +329,23 @@ export default function App() {
   const syncTitle = () =>
     ({
       running: "Синхронизация…",
-      error: `Ошибка синхронизации: ${syncError()?.startsWith("auth:") ? "нужен доступ" : syncError()}`,
+      error: `Ошибка синхронизации: ${syncError()?.startsWith("auth:") ? "нужен доступ (нажмите, чтобы открыть настройки)" : syncError()}`,
       off: "Граф не в git",
-      conflict: "Есть конфликты слияния",
-      pending: "Есть незакоммиченные или неотправленные изменения",
-      ok: "Всё синхронизировано",
+      conflict: "Есть конфликты слияния — нажмите, чтобы разрешить",
+      pending: "Есть незакоммиченные или неотправленные изменения — нажмите, чтобы синхронизировать",
+      ok: "Всё синхронизировано — нажмите, чтобы синхронизировать сейчас",
     })[syncState()];
+
+  const triggerHeaderSync = async () => {
+    const st = syncState();
+    if (st === "running") return;
+    if (st === "conflict" || st === "error") {
+      navigate({ kind: "git" });
+      return;
+    }
+    const report = await syncNow();
+    if (report) setNotice(`Синхронизация: ${describeSync(report)}`, 2500);
+  };
 
   /** Where keys go, the most specific first (commands.ts). A block being edited runs its own
    * `editing` keys (Block.tsx); the board adds `board` and `ink`; otherwise it's block-level normal mode. */
@@ -349,7 +364,27 @@ export default function App() {
           { id: "nav.forward", title: "Вперёд", run: forward },
           { id: "keymap.reload", title: "Перечитать раскладку клавиш", run: () => void loadKeymap() },
           { id: "graph.save", title: "Сохранить (и синхронизировать, если она автоматическая)", enabled: () => !!graph(), run: () => void saveNow() },
+          {
+            id: "assets.prune",
+            title: "Очистить неиспользуемые файлы в assets/",
+            enabled: () => !!graph(),
+            run: async () => {
+              try {
+                const unused = await api.unusedAssets();
+                if (!unused.length) return setNotice("Неиспользуемых файлов в assets/ нет", 2500);
+                const bytes = unused.reduce((a, x) => a + x.bytes, 0);
+                const size = bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} КБ` : `${(bytes / (1024 * 1024)).toFixed(2)} МБ`;
+                const n = await api.deleteAssets(unused.map((x) => x.path));
+                setNotice(`Удалено неиспользуемых файлов: ${n} (${size})`, 3000);
+                void loadGitStatus();
+              } catch (e) {
+                setError(`Не удалось очистить assets/: ${e}`);
+              }
+            },
+          },
           { id: "plugins.manage", title: "Плагины графа…", enabled: () => !!graph(), run: () => setManaging(true) },
+          { id: "window.always_on_top", title: "Закрепить окно поверх всех (Always on Top)", run: () => void toggleAlwaysOnTop() },
+          { id: "window.ref_mode", title: "Режим референсов (скрыть панели)", run: () => setRefMode((v) => !v) },
         ] satisfies Omit<Command, "context">[]
       ).map((c) => ({ ...c, context: "global" as const })),
     ),
@@ -433,7 +468,7 @@ export default function App() {
       }
     >
       {(g) => (
-        <div class="app" classList={{ "sidebar-closed": !leftOpen(), "right-open": rightOpen() }}>
+        <div class="app" classList={{ "sidebar-closed": !leftOpen() || refMode(), "right-open": rightOpen() && !refMode(), "ref-mode": refMode() }}>
           <div class="drawer-backdrop" onClick={() => (setLeftOpen(false), setRightOpen(false))} />
           <nav class="sidebar">
             <div class="graph-name" title={`${g().root}\nДругие графы`} onClick={() => setGraphMenu(!graphMenu())}>
@@ -505,7 +540,12 @@ export default function App() {
               </button>
               <span class="spacer" />
               <Show when={syncState() !== "off"}>
-                <button class={`icon-button sync-indicator sync-${syncState()}`} title={syncTitle()} onClick={() => navigate({ kind: "git" })}>
+                <button
+                  class={`icon-button sync-indicator sync-${syncState()}`}
+                  title={syncTitle()}
+                  disabled={syncing()}
+                  onClick={() => void triggerHeaderSync()}
+                >
                   <IconSync />
                 </button>
               </Show>
