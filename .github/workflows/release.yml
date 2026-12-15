@@ -1,0 +1,185 @@
+name: Release
+
+# Free-tier friendly:
+# - Never runs on ordinary pushes to `main` (especially important because macOS runners cost 10x).
+# - Runs automatically only on version tags (`v*`) or manually via `workflow_dispatch` with per-target toggles.
+# - Zero Actions artifact storage: binaries are uploaded directly to GitHub Releases.
+# - Rust + npm caches and single-invocation Cargo builds keep runner minutes minimal.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      build_bot:
+        description: "Build ntpd-bot (Debian 13)"
+        type: boolean
+        default: true
+      build_macos:
+        description: "Build ntpd.app + CLI (macOS Apple Silicon, 10x minutes)"
+        type: boolean
+        default: true
+      release_tag:
+        description: "Tag to attach release assets to (optional; defaults to latest tag if empty)"
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-bot:
+    name: ntpd-bot (Debian 13)
+    if: github.event_name == 'push' || inputs.build_bot
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: rust:1-trixie
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install Debian 13 build dependencies
+        run: |
+          set -euo pipefail
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            pkg-config \
+            libssl-dev \
+            libdbus-1-dev \
+            zlib1g-dev \
+            cmake \
+            curl \
+            jq \
+            ca-certificates \
+            gh
+          rm -rf /var/lib/apt/lists/*
+
+      - name: Cache Cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: bot-debian13
+          cache-on-failure: false
+
+      - name: Test ntpd-bot
+        run: cargo test --locked -p ntpd-bot
+
+      - name: Build release binary
+        run: |
+          set -euo pipefail
+          cargo build --locked -p ntpd-bot --release
+          strip target/release/ntpd-bot
+
+          ARCH=$(dpkg --print-architecture)
+          mkdir -p dist
+          BIN="dist/ntpd-bot-debian13-${ARCH}"
+          cp target/release/ntpd-bot "$BIN"
+          chmod +x "$BIN"
+          (cd dist && sha256sum "ntpd-bot-debian13-${ARCH}" > "ntpd-bot-debian13-${ARCH}.sha256")
+
+          ls -lh dist/
+          ldd "$BIN"
+          "$BIN" --version
+
+      - name: Upload to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          elif [[ -n "${{ inputs.release_tag }}" ]]; then
+            TAG="${{ inputs.release_tag }}"
+          else
+            echo "No release tag specified; skipping release upload."
+            exit 0
+          fi
+
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --generate-notes || true
+          gh release upload "$TAG" dist/* --clobber
+
+  build-macos:
+    name: ntpd (macOS arm64)
+    if: github.event_name == 'push' || inputs.build_macos
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: apps/app/package-lock.json
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: app-macos-arm64
+          cache-on-failure: false
+
+      - name: Install frontend dependencies
+        working-directory: apps/app
+        run: npm ci --no-audit --no-fund
+
+      - name: Build ntpd.app and ntpd CLI
+        working-directory: apps/app
+        run: npx tauri build --bundles app -- --locked -p ntpd-app --bin ntpd-app -p ntpd-cli --bin ntpd
+
+      - name: Package macOS archive
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          elif [[ -n "${{ inputs.release_tag }}" ]]; then
+            TAG="${{ inputs.release_tag }}"
+          else
+            TAG="$(git describe --tags --always)"
+          fi
+
+          STAGE="dist/stage"
+          mkdir -p "$STAGE/completions"
+          cp -R target/release/bundle/macos/ntpd.app "$STAGE/"
+          codesign --force --deep --sign - "$STAGE/ntpd.app"
+          cp target/release/ntpd "$STAGE/"
+          target/release/ntpd completions bash >"$STAGE/completions/ntpd"
+          target/release/ntpd completions zsh >"$STAGE/completions/_ntpd"
+          target/release/ntpd completions fish >"$STAGE/completions/ntpd.fish"
+
+          ARCHIVE="ntpd-${TAG}-macos-arm64.tar.gz"
+          tar -czf "dist/${ARCHIVE}" -C "$STAGE" .
+          rm -rf "$STAGE"
+          (cd dist && shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256")
+          ls -lh dist/
+
+      - name: Upload to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          elif [[ -n "${{ inputs.release_tag }}" ]]; then
+            TAG="${{ inputs.release_tag }}"
+          else
+            echo "No release tag specified; skipping release upload."
+            exit 0
+          fi
+
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --generate-notes || true
+          gh release upload "$TAG" dist/* --clobber
