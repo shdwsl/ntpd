@@ -69,6 +69,10 @@ pub enum Op {
     DeleteBoard {
         board: BoardKey,
     },
+    RenameBoard {
+        board: BoardKey,
+        name: String,
+    },
     /// Adds the element or replaces the one with its id.
     PutElement {
         board: BoardKey,
@@ -123,6 +127,7 @@ impl Graph {
         match op {
             Op::CreateBoard { .. }
             | Op::DeleteBoard { .. }
+            | Op::RenameBoard { .. }
             | Op::PutElement { .. }
             | Op::RemoveElement { .. } => self.apply_board(op),
             Op::AddStrokes { .. } | Op::RemoveStrokes { .. } => self.apply_ink(op),

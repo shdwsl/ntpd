@@ -324,6 +324,7 @@ export type EditCmd =
   | { cmd: "resolve_conflict"; block: BlockKey }
   | { cmd: "create_board"; name: string }
   | { cmd: "delete_board"; name: string }
+  | { cmd: "rename_board"; from: string; to: string }
   | { cmd: "add_elements"; board: string; elements: BoardElement[] }
   | { cmd: "put_elements"; board: string; elements: BoardElement[]; typing?: boolean }
   | { cmd: "remove_elements"; board: string; ids: string[] }

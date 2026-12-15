@@ -243,12 +243,22 @@ export function BoardScreen(props: { name: string; focus?: string }) {
   const [boardGrayscale, setBoardGrayscale] = createSignal(false);
   const [layersOpen, setLayersOpen] = createSignal(false);
   const [cropOpen, setCropOpen] = createSignal(false);
+  const [renaming, setRenaming] = createSignal<string | null>(null);
   let prevFocusCam: Camera | null = null;
   let space = false;
   createEffect(() => {
     selected();
     setCropOpen(false);
   });
+  createEffect(on(() => props.name, () => setRenaming(null)));
+
+  async function commitRename() {
+    const next = renaming()?.trim();
+    setRenaming(null);
+    if (!next || next === props.name) return;
+    const out = await exec({ cmd: "rename_board", from: props.name, to: next });
+    if (out) navigate({ kind: "board", name: out.boards[0] ?? next });
+  }
 
   // --- ink state ---
   const strokes = createMemo(() => view.latest?.strokes ?? []);
@@ -1539,6 +1549,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       bc("board.overlay-over", "Добавить кальку поверх референса", () => void addOverlayOnSelected(), { enabled: () => !!selectionBox() }),
       bc("board.group-overlay", "Сгруппировать в слой-кальку", () => void groupIntoOverlay(), { enabled: () => selectedBoxes().length > 0 || inkSel().size > 0 }),
       bc("board.layers", "Панель слоёв", () => setLayersOpen((v) => !v)),
+      bc("board.rename", "Переименовать доску", () => setRenaming(props.name)),
       bc("board.delete", "Удалить выделенное", () => void removeSelection(), { enabled: () => hasSel() || inkSel().size > 0 }),
       bc("board.deselect", "Снять выделение", () => (setSelected(new Set<string>()), setInkSel(new Set<string>()), setTool("select")), { hidden: true }),
       bc("board.edit", "Редактировать текст", () => setEditingId([...selected()][0]), {
@@ -1758,8 +1769,29 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       </div>
       <canvas ref={wet} class="board-wet" />
 
-      <div class="board-ui board-title">
-        <a onClick={() => navigate({ kind: "boards" })}>Доски</a> / {props.name}
+      <div class="board-ui board-title" onPointerDown={(e) => e.stopPropagation()}>
+        <a onClick={() => navigate({ kind: "boards" })}>Доски</a> /{" "}
+        <Show
+          when={renaming() !== null}
+          fallback={
+            <span class="board-title-name" title="Нажмите, чтобы переименовать доску" onClick={() => setRenaming(props.name)}>
+              {props.name}
+            </span>
+          }
+        >
+          <input
+            class="board-save-name"
+            value={renaming()!}
+            ref={(el) => queueMicrotask(() => (el.focus(), el.select()))}
+            onInput={(ev) => setRenaming(ev.currentTarget.value)}
+            onBlur={() => void commitRename()}
+            onKeyDown={(ev) => {
+              ev.stopPropagation();
+              if (ev.key === "Enter") void commitRename();
+              if (ev.key === "Escape") setRenaming(null);
+            }}
+          />
+        </Show>
       </div>
       <div class="board-ui board-refbar">
         <Show when={isTauri()}>
@@ -2233,10 +2265,20 @@ export function BoardList() {
   };
   // Two clicks instead of confirm(): WKWebView shows no JS dialogs unless the app draws them.
   const [deleting, setDeleting] = createSignal<string | null>(null);
+  const [renaming, setRenaming] = createSignal<{ from: string; value: string } | null>(null);
   const del = async (name: string) => {
     if (deleting() !== name) return setDeleting(name);
     setDeleting(null);
     await exec({ cmd: "delete_board", name });
+    refresh();
+  };
+  const commitListRename = async () => {
+    const r = renaming();
+    setRenaming(null);
+    if (!r) return;
+    const to = r.value.trim();
+    if (!to || to === r.from) return;
+    await exec({ cmd: "rename_board", from: r.from, to });
     refresh();
   };
   return (
@@ -2253,8 +2295,39 @@ export function BoardList() {
         <For each={shown()}>
           {(b) => (
             <li class="board-row" data-board={b.name}>
-              <button class="board-open" onClick={() => navigate({ kind: "board", name: b.name })}>{b.name}</button>
+              <Show
+                when={renaming()?.from === b.name}
+                fallback={
+                  <button class="board-open" onClick={() => navigate({ kind: "board", name: b.name })}>
+                    {b.name}
+                  </button>
+                }
+              >
+                <input
+                  class="board-save-name"
+                  value={renaming()!.value}
+                  ref={(el) => queueMicrotask(() => (el.focus(), el.select()))}
+                  onInput={(ev) => setRenaming({ from: b.name, value: ev.currentTarget.value })}
+                  onBlur={() => void commitListRename()}
+                  onKeyDown={(ev) => {
+                    ev.stopPropagation();
+                    if (ev.key === "Enter") void commitListRename();
+                    if (ev.key === "Escape") setRenaming(null);
+                  }}
+                />
+              </Show>
               <span class="muted board-count">Элементов: {b.elements}</span>
+              <button
+                class="text-button"
+                aria-label={`Переименовать доску ${b.name}`}
+                title="Переименовать доску"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setRenaming({ from: b.name, value: b.name });
+                }}
+              >
+                ✎
+              </button>
               <button class="text-button danger board-delete" aria-label={`Удалить доску ${b.name}`} title={`Удалить доску (отменить — ${shortcut("Z")})`} onClick={(e) => { e.stopPropagation(); void del(b.name); }}>
                 {deleting() === b.name ? "Удалить?" : "×"}
               </button>

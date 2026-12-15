@@ -107,6 +107,50 @@ pub(crate) fn create(g: &Graph, name: &str) -> Result<(edit::Edit, String)> {
     ))
 }
 
+/// Renames a board and rewrites `[[board:<from>]]` links across all pages in the same undo step.
+pub(crate) fn rename(g: &Graph, board: BoardKey, to: &str) -> Result<(edit::Edit, String)> {
+    let clean =
+        ntpd_model::board::board_name(to).ok_or_else(|| Error::NoBoard(to.to_owned()))?;
+    let from = g
+        .board(board)
+        .ok_or_else(|| Error::NoBoard(to.to_owned()))?
+        .name
+        .clone();
+    let mut ops = vec![Op::RenameBoard {
+        board,
+        name: clean.clone(),
+    }];
+    let needle = format!("[[board:{}]]", from.to_lowercase());
+    let replacement = format!("[[board:{clean}]]");
+    for (pk, _) in g.pages() {
+        if let Ok(blocks) = g.blocks_in_order(pk) {
+            for bk in blocks {
+                if let Some(b) = g.block(bk) {
+                    if b.content.to_lowercase().contains(&needle) {
+                        let mut out = String::with_capacity(b.content.len());
+                        let lower = b.content.to_lowercase();
+                        let mut rest = 0;
+                        while let Some(pos) = lower[rest..].find(&needle) {
+                            let start = rest + pos;
+                            out.push_str(&b.content[rest..start]);
+                            out.push_str(&replacement);
+                            rest = start + needle.len();
+                        }
+                        out.push_str(&b.content[rest..]);
+                        if out != b.content {
+                            ops.push(Op::SetContent {
+                                block: bk,
+                                content: out,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok((edit::Edit { ops, focus: None }, clean))
+}
+
 /// New elements. Ids that are empty, invalid or taken get fresh ones, and arrows among the
 /// added elements follow (so a pasted group keeps its connections). A ref may name its block
 /// by key (`block_key`, e.g. dragged out of a query card): the block gets a short id in the

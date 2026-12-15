@@ -200,6 +200,10 @@ pub enum EditCmd {
     DeleteBoard {
         name: String,
     },
+    RenameBoard {
+        from: String,
+        to: String,
+    },
     /// New elements; their ids (fresh where needed) are in [`Outcome::elements`].
     AddElements {
         board: String,
@@ -1411,6 +1415,10 @@ impl Core {
                 }],
                 focus: None,
             },
+            EditCmd::RenameBoard { from, to } => {
+                let board = self.board_key(&from)?;
+                board::rename(g, board, &to)?.0
+            }
             EditCmd::AddElements { board, elements } => {
                 let (e, ids) = board::add(g, self.board_key(&board)?, elements)?;
                 element_ids = ids;

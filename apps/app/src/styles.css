@@ -2462,6 +2462,12 @@ main.board-pane {
   vector-effect: non-scaling-stroke;
 }
 /* Top-right PureRef & Layers bar */
+.board-title-name {
+  cursor: pointer;
+}
+.board-title-name:hover {
+  text-decoration: underline;
+}
 .board-refbar {
   position: absolute;
   top: 12px;

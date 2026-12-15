@@ -136,6 +136,36 @@ impl Graph {
                 })
             }
 
+            Op::RenameBoard { board, name } => {
+                let name = board_name(&name).ok_or_else(|| Error::BadName(name.clone()))?;
+                let b = self.boards.get(&board).ok_or(Error::NoBoard(board))?;
+                if self
+                    .board_names
+                    .get(&name_key(&name))
+                    .is_some_and(|&k| k != board)
+                {
+                    return Err(Error::NameTaken(name));
+                }
+                let old_key = name_key(&b.name);
+                let new_key = name_key(&name);
+                self.board_names.remove(&old_key);
+                self.board_names.insert(new_key.clone(), board);
+                if old_key != new_key {
+                    self.removed_boards.insert(old_key);
+                }
+                self.removed_boards.remove(&new_key);
+                let b = self.boards.get_mut(&board).expect("checked");
+                let old = std::mem::replace(&mut b.name, name);
+                if let Some(path) = b.path.take() {
+                    self.orphaned.insert(path);
+                }
+                b.file_hash = None;
+                self.orphaned.extend(std::mem::take(&mut b.ink.files));
+                b.ink = Default::default();
+                self.touch_board(board);
+                Ok(Op::RenameBoard { board, name: old })
+            }
+
             Op::PutElement { board, element } => {
                 check_element(&element)?;
                 let b = self.boards.get_mut(&board).ok_or(Error::NoBoard(board))?;
