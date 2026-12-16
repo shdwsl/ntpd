@@ -36,7 +36,7 @@ Or download `ntpd-*.pkg.tar.zst` from the Releases page and run `sudo pacman -U 
 
 **From source:**
 ```sh
-cd packaging/arch && makepkg -sif
+make arch            # or: make install (runs cd packaging/arch && makepkg -sif)
 ```
 
 ### macOS (Apple Silicon)
@@ -48,17 +48,18 @@ xattr -dr com.apple.quarantine /Applications/ntpd.app
 
 **From source (Homebrew local tap):**
 ```sh
-packaging/macos/install.sh   # installs/updates ntpd.app + ntpd CLI; remove via: brew uninstall --cask ntpd/local/ntpd
+make macos           # or: make install (installs/updates ntpd.app + ntpd CLI; remove via: brew uninstall --cask ntpd/local/ntpd)
 ```
 
 ### iPad & iPhone
 
 Requires Xcode and `rustup target add aarch64-apple-ios aarch64-apple-ios-sim && rustup component add llvm-tools`.
-Deploy directly to a connected device without downloading the Simulator runtime:
+Deploy directly to a connected device without downloading the Simulator runtime (auto-detects your Apple Team ID; installs immediately if 1 device is connected, or prompts to pick when multiple are connected):
 ```sh
-apps/app/scripts/ios-device.sh <device-id> <team-id>
+make ios             # release build + install + launch
+make ios-debug       # debug build + install + stream device logs
 ```
-*(Find IDs via `scripts/ios-devices.sh` and `scripts/apple-team-id.sh`. With a free Apple ID, re-run every 7 days when the provisioning profile expires; data in `Documents/graph` stays intact.)*
+*(Overrides: `make ios DEVICE=<udid> TEAM=<team-id>`. Find IDs via `apps/app/scripts/devices.sh` and `apps/app/scripts/apple-team-id.sh`. With a free Apple ID, re-run every 7 days when the provisioning profile expires; data in `Documents/graph` stays intact.)*
 
 ## CLI & MCP
 
@@ -81,11 +82,14 @@ ntpd completions zsh|bash|fish   # shell completions
 ## Development
 
 ```sh
+# See all shortcuts
+make
+
 # Run desktop app in dev mode
-cd apps/app && npm install && npx tauri dev
+make dev
 
 # Run Rust tests
-cargo test
+make test
 
 # Mocked WebKit / Chromium UI tests (requires `npx vite --port 1420`)
 cd apps/app && node e2e/webkit/board.mjs   # also: ink, touch, keys, phone, plugins, mermaid-viewer, ...
