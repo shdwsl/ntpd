@@ -45,6 +45,7 @@ import { tr } from "./i18n";
 import { shortcut } from "./platform";
 import { alwaysOnTop, exec, graphRoot, navigate, openInSidebar, openPage, refMode, refresh, setError, setRefMode, toggleAlwaysOnTop, version } from "./state";
 import { dark } from "./theme";
+import { isIOS } from "./viewport";
 
 const ZOOM_IN = 1.1;
 const ZOOM_OUT = 1 / ZOOM_IN;
@@ -172,7 +173,7 @@ interface Camera {
 }
 
 type Drag =
-  | { kind: "pan"; start: Pt; cam: Camera }
+  | { kind: "pan"; start: Pt; cam: Camera; touch?: boolean; startedAt?: number; moved?: boolean }
   | { kind: "move"; start: Pt; orig: BoardElement[]; strokeIds: Set<string>; moved: boolean; down: PointerEvent }
   | { kind: "resize"; start: Pt; orig: BoardElement; corner: string; children: BoardElement[]; strokeIds: Set<string> }
   | { kind: "marquee"; start: Pt; now: Pt; base: Set<string> }
@@ -183,7 +184,7 @@ type Drag =
   | { kind: "erase"; path: [number, number][]; hits: Set<string>; partial: boolean }
   | { kind: "lasso"; points: number[] }
   | { kind: "inkmove"; start: Pt; box: Box; scale: boolean; moved: boolean }
-  | { kind: "pinch"; ids: [number, number]; dist: number; mid: Pt; cam: Camera };
+  | { kind: "pinch"; ids: [number, number]; dist: number; mid: Pt; cam: Camera; startedAt?: number };
 
 /** Lasso move/scale in progress: `p' = origin + (p - origin) * scale + (dx, dy)`. */
 type InkXf = { ids: Set<string>; dx: number; dy: number; scale: number; origin: Pt };
@@ -292,6 +293,8 @@ export function BoardScreen(props: { name: string; focus?: string }) {
   const pending: { tool: InkTool; color: string; outline: number[]; id?: string; failed?: boolean; native?: number }[] = [];
   /** A pen was seen: fingers pan instead of drawing (palm rejection proper is native, on iPad). */
   let sawPen = false;
+  let pencilActive = false;
+  let lastPencilAt = 0;
   /** Fingers on the screen, for two-finger pinch. */
   const touches = new Map<number, Pt>();
   const [native, setNative] = createSignal<NativeInk | null>(null);
@@ -311,7 +314,15 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       },
     ),
   );
-  createEffect(on(tool, (t) => t !== "select" && t !== "lasso" && setInkSel(new Set<string>())));
+  createEffect(
+    on(tool, (t) => {
+      if (t !== "select" && t !== "lasso") {
+        setInkSel(new Set<string>());
+        setSelected(new Set<string>());
+        setCropOpen(false);
+      }
+    }),
+  );
 
   // --- camera ---
   const camKey = () => `board-cam:${graphRoot()}:${props.name.toLowerCase()}`;
@@ -506,12 +517,36 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     else if (g.action.startsWith("show") && !isInkTool(t)) setTool(isInkTool(prevTool) ? prevTool : "pen");
   }
 
-  onMount(async () => {
-    const n = await nativeInk();
-    if (!n) return;
-    await n.listen((id, t, pts) => void commitNative(id, t, pts), onPencil);
-    setNative(n);
-    onCleanup(() => void n.dispose());
+  onMount(() => {
+    let disposed = false;
+    let instance: NativeInk | null = null;
+    onCleanup(() => {
+      disposed = true;
+      void instance?.dispose();
+    });
+    void (async () => {
+      const n = await nativeInk();
+      if (!n) return;
+      if (disposed) return void n.dispose();
+      await n.listen(
+        (id, t, pts) => void commitNative(id, t, pts),
+        onPencil,
+        (active) => {
+          pencilActive = active;
+          lastPencilAt = performance.now();
+          if (!active) return;
+          const d = drag();
+          if (d && ((d.kind === "pan" && d.touch) || d.kind === "pinch")) {
+            if (d.startedAt && performance.now() - d.startedAt < 350) setCam(d.cam);
+            setDrag(null);
+            touches.clear();
+          }
+        },
+      );
+      if (disposed) return void n.dispose();
+      instance = n;
+      setNative(n);
+    })();
   });
   // The Pencil draws natively while a drawing tool is on (and fingers don't draw: then it's all web).
   const nativeOn = () => !!native() && isInkTool(tool()) && !fingerDraws() && !picking();
@@ -523,9 +558,19 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     const ui = [...container.querySelectorAll<HTMLElement>(".board-ui")].map((el) => el.getBoundingClientRect());
     void n.enable(true, container.getBoundingClientRect(), ui);
   };
-  createEffect(on([nativeOn, tool], () => requestAnimationFrame(syncNativeArea)));
+  const syncNativeCamera = () => {
+    const n = native();
+    if (!n) return;
+    const c = cam();
+    const r = container.getBoundingClientRect();
+    n.setCamera(c.x + r.left, c.y + r.top, c.z);
+  };
+  createEffect(on([nativeOn, tool, layersOpen, selected, cropOpen], () => requestAnimationFrame(syncNativeArea)));
   onMount(() => {
-    const ro = new ResizeObserver(() => syncNativeArea());
+    const ro = new ResizeObserver(() => {
+      syncNativeArea();
+      syncNativeCamera();
+    });
     ro.observe(container);
     onCleanup(() => ro.disconnect());
   });
@@ -539,11 +584,9 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     void n.setTool(t, color === INK ? ink0 : color, size);
   });
   createEffect(() => {
-    const n = native();
-    const c = cam();
-    if (!n) return;
-    const r = container.getBoundingClientRect();
-    n.setCamera(c.x + r.left, c.y + r.top, c.z);
+    native();
+    cam();
+    syncNativeCamera();
   });
 
   async function commitStroke(d: Extract<Drag, { kind: "ink" }>) {
@@ -735,16 +778,30 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     if (editingId()) setEditingId(null);
     const p = toWorld(e.clientX, e.clientY);
     const t = tool();
-    if (e.pointerType === "pen") sawPen = true;
+    if (e.pointerType === "pen") {
+      sawPen = true;
+      lastPencilAt = performance.now();
+    }
+    const palmGuard = (native() || sawPen) && !fingerDraws() && (isInkTool(t) || t === "eraser" || t === "lasso");
     if (e.pointerType === "touch") {
+      if (palmGuard) {
+        const contact = Math.max(e.width || 0, e.height || 0);
+        if (pencilActive || performance.now() - lastPencilAt < 400 || contact > 48) return;
+      }
       touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (touches.size === 2) return startPinch(e);
-      if (touches.size > 2) return;
+      if (touches.size > 2) {
+        if (palmGuard) {
+          const d = drag();
+          if (d && ((d.kind === "pan" && d.touch) || d.kind === "pinch")) setDrag(null);
+        }
+        return;
+      }
     }
-    const fingerPan = e.pointerType === "touch" && (native() || sawPen) && !fingerDraws() && (isInkTool(t) || t === "eraser" || t === "lasso");
+    const fingerPan = e.pointerType === "touch" && palmGuard;
     if (e.button === 1 || t === "hand" || space || fingerPan) {
       e.preventDefault();
-      start(e, { kind: "pan", start: { x: e.clientX, y: e.clientY }, cam: cam() });
+      start(e, { kind: "pan", start: { x: e.clientX, y: e.clientY }, cam: cam(), touch: e.pointerType === "touch", startedAt: performance.now(), moved: false });
       return;
     }
     if (e.button !== 0) return;
@@ -853,7 +910,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     setErasing(new Set<string>());
     const [a, b] = [...touches.entries()];
     capture(e);
-    setDrag({ kind: "pinch", ids: [a[0], b[0]], dist: Math.hypot(a[1].x - b[1].x, a[1].y - b[1].y) || 1, mid: { x: (a[1].x + b[1].x) / 2, y: (a[1].y + b[1].y) / 2 }, cam: cam() });
+    setDrag({ kind: "pinch", ids: [a[0], b[0]], dist: Math.hypot(a[1].x - b[1].x, a[1].y - b[1].y) || 1, mid: { x: (a[1].x + b[1].x) / 2, y: (a[1].y + b[1].y) / 2 }, cam: cam(), startedAt: performance.now() });
     repaint();
   }
 
@@ -935,6 +992,10 @@ export function BoardScreen(props: { name: string; focus?: string }) {
         break;
       }
       case "pan":
+        if (d.touch && !d.moved) {
+          if (Math.hypot(e.clientX - d.start.x, e.clientY - d.start.y) < 10) return;
+          d.moved = true;
+        }
         setCam({ ...d.cam, x: d.cam.x + e.clientX - d.start.x, y: d.cam.y + e.clientY - d.start.y });
         break;
       case "move": {
@@ -953,12 +1014,13 @@ export function BoardScreen(props: { name: string; focus?: string }) {
         const dy = Math.round(p.y - d.start.y);
         const keepAspect = (isImageElement(d.orig) || d.orig.type === "overlay") && !e.shiftKey && o.w > 0 && o.h > 0;
         if (keepAspect) {
-          // Anchor at the opposite corner and scale uniformly.
+          // Anchor at the opposite corner and scale uniformly along the corner diagonal.
           const ox = d.corner.includes("w") ? o.x + o.w : o.x;
           const oy = d.corner.includes("n") ? o.y + o.h : o.y;
-          const rawW = d.corner.includes("e") ? o.w + dx : o.w - dx;
-          const rawH = d.corner.includes("s") ? o.h + dy : o.h - dy;
-          const scale = Math.max(20 / Math.min(o.w, o.h), Math.abs(dx) >= Math.abs(dy) ? rawW / o.w : rawH / o.h);
+          const sx = d.corner.includes("e") ? 1 : -1;
+          const sy = d.corner.includes("s") ? 1 : -1;
+          const proj = ((p.x - ox) * sx * o.w + (p.y - oy) * sy * o.h) / (o.w * o.w + o.h * o.h);
+          const scale = Math.max(20 / Math.min(o.w, o.h), proj);
           w = Math.max(20, Math.round(o.w * scale));
           h = Math.max(20, Math.round(o.h * scale));
           x = d.corner.includes("w") ? ox - w : ox;
@@ -1089,7 +1151,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       case "create": {
         const el = newElement(d.tool, normBox(d.start, d.now));
         setTool("select");
-        await add([el], isTextual(el));
+        await add([el], isTextual(el) && el.type !== "overlay");
         break;
       }
       case "connect": {
@@ -1841,7 +1903,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
         >
           {tr("Document", "Документ")}
         </button>
-        <Show when={isTauri()}>
+        <Show when={isTauri() && !isIOS}>
           <button
             class="text-button"
             classList={{ active: alwaysOnTop() }}
@@ -1851,14 +1913,16 @@ export function BoardScreen(props: { name: string; focus?: string }) {
             📌
           </button>
         </Show>
-        <button
-          class="text-button"
-          classList={{ active: refMode() }}
-          title={tr("Reference mode: hide sidebars and header", "Режим референсов: скрыть боковые панели и шапку")}
-          onClick={() => setRefMode((v) => !v)}
-        >
-          {refMode() ? tr("Exit", "Выйти") : tr("Clean screen", "Чистый экран")}
-        </button>
+        <Show when={!isIOS}>
+          <button
+            class="text-button"
+            classList={{ active: refMode() }}
+            title={tr("Reference mode: hide sidebars and header", "Режим референсов: скрыть боковые панели и шапку")}
+            onClick={() => setRefMode((v) => !v)}
+          >
+            {refMode() ? tr("Exit", "Выйти") : tr("Clean screen", "Чистый экран")}
+          </button>
+        </Show>
         <button
           class="text-button"
           classList={{ active: boardGrayscale() }}
@@ -2035,6 +2099,25 @@ export function BoardScreen(props: { name: string; focus?: string }) {
                 />
               )}
             </For>
+            {(() => {
+              const presets = () => (tool() === "marker" ? MARKER_COLORS : PEN_COLORS);
+              const cur = () => ink()[tool() as InkTool].color;
+              const isCustom = () => !presets().includes(cur());
+              return (
+                <label
+                  class="swatch swatch-custom"
+                  classList={{ active: isCustom() }}
+                  title={tr("Custom color", "Свой цвет")}
+                  style={isCustom() ? { background: cur() } : undefined}
+                >
+                  <input
+                    type="color"
+                    value={cur()}
+                    onInput={(ev) => setInk({ ...ink(), [tool()]: { ...ink()[tool() as InkTool], color: ev.currentTarget.value } })}
+                  />
+                </label>
+              );
+            })()}
             <span class="sep" />
             <For each={SIZES[tool() as InkTool]}>
               {(size, i) => (
@@ -2061,6 +2144,13 @@ export function BoardScreen(props: { name: string; focus?: string }) {
         <div class="board-ui board-selbar">
           <Show when={inkSel().size > 0}>
             <For each={PEN_COLORS}>{(c) => <button class="swatch" title={tr(`Strokes: ${c === INK ? "ink" : c}`, `Штрихи: ${c === INK ? "чернила" : c}`)} style={{ background: c === INK ? "var(--ink)" : c }} onClick={() => void recolorInk(c)} />}</For>
+            <label class="swatch swatch-custom" title={tr("Custom stroke color", "Свой цвет штрихов")}>
+              <input
+                type="color"
+                value={ink().pen.color}
+                onChange={(ev) => void recolorInk(ev.currentTarget.value)}
+              />
+            </label>
             <Show when={selected().size > 0}>
               <span class="sep" />
             </Show>
@@ -2076,6 +2166,13 @@ export function BoardScreen(props: { name: string; focus?: string }) {
               />
             )}
           </For>
+          <label class="swatch swatch-custom" title={tr("Custom color", "Свой цвет")}>
+            <input
+              type="color"
+              value={selectedEls()[0]?.color?.startsWith("#") ? selectedEls()[0]!.color! : "#0a84ff"}
+              onChange={(ev) => void put(elements().filter((e) => selected().has(e.id)).map((e) => ({ ...e, color: ev.currentTarget.value })))}
+            />
+          </label>
           <button class="swatch none" title={tr("No color", "Без цвета")} onClick={() => void put(elements().filter((e) => selected().has(e.id)).map((e) => ({ ...e, color: undefined })))} />
           <span class="sep" />
           <button class="text-button" title={tr(`Bring to front (${shortcut("]")})`, `Наверх (${shortcut("]")})`)} onClick={() => setZ(true)}>

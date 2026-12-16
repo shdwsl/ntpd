@@ -2522,11 +2522,11 @@ main.board-pane {
 .board-title-name:hover {
   text-decoration: underline;
 }
-.board-refbar {
+.board-ui.board-refbar {
   position: absolute;
   top: 12px;
   right: 12px;
-  z-index: 20;
+  z-index: 15;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -2542,7 +2542,7 @@ main.board-pane {
   color: var(--link);
 }
 /* Floating layers panel */
-.board-layers {
+.board-ui.board-layers {
   position: absolute;
   top: 54px;
   right: 12px;
@@ -3025,6 +3025,25 @@ main.board-pane {
   border: 1px solid rgb(0 0 0 / 0.1);
   cursor: pointer;
 }
+.board-inkbar .swatch-custom,
+.board-selbar .swatch-custom {
+  position: relative;
+  display: inline-block;
+  overflow: hidden;
+  background: conic-gradient(from 0deg, #ff3b30, #ff9500, #ffcc00, #34c759, #0a84ff, #af52de, #ff2d55, #ff3b30);
+}
+.board-inkbar .swatch-custom input[type="color"],
+.board-selbar .swatch-custom input[type="color"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+}
 .board-selbar .swatch.none {
   background: linear-gradient(135deg, transparent 45%, var(--danger) 45% 55%, transparent 55%);
 }
@@ -3233,10 +3252,13 @@ main.board-pane {
   .board-toolbar {
     bottom: calc(16px + env(safe-area-inset-bottom));
   }
-  /* The toolbar is wide with finger-sized buttons; zoom is mostly a pinch here anyway. */
+  /* The toolbar is wide with finger-sized buttons; sit below the top-right refbar. */
   .board-zoom {
-    top: 12px;
+    top: 66px;
     bottom: auto;
+  }
+  .board-ui.board-layers {
+    top: 66px;
   }
   /* Below the title and zoom, which share the top row here. */
   .board-selbar {

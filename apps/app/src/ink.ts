@@ -148,13 +148,20 @@ export class NativeInk {
 
   constructor(readonly pencilOnly: boolean) {}
 
-  async listen(onStroke: (id: number, tool: InkTool, points: InkPoint[]) => void, onPencil: (g: PencilGesture) => void) {
+  async listen(
+    onStroke: (id: number, tool: InkTool, points: InkPoint[]) => void,
+    onPencil: (g: PencilGesture) => void,
+    onActivity?: (active: boolean) => void,
+  ) {
     this.listeners = await Promise.all([
+      addPluginListener<{ id: number }>("ink", "strokeBegan", () => onActivity?.(true)),
       addPluginListener<StrokeEnded>("ink", "strokeEnded", (e) => {
+        onActivity?.(false);
         const pts: InkPoint[] = [];
         for (let i = 0; i + 3 < e.points.length; i += 4) pts.push([e.points[i], e.points[i + 1], e.points[i + 2], e.points[i + 3]]);
         onStroke(e.id, e.tool, pts);
       }),
+      addPluginListener<{ id: number }>("ink", "strokeCancelled", () => onActivity?.(false)),
       addPluginListener<PencilGesture>("ink", "pencil", onPencil),
     ]);
   }

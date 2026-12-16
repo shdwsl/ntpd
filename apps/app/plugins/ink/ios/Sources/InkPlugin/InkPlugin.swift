@@ -224,6 +224,37 @@ final class PencilRecognizer: UIGestureRecognizer {
   }
 }
 
+/// Swallows direct touches that look like a resting palm (large contact radius, or while the
+/// Pencil is drawing / hovering / just lifted) so WKWebView does not pan or pinch under the hand.
+final class PalmRejectRecognizer: UIGestureRecognizer {
+  private var tracked = Set<UITouch>()
+
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    tracked.formUnion(touches)
+    state = state == .possible ? .began : .changed
+  }
+
+  override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+    guard !tracked.isEmpty else { return }
+    state = .changed
+  }
+
+  override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+    tracked.subtract(touches)
+    if tracked.isEmpty { state = .ended }
+  }
+
+  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+    tracked.subtract(touches)
+    if tracked.isEmpty { state = .cancelled }
+  }
+
+  override func reset() {
+    super.reset()
+    tracked.removeAll()
+  }
+}
+
 // MARK: - Plugin
 
 private final class ActiveStroke {
@@ -249,6 +280,7 @@ class InkPlugin: Plugin, PencilRecognizerHandler, UIGestureRecognizerDelegate,
   private weak var webview: WKWebView?
   private let overlay = InkOverlayView()
   private let recognizer = PencilRecognizer()
+  private let palmRejector = PalmRejectRecognizer()
   private var hoverRecognizer: UIHoverGestureRecognizer?
 
   private var enabled = false
@@ -262,6 +294,8 @@ class InkPlugin: Plugin, PencilRecognizerHandler, UIGestureRecognizerDelegate,
   private var hold: Timer?
   private var wet: [Int: CAShapeLayer] = [:]
   private var outline = [Double](repeating: 0, count: 16384)
+  private var lastPencilTime: CFTimeInterval = 0
+  private var pencilHovering = false
 
   override func load(webview: WKWebView) {
     onMain { self.attach(to: webview) }
@@ -286,6 +320,14 @@ class InkPlugin: Plugin, PencilRecognizerHandler, UIGestureRecognizerDelegate,
     recognizer.isEnabled = false
     webview.addGestureRecognizer(recognizer)
 
+    palmRejector.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+    palmRejector.cancelsTouchesInView = true
+    palmRejector.delaysTouchesBegan = false
+    palmRejector.delaysTouchesEnded = false
+    palmRejector.delegate = self
+    palmRejector.isEnabled = false
+    webview.addGestureRecognizer(palmRejector)
+
     let pencil = UIPencilInteraction()
     pencil.delegate = self
     webview.addInteraction(pencil)
@@ -309,9 +351,13 @@ class InkPlugin: Plugin, PencilRecognizerHandler, UIGestureRecognizerDelegate,
       self.area = args.area.flatMap(rect) ?? .infinite
       self.exclude = (args.exclude ?? []).compactMap(rect)
       self.recognizer.isEnabled = args.enabled
+      self.palmRejector.isEnabled = args.enabled
       self.hoverRecognizer?.isEnabled = args.enabled
       self.overlay.isHidden = !args.enabled
-      if !args.enabled { self.clearWet() }
+      if !args.enabled {
+        self.pencilHovering = false
+        self.clearWet()
+      }
       invoke.resolve()
     }
   }
@@ -351,12 +397,31 @@ class InkPlugin: Plugin, PencilRecognizerHandler, UIGestureRecognizerDelegate,
   // MARK: Pencil strokes
 
   func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-    guard g === recognizer else { return true }
-    let p = touch.location(in: overlay)
-    return area.contains(p) && !exclude.contains { $0.contains(p) }
+    if g === recognizer {
+      let p = touch.location(in: overlay)
+      return area.contains(p) && !exclude.contains { $0.contains(p) }
+    }
+    if g === palmRejector {
+      let p = touch.location(in: overlay)
+      guard area.contains(p) && !exclude.contains({ $0.contains(p) }) else { return false }
+      // Reject palm-sized touches, or direct touches while the Pencil is active, hovering, or just lifted.
+      if touch.majorRadius > 30 { return true }
+      if active != nil || pencilHovering { return true }
+      if CACurrentMediaTime() - lastPencilTime < 0.4 { return true }
+      return false
+    }
+    return true
+  }
+
+  func gestureRecognizer(
+    _ g: UIGestureRecognizer,
+    shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+  ) -> Bool {
+    (g === recognizer && other === palmRejector) || (g === palmRejector && other === recognizer)
   }
 
   func pencilBegan(_ touch: UITouch, _ event: UIEvent) {
+    lastPencilTime = CACurrentMediaTime()
     let layer = CAShapeLayer()
     layer.fillColor = color(hex: tool.color)
     layer.opacity = Float(tool.opacity)
@@ -375,6 +440,7 @@ class InkPlugin: Plugin, PencilRecognizerHandler, UIGestureRecognizerDelegate,
 
   func pencilMoved(_ touch: UITouch, _ event: UIEvent) {
     guard let stroke = active, !stroke.snapped else { return }
+    lastPencilTime = CACurrentMediaTime()
     append(event.coalescedTouches(for: touch) ?? [touch], to: &stroke.points)
     render(stroke, predicted: event.predictedTouches(for: touch) ?? [], last: false)
     let p = touch.location(in: overlay)
@@ -387,6 +453,7 @@ class InkPlugin: Plugin, PencilRecognizerHandler, UIGestureRecognizerDelegate,
   func pencilEnded(_ touch: UITouch, _ event: UIEvent) {
     guard let stroke = active else { return }
     active = nil
+    lastPencilTime = CACurrentMediaTime()
     hold?.invalidate()
     // Lift-off samples carry zero force; like the web path, they are not added.
     render(stroke, predicted: [], last: true)
@@ -399,6 +466,7 @@ class InkPlugin: Plugin, PencilRecognizerHandler, UIGestureRecognizerDelegate,
   func pencilCancelled() {
     guard let stroke = active else { return }
     active = nil
+    lastPencilTime = CACurrentMediaTime()
     hold?.invalidate()
     noAnimation { stroke.layer.removeFromSuperlayer() }
     try? trigger("strokeCancelled", data: StrokeIdEvent(id: stroke.id))
@@ -509,7 +577,9 @@ class InkPlugin: Plugin, PencilRecognizerHandler, UIGestureRecognizerDelegate,
     switch g.state {
     case .began, .changed:
       let p = g.location(in: overlay)
-      guard active == nil, area.contains(p) else {
+      let inBoard = area.contains(p) && !exclude.contains { $0.contains(p) }
+      pencilHovering = inBoard
+      guard active == nil, inBoard else {
         noAnimation { overlay.hover.isHidden = true }
         return
       }
@@ -524,6 +594,7 @@ class InkPlugin: Plugin, PencilRecognizerHandler, UIGestureRecognizerDelegate,
         overlay.hover.isHidden = false
       }
     default:
+      pencilHovering = false
       noAnimation { overlay.hover.isHidden = true }
     }
   }
