@@ -62,7 +62,7 @@ export async function dropAssetsOnBoard(paths: string[], clientX: number, client
 export type Tool = "select" | "hand" | "pen" | "marker" | "eraser" | "lasso" | "card" | "sticky" | "text" | "rect" | "ellipse" | "diamond" | "arrow" | "line" | "frame" | "query" | "page" | "asset";
 
 type NoteTool = "card" | "sticky" | "text";
-type ShapeTool = "rect" | "ellipse" | "diamond" | "frame";
+type ShapeTool = "rect" | "ellipse" | "diamond";
 type ConnTool = "arrow" | "line";
 type ToolMenu = "notes" | "shapes" | "connectors" | "insert";
 
@@ -121,6 +121,10 @@ const isConnector = (e: BoardElement) => e.type === "arrow" || e.type === "line"
 const isImageElement = (e: BoardElement) =>
   /^(card|sticky|text)$/.test(e.type) && /^\s*!\[[^\]]*\]\([^)]+\)\s*$/.test(e.text ?? "");
 const inside = (a: Box, b: Box) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h;
+const strokeInsideBox = (s: StrokeView, b: Box) => {
+  const [x1, y1, x2, y2] = s.bounds;
+  return x1 >= b.x - 4 && y1 >= b.y - 4 && x2 <= b.x + b.w + 4 && y2 <= b.y + b.h + 4;
+};
 const intersects = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 const normBox = (a: Pt, b: Pt): Box => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) });
 
@@ -253,7 +257,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
   let space = false;
   createEffect(on(tool, (t) => {
     if (t === "card" || t === "sticky" || t === "text") setNoteTool(t);
-    else if (t === "rect" || t === "ellipse" || t === "diamond" || t === "frame") setShapeTool(t);
+    else if (t === "rect" || t === "ellipse" || t === "diamond") setShapeTool(t);
     else if (t === "arrow" || t === "line") setConnTool(t);
   }));
   createEffect(on(() => props.name, () => setRenaming(null)));
@@ -500,14 +504,46 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     repaint();
   }
 
+  /** Finds the topmost visible image under a drawn stroke (>=70% of points inside its bounds). */
+  function findHostImage(points: InkPoint[]): BoardElement | null {
+    if (!points.length) return null;
+    const imgs = elements()
+      .filter((e) => !e.hidden && isImageElement(e))
+      .sort((a, b) => n(b.z) - n(a.z));
+    for (const img of imgs) {
+      const x1 = n(img.x) - 4;
+      const y1 = n(img.y) - 4;
+      const x2 = n(img.x) + n(img.w) + 4;
+      const y2 = n(img.y) + n(img.h) + 4;
+      let hits = 0;
+      for (const pt of points) {
+        if (pt[0] >= x1 && pt[0] <= x2 && pt[1] >= y1 && pt[1] <= y2) hits++;
+      }
+      if (hits / points.length >= 0.7) return img;
+    }
+    return null;
+  }
+
+  /** Automatically attaches a newly drawn stroke to the image underneath it, if any. */
+  async function attachStrokeToImage(strokeId: string, points: InkPoint[]) {
+    const host = findHostImage(points);
+    if (!host) return;
+    const live = strokeById();
+    const prev = Array.isArray(host.strokes) ? host.strokes.filter((sid) => sid === strokeId || live.has(sid)) : [];
+    if (prev.includes(strokeId)) return;
+    await put([{ ...host, strokes: [...prev, strokeId] }], true);
+  }
+
   /** A Pencil stroke from the native layer, which keeps showing it until it's drawn here. */
   async function commitNative(id: number, t: InkTool, points: InkPoint[]) {
     const { color, size } = ink()[t];
     const p: (typeof pending)[number] = { tool: t, color, outline: [], native: id };
     pending.push(p);
     const out = points.length ? await exec({ cmd: "add_stroke", board: board(), stroke: { tool: t, color, size, points } }) : null;
-    if (out) p.id = out.elements[0];
-    else p.failed = true;
+    if (out) {
+      p.id = out.elements[0];
+      if (p.id) void attachStrokeToImage(p.id, points);
+    } else p.failed = true;
     prunePending();
   }
 
@@ -597,8 +633,10 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     pending.push(p);
     repaint();
     const out = await exec({ cmd: "add_stroke", board: board(), stroke: { tool: d.tool, color: d.color, size: d.size, points: d.points } });
-    if (out) p.id = out.elements[0];
-    else p.failed = true;
+    if (out) {
+      p.id = out.elements[0];
+      if (p.id) void attachStrokeToImage(p.id, d.points);
+    } else p.failed = true;
     prunePending();
   }
 
@@ -698,20 +736,20 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     return out;
   }
 
-  /** Live ink stroke ids belonging to any `type: "group"` anchor in `ids`. */
+  /** Live ink stroke ids attached to any element (images or `type: "group"` anchors) in `ids`. */
   function groupStrokeIds(ids: Set<string>): Set<string> {
     const out = new Set<string>();
     const live = strokeById();
     for (const id of ids) {
       const el = byId().get(id);
-      if (el?.type === "group" && Array.isArray(el.strokes)) {
+      if (el && Array.isArray(el.strokes)) {
         for (const sid of el.strokes) if (live.has(sid)) out.add(sid);
       }
     }
     return out;
   }
 
-  /** Commits transformed elements + grouped ink strokes, syncing new stroke ids back onto group anchors. */
+  /** Commits transformed elements + attached/grouped ink strokes, syncing new stroke ids back onto host elements. */
   async function commitTransformed(els: BoardElement[], t: InkXf | null) {
     if (!t || !t.ids.size) {
       await put(els);
@@ -729,24 +767,26 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     }
     if (out.elements.length === orderedIds.length) {
       const idMap = new Map(orderedIds.map((oldId, i) => [oldId, out.elements[i]]));
-      const updatedGroups = els
-        .filter((el) => el.type === "group" && Array.isArray(el.strokes))
+      const updatedHosts = els
+        .filter((el) => Array.isArray(el.strokes) && el.strokes.some((sid) => idMap.has(sid)))
         .map((el) => ({ ...el, strokes: el.strokes!.map((sid) => idMap.get(sid) ?? sid) }));
-      if (updatedGroups.length) await put(updatedGroups, true);
+      if (updatedHosts.length) await put(updatedHosts, true);
     }
   }
 
-  /** Elements dragged along with the selection: group members and what's inside selected frames. */
+  /** Elements and strokes dragged along with the selection: group members, attached ink, and what's inside selected frames. */
   function withFrameContents(ids: Set<string>): { elements: BoardElement[]; strokeIds: Set<string> } {
     const all = elements();
     const expanded = expandGroups(ids);
     const out = new Map<string, BoardElement>();
+    const frameBoxes: Box[] = [];
     for (const id of expanded) {
       const e = byId().get(id);
       if (!e || e.locked) continue;
       out.set(id, e);
       if (e.type === "frame") {
         const fb = boxOf(e);
+        frameBoxes.push(fb);
         for (const o of all) {
           if (o.id === id || o.locked || out.has(o.id)) continue;
           const free = isConnector(o) && !o.from && !o.to;
@@ -762,6 +802,11 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       if (e && !e.locked && !out.has(id)) out.set(id, e);
     }
     const strokeIds = groupStrokeIds(new Set(out.keys()));
+    if (frameBoxes.length) {
+      for (const s of strokes()) {
+        if (frameBoxes.some((fb) => strokeInsideBox(s, fb))) strokeIds.add(s.id);
+      }
+    }
     // Bound arrows follow their ends by themselves.
     return { elements: [...out.values()].filter((e) => !isConnector(e) || (!e.from && !e.to)), strokeIds };
   }
@@ -1321,7 +1366,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       if (!next) (next = newGroupId()), groupMap.set(g, next);
       return next;
     };
-    void add(clipboard.map((e, i) => ({ ...e, group: mapGroup(e.group), x: n(e.x) + 24, y: n(e.y) + 24, z: e.type === "frame" ? n(e.z) : z + 1 + i })));
+    void add(clipboard.map((e, i) => ({ ...e, group: mapGroup(e.group), strokes: undefined, x: n(e.x) + 24, y: n(e.y) + 24, z: e.type === "frame" ? n(e.z) : z + 1 + i })));
     // Pasting again goes further down.
     clipboard = clipboard.map((e) => ({ ...e, x: n(e.x) + 24, y: n(e.y) + 24 }));
   }
@@ -1488,6 +1533,11 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     return true;
   });
   const canUngroup = createMemo(() => selectedEls().some((e) => !!e.group || e.type === "group"));
+  const canWrapFrame = createMemo(() => selectedBoxes().some((e) => e.type !== "frame") || inkSel().size > 0);
+  const hasAttachedInk = createMemo(() => {
+    const live = strokeById();
+    return selectedEls().some((e) => e.type !== "group" && Array.isArray(e.strokes) && e.strokes.some((sid) => live.has(sid)));
+  });
 
   const patchSelected = (fn: (e: BoardElement) => BoardElement) => {
     const els = selectedEls();
@@ -1498,6 +1548,38 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     const next = !allLocked();
     patchSelected((e) => ({ ...e, locked: next || undefined }));
   };
+
+  /** Detaches auto-attached ink strokes from selected elements, leaving the strokes free on the canvas. */
+  const detachInk = () => {
+    const els = selectedEls().filter((e) => e.type !== "group" && Array.isArray(e.strokes) && e.strokes.length > 0);
+    if (els.length) void put(els.map((e) => ({ ...e, strokes: undefined })));
+  };
+
+  /** Wraps selected elements and/or ink strokes in a titled, colorable frame (Obsidian Canvas style). */
+  async function wrapInFrame() {
+    const boxes = selectedBoxes().filter((e) => e.type !== "frame");
+    const strokeIds = new Set([...inkSel(), ...groupStrokeIds(selected())]);
+    const selStrokes = [...strokeIds].map((id) => strokeById().get(id)).filter((s): s is StrokeView => !!s);
+    if (!boxes.length && !selStrokes.length) return;
+    const xs1 = boxes.map((e) => n(e.x));
+    const ys1 = boxes.map((e) => n(e.y));
+    const xs2 = boxes.map((e) => n(e.x) + n(e.w));
+    const ys2 = boxes.map((e) => n(e.y) + n(e.h));
+    for (const s of selStrokes) {
+      xs1.push(s.bounds[0]);
+      ys1.push(s.bounds[1]);
+      xs2.push(s.bounds[2]);
+      ys2.push(s.bounds[3]);
+    }
+    const pad = 24;
+    const x = Math.round(Math.min(...xs1) - pad);
+    const y = Math.round(Math.min(...ys1) - pad);
+    const w = Math.max(120, Math.round(Math.max(...xs2) - Math.min(...xs1) + pad * 2));
+    const h = Math.max(80, Math.round(Math.max(...ys2) - Math.min(...ys1) + pad * 2));
+    const frameEl: BoardElement = { id: "", type: "frame", x, y, w, h, z: 0, text: tr("Group", "Группа") };
+    setInkSel(new Set<string>());
+    await add([frameEl], true);
+  }
 
   /** Groups selected elements and/or ink strokes under one shared group id. */
   async function groupSelection() {
@@ -1662,6 +1744,8 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       bc("board.lock", () => tr("Lock / unlock", "Заблокировать / разблокировать"), () => toggleLocked(), { enabled: hasSel }),
       bc("board.group", () => tr("Group", "Сгруппировать"), () => void groupSelection(), { enabled: canGroup }),
       bc("board.ungroup", () => tr("Ungroup", "Разгруппировать"), () => void ungroupSelection(), { enabled: canUngroup }),
+      bc("board.wrap-frame", () => tr("Wrap in frame", "Обернуть в рамку"), () => void wrapInFrame(), { enabled: canWrapFrame }),
+      bc("board.detach-ink", () => tr("Detach ink strokes", "Отвязать штрихи"), () => detachInk(), { enabled: hasAttachedInk }),
       bc("board.rename", () => tr("Rename board", "Переименовать доску"), () => setRenaming(props.name)),
       bc("board.delete", () => tr("Delete selection", "Удалить выделенное"), () => void removeSelection(), { enabled: () => hasSel() || inkSel().size > 0 }),
       bc("board.deselect", () => tr("Clear selection", "Снять выделение"), () => (setSelected(new Set<string>()), setInkSel(new Set<string>()), setTool("select")), { hidden: true }),
@@ -2034,7 +2118,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
           <div class="board-tool-group">
             <button
               class="icon-button has-menu"
-              classList={{ active: tool() === "rect" || tool() === "ellipse" || tool() === "diamond" || tool() === "frame" }}
+              classList={{ active: tool() === "rect" || tool() === "ellipse" || tool() === "diamond" }}
               title={toolTitle(toolByName.get(shapeTool())!)}
               onClick={() => {
                 const cur = shapeTool();
@@ -2046,7 +2130,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
             </button>
             <Show when={toolMenu() === "shapes"}>
               <div class="board-tool-menu">
-                <For each={["rect", "ellipse", "diamond", "frame"] as ShapeTool[]}>
+                <For each={["rect", "ellipse", "diamond"] as ShapeTool[]}>
                   {(t) => (
                     <button
                       class="board-tool-menu-item"
@@ -2065,6 +2149,14 @@ export function BoardScreen(props: { name: string; focus?: string }) {
               </div>
             </Show>
           </div>
+          <button
+            class="icon-button"
+            classList={{ active: tool() === "frame" }}
+            title={toolTitle(toolByName.get("frame")!)}
+            onClick={() => pickTool("frame")}
+          >
+            {TOOL_ICONS.frame()}
+          </button>
           <div class="board-tool-group">
             <button
               class="icon-button has-menu"
@@ -2256,8 +2348,13 @@ export function BoardScreen(props: { name: string; focus?: string }) {
               </button>
             </Show>
           </Show>
-          <Show when={canGroup() || canUngroup()}>
+          <Show when={canGroup() || canUngroup() || canWrapFrame() || hasAttachedInk()}>
             <span class="sep" />
+            <Show when={canWrapFrame()}>
+              <button class="text-button" title={tr("Wrap selection in a named, colorable frame", "Обернуть выделенное в цветную рамку с именем")} onClick={() => void wrapInFrame()}>
+                {tr("Frame", "В рамку")}
+              </button>
+            </Show>
             <Show when={canGroup()}>
               <button class="text-button" title={tr(`Group (${shortcut("G")})`, `Сгруппировать (${shortcut("G")})`)} onClick={() => void groupSelection()}>
                 {tr("Group", "Сгруппировать")}
@@ -2266,6 +2363,11 @@ export function BoardScreen(props: { name: string; focus?: string }) {
             <Show when={canUngroup()}>
               <button class="text-button" title={tr(`Ungroup (${shortcut("Shift+G")})`, `Разгруппировать (${shortcut("Shift+G")})`)} onClick={() => void ungroupSelection()}>
                 {tr("Ungroup", "Разгруппировать")}
+              </button>
+            </Show>
+            <Show when={hasAttachedInk()}>
+              <button class="text-button" title={tr("Detach drawn strokes from this image", "Отвязать нарисованные штрихи от картинки")} onClick={() => detachInk()}>
+                {tr("Detach ink", "Отвязать штрихи")}
               </button>
             </Show>
           </Show>
