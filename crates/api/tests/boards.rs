@@ -304,6 +304,7 @@ fn ink_draw_erase_and_lasso() {
         .run(EditCmd::AddStroke {
             board: "B".into(),
             stroke: line(0.0),
+            attach_to: None,
         })
         .unwrap()
         .elements[0]
@@ -312,6 +313,7 @@ fn ink_draw_erase_and_lasso() {
         .run(EditCmd::AddStroke {
             board: "B".into(),
             stroke: line(100.0),
+            attach_to: None,
         })
         .unwrap()
         .elements[0]
@@ -407,4 +409,69 @@ fn ink_draw_erase_and_lasso() {
     let (core2, w) = Core::open(dir.path()).unwrap();
     assert!(w.is_empty());
     assert_eq!(core2.board("B").unwrap().strokes.len(), 2);
+}
+
+#[test]
+fn ink_attach_to_image_is_one_undo_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut core, _) = Core::open(dir.path()).unwrap();
+    core.run(EditCmd::CreateBoard { name: "B".into() }).unwrap();
+    let mut img = Element::new("", ntpd_board::kind::CARD);
+    img.x = 0;
+    img.y = 0;
+    img.w = 200;
+    img.h = 200;
+    img.text = "![](assets/ref.png)".into();
+    let img_id = core
+        .run(EditCmd::AddElements {
+            board: "B".into(),
+            elements: vec![img],
+        })
+        .unwrap()
+        .elements[0]
+        .clone();
+    let mk = |y: f64| ntpd_api::NewStroke {
+        tool: "pen".into(),
+        color: "#000000".into(),
+        size: 4.0,
+        points: vec![[10.0, y, 0.5, 0.0], [100.0, y, 0.5, 0.0]],
+    };
+    let s1 = core
+        .run(EditCmd::AddStroke {
+            board: "B".into(),
+            stroke: mk(20.0),
+            attach_to: Some(img_id.clone()),
+        })
+        .unwrap()
+        .elements[0]
+        .clone();
+    let s2 = core
+        .run(EditCmd::AddStroke {
+            board: "B".into(),
+            stroke: mk(40.0),
+            attach_to: Some(img_id.clone()),
+        })
+        .unwrap()
+        .elements[0]
+        .clone();
+    assert_eq!(core.board("B").unwrap().strokes.len(), 2);
+
+    // One undo removes ONLY the second stroke and detaches it from the image.
+    core.undo().unwrap();
+    let v1 = core.board("B").unwrap();
+    assert_eq!(v1.strokes.len(), 1);
+    assert_eq!(v1.strokes[0].id, s1);
+    let el1 = v1.elements.iter().find(|e| e.id == img_id).unwrap();
+    assert_eq!(
+        el1.extra.get("strokes"),
+        Some(&serde_json::json!([s1]))
+    );
+    assert!(!v1.strokes.iter().any(|s| s.id == s2));
+
+    // Second undo removes the first stroke too.
+    core.undo().unwrap();
+    let v2 = core.board("B").unwrap();
+    assert!(v2.strokes.is_empty());
+    let el2 = v2.elements.iter().find(|e| e.id == img_id).unwrap();
+    assert_eq!(el2.extra.get("strokes"), None);
 }

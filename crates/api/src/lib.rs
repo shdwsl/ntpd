@@ -232,10 +232,13 @@ pub enum EditCmd {
         #[serde(default)]
         as_block: bool,
     },
-    /// A stylus stroke; its id is in [`Outcome::elements`].
+    /// A stylus stroke; its id is in [`Outcome::elements`]. If `attach_to` is set, the stroke's id
+    /// is also appended to that element's `strokes` list in the same undo step.
     AddStroke {
         board: String,
         stroke: NewStroke,
+        #[serde(default)]
+        attach_to: Option<String>,
     },
     RemoveStrokes {
         board: String,
@@ -1582,8 +1585,12 @@ impl Core {
                 page,
                 as_block,
             } => self.save_card(&board, &id, page, as_block)?,
-            EditCmd::AddStroke { board, stroke } => {
-                let (e, id) = ink::add(self.board_key(&board)?, stroke)?;
+            EditCmd::AddStroke {
+                board,
+                stroke,
+                attach_to,
+            } => {
+                let (e, id) = ink::add(g, self.board_key(&board)?, stroke, attach_to.as_deref())?;
                 element_ids = vec![id];
                 e
             }

@@ -524,26 +524,17 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     return null;
   }
 
-  /** Automatically attaches a newly drawn stroke to the image underneath it, if any. */
-  async function attachStrokeToImage(strokeId: string, points: InkPoint[]) {
-    const host = findHostImage(points);
-    if (!host) return;
-    const live = strokeById();
-    const prev = Array.isArray(host.strokes) ? host.strokes.filter((sid) => sid === strokeId || live.has(sid)) : [];
-    if (prev.includes(strokeId)) return;
-    await put([{ ...host, strokes: [...prev, strokeId] }], true);
-  }
-
   /** A Pencil stroke from the native layer, which keeps showing it until it's drawn here. */
   async function commitNative(id: number, t: InkTool, points: InkPoint[]) {
     const { color, size } = ink()[t];
     const p: (typeof pending)[number] = { tool: t, color, outline: [], native: id };
     pending.push(p);
-    const out = points.length ? await exec({ cmd: "add_stroke", board: board(), stroke: { tool: t, color, size, points } }) : null;
-    if (out) {
-      p.id = out.elements[0];
-      if (p.id) void attachStrokeToImage(p.id, points);
-    } else p.failed = true;
+    const host = findHostImage(points);
+    const out = points.length
+      ? await exec({ cmd: "add_stroke", board: board(), stroke: { tool: t, color, size, points }, attach_to: host?.id })
+      : null;
+    if (out) p.id = out.elements[0];
+    else p.failed = true;
     prunePending();
   }
 
@@ -632,11 +623,10 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     const p: (typeof pending)[number] = { tool: d.tool, color: d.color, outline: wetOutline(d.tool, d.size, d.points, true) };
     pending.push(p);
     repaint();
-    const out = await exec({ cmd: "add_stroke", board: board(), stroke: { tool: d.tool, color: d.color, size: d.size, points: d.points } });
-    if (out) {
-      p.id = out.elements[0];
-      if (p.id) void attachStrokeToImage(p.id, d.points);
-    } else p.failed = true;
+    const host = findHostImage(d.points);
+    const out = await exec({ cmd: "add_stroke", board: board(), stroke: { tool: d.tool, color: d.color, size: d.size, points: d.points }, attach_to: host?.id });
+    if (out) p.id = out.elements[0];
+    else p.failed = true;
     prunePending();
   }
 
@@ -862,7 +852,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       lastTouchAt = performance.now();
       if (palmGuard) {
         const contact = Math.max(e.width || 0, e.height || 0);
-        if (pencilActive || performance.now() - lastPencilAt < 600 || contact > 36) return;
+        if (pencilActive || contact > 52 || (touches.size === 0 && performance.now() - lastPencilAt < 150)) return;
       }
       touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (touches.size === 2) return startPinch(e);

@@ -321,7 +321,7 @@ export type EditCmd =
   | { cmd: "add_elements"; board: string; elements: BoardElement[] }
   | { cmd: "put_elements"; board: string; elements: BoardElement[]; typing?: boolean }
   | { cmd: "remove_elements"; board: string; ids: string[] }
-  | { cmd: "add_stroke"; board: string; stroke: NewStroke }
+  | { cmd: "add_stroke"; board: string; stroke: NewStroke; attach_to?: string }
   | { cmd: "remove_strokes"; board: string; ids: string[] }
   | { cmd: "transform_ink"; board: string; ids: string[]; dx?: number; dy?: number; scale?: number; origin?: [number, number]; color?: string | null }
   | { cmd: "erase"; board: string; path: [number, number][]; radius: number; partial?: boolean }

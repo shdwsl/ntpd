@@ -140,7 +140,12 @@ impl Core {
     }
 }
 
-pub(crate) fn add(board: BoardKey, s: NewStroke) -> Result<(edit::Edit, String)> {
+pub(crate) fn add(
+    g: &Graph,
+    board: BoardKey,
+    s: NewStroke,
+    attach_to: Option<&str>,
+) -> Result<(edit::Edit, String)> {
     let tool = Tool::from_name(&s.tool)
         .ok_or_else(|| ntpd_model::Error::BadElement(format!("unknown ink tool {}", s.tool)))?;
     let stroke = Stroke {
@@ -161,16 +166,40 @@ pub(crate) fn add(board: BoardKey, s: NewStroke) -> Result<(edit::Edit, String)>
     }
     .quantized();
     let id = id_hex(stroke.id);
-    Ok((
-        edit::Edit {
-            ops: vec![Op::AddStrokes {
-                board,
-                strokes: vec![stroke],
-            }],
-            focus: None,
-        },
-        id,
-    ))
+    let mut ops = vec![Op::AddStrokes {
+        board,
+        strokes: vec![stroke],
+    }];
+    if let Some(el_id) = attach_to
+        && let Some(b) = g.board(board)
+        && let Some(el) = b.elements.get(el_id)
+    {
+        let mut updated = el.clone();
+        let mut strokes: Vec<serde_json::Value> = updated
+            .extra
+            .get("strokes")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter(|v| {
+                        v.as_str()
+                            .and_then(|hex| u64::from_str_radix(hex, 16).ok())
+                            .is_some_and(|sid| b.strokes.contains_key(&sid))
+                    })
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        strokes.push(serde_json::Value::String(id.clone()));
+        updated
+            .extra
+            .insert("strokes".to_string(), serde_json::Value::Array(strokes));
+        ops.push(Op::PutElement {
+            board,
+            element: Box::new(updated),
+        });
+    }
+    Ok((edit::Edit { ops, focus: None }, id))
 }
 
 pub(crate) fn remove(board: BoardKey, ids: &[String]) -> Result<edit::Edit> {

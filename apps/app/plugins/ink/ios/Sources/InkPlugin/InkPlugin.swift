@@ -404,10 +404,11 @@ class InkPlugin: Plugin, PencilRecognizerHandler, UIGestureRecognizerDelegate,
     if g === palmRejector {
       let p = touch.location(in: overlay)
       guard area.contains(p) && !exclude.contains(where: { $0.contains(p) }) else { return false }
-      // Reject palm-sized touches, or direct touches while the Pencil is active, hovering, or just lifted.
-      if touch.majorRadius > 22 { return true }
-      if active != nil || pencilHovering { return true }
-      if CACurrentMediaTime() - lastPencilTime < 0.6 { return true }
+      // Reject genuinely palm-sized touches, or direct touches while the Pencil is actively drawing / just lifted.
+      // Do NOT block on `pencilHovering` or small radii so 1-finger pan and 2-finger pinch work right away.
+      if touch.majorRadius > 34 { return true }
+      if active != nil { return true }
+      if CACurrentMediaTime() - lastPencilTime < 0.15 { return true }
       return false
     }
     return true
