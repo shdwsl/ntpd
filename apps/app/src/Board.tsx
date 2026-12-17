@@ -15,7 +15,7 @@
 // ctrl+wheel), two fingers on a touch screen, mod+wheel, mod+=/-/0.
 
 import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
-import { convertFileSrc, isTauri } from "@tauri-apps/api/core";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { api, type AssetInfo, type BoardElement, type BoardView, type EditCmd, type InkPoint, type InkTool, type StrokeView } from "./api";
 import { BoardItem, isTextual } from "./BoardItem";
 import { clickLink } from "./html";
@@ -43,7 +43,7 @@ import {
 import { type Command, keyLabel, keysOf, registerCommands, setScreenContexts } from "./commands";
 import { tr } from "./i18n";
 import { shortcut } from "./platform";
-import { alwaysOnTop, exec, graphRoot, navigate, openInSidebar, openPage, refMode, refresh, setError, setRefMode, toggleAlwaysOnTop, version } from "./state";
+import { exec, graphRoot, navigate, openInSidebar, openPage, refMode, refresh, setError, setRefMode, version } from "./state";
 import { dark } from "./theme";
 import { isIOS } from "./viewport";
 
@@ -59,7 +59,12 @@ export async function dropAssetsOnBoard(paths: string[], clientX: number, client
   return true;
 }
 
-export type Tool = "select" | "hand" | "pen" | "marker" | "eraser" | "lasso" | "card" | "sticky" | "text" | "rect" | "ellipse" | "diamond" | "arrow" | "line" | "frame" | "overlay" | "grid" | "query" | "page" | "asset";
+export type Tool = "select" | "hand" | "pen" | "marker" | "eraser" | "lasso" | "card" | "sticky" | "text" | "rect" | "ellipse" | "diamond" | "arrow" | "line" | "frame" | "query" | "page" | "asset";
+
+type NoteTool = "card" | "sticky" | "text";
+type ShapeTool = "rect" | "ellipse" | "diamond" | "frame";
+type ConnTool = "arrow" | "line";
+type ToolMenu = "notes" | "shapes" | "connectors" | "insert";
 
 /** Keys: `board.tool.<tool>` commands (commands.ts). */
 const TOOLS: { tool: Tool; label: () => string }[] = [
@@ -78,18 +83,18 @@ const TOOLS: { tool: Tool; label: () => string }[] = [
   { tool: "arrow", label: () => tr("Arrow", "Стрелка") },
   { tool: "line", label: () => tr("Line", "Линия") },
   { tool: "frame", label: () => tr("Frame", "Фрейм") },
-  { tool: "overlay", label: () => tr("Tracing overlay (moves and scales with strokes)", "Слой-калька (перетаскивается и масштабируется со штрихами)") },
-  { tool: "grid", label: () => tr("Proportion grid", "Сетка пропорций") },
   { tool: "query", label: () => tr("Query (live result)", "Запрос (живой результат)") },
   { tool: "page", label: () => tr("Graph page or block", "Страница или блок графа") },
   { tool: "asset", label: () => tr("Image from assets/", "Изображение из assets/") },
 ];
+const toolByName = new Map(TOOLS.map((t) => [t.tool, t]));
 const toolTitle = (t: (typeof TOOLS)[number]) => {
   const k = keysOf("board", `board.tool.${t.tool}`)[0];
   const label = t.label();
   return k ? `${label} (${keyLabel(k)})` : label;
 };
 const isInkTool = (t: Tool): t is InkTool => t === "pen" || t === "marker";
+const newGroupId = () => Math.random().toString(36).slice(2, 8).padEnd(6, "0");
 /** Eraser radius on screen. */
 const ERASER = 10;
 /** Still this long at the end of a stroke: try it as a shape. */
@@ -103,8 +108,6 @@ const DEFAULT_SIZE: Record<string, [number, number]> = {
   text: [200, 40],
   shape: [160, 100],
   frame: [480, 320],
-  overlay: [360, 360],
-  grid: [280, 280],
   ref: [300, 220],
   query: [460, 300],
 };
@@ -118,10 +121,6 @@ const isConnector = (e: BoardElement) => e.type === "arrow" || e.type === "line"
 const isImageElement = (e: BoardElement) =>
   /^(card|sticky|text)$/.test(e.type) && /^\s*!\[[^\]]*\]\([^)]+\)\s*$/.test(e.text ?? "");
 const inside = (a: Box, b: Box) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h;
-const strokeInside = (s: StrokeView, b: Box) => {
-  const [x1, y1, x2, y2] = s.bounds;
-  return x1 >= b.x && y1 >= b.y && x2 <= b.x + b.w && y2 <= b.y + b.h;
-};
 const intersects = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 const normBox = (a: Pt, b: Pt): Box => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) });
 
@@ -175,7 +174,7 @@ interface Camera {
 type Drag =
   | { kind: "pan"; start: Pt; cam: Camera; touch?: boolean; startedAt?: number; moved?: boolean }
   | { kind: "move"; start: Pt; orig: BoardElement[]; strokeIds: Set<string>; moved: boolean; down: PointerEvent }
-  | { kind: "resize"; start: Pt; orig: BoardElement; corner: string; children: BoardElement[]; strokeIds: Set<string> }
+  | { kind: "resize"; start: Pt; box: Box; orig: BoardElement[]; corner: string; strokeIds: Set<string>; single: boolean }
   | { kind: "marquee"; start: Pt; now: Pt; base: Set<string> }
   | { kind: "create"; tool: Tool; start: Pt; now: Pt }
   | { kind: "connect"; tool: "arrow" | "line"; from: string | null; start: Pt; now: Pt; over: string | null }
@@ -245,16 +244,18 @@ export function BoardScreen(props: { name: string; focus?: string }) {
   const [drag, setDrag] = createSignal<Drag | null>(null);
   const [picking, setPicking] = createSignal<Pt | null>(null);
   const [pickingAsset, setPickingAsset] = createSignal(false);
-  const [boardGrayscale, setBoardGrayscale] = createSignal(false);
-  const [layersOpen, setLayersOpen] = createSignal(false);
-  const [cropOpen, setCropOpen] = createSignal(false);
+  const [toolMenu, setToolMenu] = createSignal<ToolMenu | null>(null);
+  const [noteTool, setNoteTool] = createSignal<NoteTool>("card");
+  const [shapeTool, setShapeTool] = createSignal<ShapeTool>("rect");
+  const [connTool, setConnTool] = createSignal<ConnTool>("arrow");
   const [renaming, setRenaming] = createSignal<string | null>(null);
   let prevFocusCam: Camera | null = null;
   let space = false;
-  createEffect(() => {
-    selected();
-    setCropOpen(false);
-  });
+  createEffect(on(tool, (t) => {
+    if (t === "card" || t === "sticky" || t === "text") setNoteTool(t);
+    else if (t === "rect" || t === "ellipse" || t === "diamond" || t === "frame") setShapeTool(t);
+    else if (t === "arrow" || t === "line") setConnTool(t);
+  }));
   createEffect(on(() => props.name, () => setRenaming(null)));
 
   const linkedPage = createMemo(() => {
@@ -295,6 +296,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
   let sawPen = false;
   let pencilActive = false;
   let lastPencilAt = 0;
+  let lastTouchAt = 0;
   /** Fingers on the screen, for two-finger pinch. */
   const touches = new Map<number, Pt>();
   const [native, setNative] = createSignal<NativeInk | null>(null);
@@ -319,8 +321,8 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       if (t !== "select" && t !== "lasso") {
         setInkSel(new Set<string>());
         setSelected(new Set<string>());
-        setCropOpen(false);
       }
+      setToolMenu(null);
     }),
   );
 
@@ -565,7 +567,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     const r = container.getBoundingClientRect();
     n.setCamera(c.x + r.left, c.y + r.top, c.z);
   };
-  createEffect(on([nativeOn, tool, layersOpen, selected, cropOpen], () => requestAnimationFrame(syncNativeArea)));
+  createEffect(on([nativeOn, tool, selected, toolMenu], () => requestAnimationFrame(syncNativeArea)));
   onMount(() => {
     const ro = new ResizeObserver(() => {
       syncNativeArea();
@@ -611,10 +613,10 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     repaint();
   }
 
-  /** Strokes and elements of the lasso selection, deleted together. */
+  /** Strokes and elements of the selection, deleted together. */
   async function removeSelection() {
     const ids = [...selected()];
-    const strokeIds = [...inkSel()];
+    const strokeIds = [...new Set([...inkSel(), ...groupStrokeIds(selected())])];
     if (!strokeIds.length) return remove(ids);
     const cmds: EditCmd[] = [{ cmd: "remove_strokes", board: board(), ids: strokeIds }];
     if (ids.length) cmds.push({ cmd: "remove_elements", board: board(), ids });
@@ -677,45 +679,69 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     if (kind === "shape") e.shape = t;
     if (kind === "sticky") e.color = "yellow";
     if (kind === "frame") e.text = tr("Frame", "Фрейм");
-    if (kind === "overlay") {
-      const count = elements().filter((x) => x.type === "overlay").length + 1;
-      e.text = tr(`Overlay ${count}`, `Калька ${count}`);
-    }
-    if (kind === "grid") {
-      e.cols = 3;
-      e.rows = 3;
-      e.opacity = 0.75;
-    }
     if (kind === "query") e.query = "return tasks()";
     return e;
   }
 
-  /** Elements and ink strokes contained inside a tracing overlay (excluding locked items & images underneath). */
-  function overlayContents(overlay: BoardElement): { elements: BoardElement[]; strokeIds: Set<string> } {
-    const ob = boxOf(overlay);
-    const els: BoardElement[] = [];
-    for (const o of elements()) {
-      if (o.id === overlay.id || o.locked || o.hidden) continue;
-      if (o.type === "frame") continue;
-      // Don't pull a reference image that sits underneath this overlay.
-      if (isImageElement(o) && n(o.z) < n(overlay.z)) continue;
-      const free = isConnector(o) && !o.from && !o.to;
-      const b = free ? normBox({ x: n(o.x), y: n(o.y) }, { x: n(o.x) + n(o.w), y: n(o.y) + n(o.h) }) : boxOf(o);
-      if ((!isConnector(o) || free) && inside(b, ob)) els.push(o);
+  /** Expands a set of element ids to include all members of any touched group. */
+  function expandGroups(ids: Set<string>): Set<string> {
+    const groups = new Set<string>();
+    for (const id of ids) {
+      const g = byId().get(id)?.group;
+      if (g) groups.add(g);
     }
-    const strokeIds = new Set<string>();
-    for (const s of strokes()) {
-      if (strokeInside(s, ob)) strokeIds.add(s.id);
+    if (!groups.size) return ids;
+    const out = new Set(ids);
+    for (const el of elements()) {
+      if (el.group && groups.has(el.group)) out.add(el.id);
     }
-    return { elements: els, strokeIds };
+    return out;
   }
 
-  /** Elements dragged along with the selection: what's inside selected frames and tracing overlays. */
+  /** Live ink stroke ids belonging to any `type: "group"` anchor in `ids`. */
+  function groupStrokeIds(ids: Set<string>): Set<string> {
+    const out = new Set<string>();
+    const live = strokeById();
+    for (const id of ids) {
+      const el = byId().get(id);
+      if (el?.type === "group" && Array.isArray(el.strokes)) {
+        for (const sid of el.strokes) if (live.has(sid)) out.add(sid);
+      }
+    }
+    return out;
+  }
+
+  /** Commits transformed elements + grouped ink strokes, syncing new stroke ids back onto group anchors. */
+  async function commitTransformed(els: BoardElement[], t: InkXf | null) {
+    if (!t || !t.ids.size) {
+      await put(els);
+      return;
+    }
+    const orderedIds = [...t.ids];
+    const cmds: EditCmd[] = [];
+    if (els.length) cmds.push({ cmd: "put_elements", board: board(), elements: els });
+    cmds.push({ cmd: "transform_ink", board: board(), ids: orderedIds, dx: t.dx, dy: t.dy, scale: t.scale, origin: [t.origin.x, t.origin.y] });
+    const out = await exec({ cmd: "batch", cmds });
+    if (!out) {
+      setInkXf(null);
+      setDraft(new Map());
+      return;
+    }
+    if (out.elements.length === orderedIds.length) {
+      const idMap = new Map(orderedIds.map((oldId, i) => [oldId, out.elements[i]]));
+      const updatedGroups = els
+        .filter((el) => el.type === "group" && Array.isArray(el.strokes))
+        .map((el) => ({ ...el, strokes: el.strokes!.map((sid) => idMap.get(sid) ?? sid) }));
+      if (updatedGroups.length) await put(updatedGroups, true);
+    }
+  }
+
+  /** Elements dragged along with the selection: group members and what's inside selected frames. */
   function withFrameContents(ids: Set<string>): { elements: BoardElement[]; strokeIds: Set<string> } {
     const all = elements();
+    const expanded = expandGroups(ids);
     const out = new Map<string, BoardElement>();
-    const strokeIds = new Set<string>();
-    for (const id of ids) {
+    for (const id of expanded) {
       const e = byId().get(id);
       if (!e || e.locked) continue;
       out.set(id, e);
@@ -727,12 +753,15 @@ export function BoardScreen(props: { name: string; focus?: string }) {
           const ob = free ? normBox({ x: n(o.x), y: n(o.y) }, { x: n(o.x) + n(o.w), y: n(o.y) + n(o.h) }) : boxOf(o);
           if ((!isConnector(o) || free) && inside(ob, fb)) out.set(o.id, o);
         }
-      } else if (e.type === "overlay") {
-        const c = overlayContents(e);
-        for (const o of c.elements) if (!out.has(o.id)) out.set(o.id, o);
-        for (const sid of c.strokeIds) strokeIds.add(sid);
       }
     }
+    // Include any group siblings of elements pulled by frames.
+    const finalIds = expandGroups(new Set(out.keys()));
+    for (const id of finalIds) {
+      const e = byId().get(id);
+      if (e && !e.locked && !out.has(id)) out.set(id, e);
+    }
+    const strokeIds = groupStrokeIds(new Set(out.keys()));
     // Bound arrows follow their ends by themselves.
     return { elements: [...out.values()].filter((e) => !isConnector(e) || (!e.from && !e.to)), strokeIds };
   }
@@ -774,6 +803,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
   function onPointerDown(e: PointerEvent) {
     const target = e.target as HTMLElement;
     if (target.closest(".board-ui")) return;
+    if (toolMenu()) setToolMenu(null);
     if (editingId() && target.closest(".board-editing")) return;
     if (editingId()) setEditingId(null);
     const p = toWorld(e.clientX, e.clientY);
@@ -784,9 +814,10 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     }
     const palmGuard = (native() || sawPen) && !fingerDraws() && (isInkTool(t) || t === "eraser" || t === "lasso");
     if (e.pointerType === "touch") {
+      lastTouchAt = performance.now();
       if (palmGuard) {
         const contact = Math.max(e.width || 0, e.height || 0);
-        if (pencilActive || performance.now() - lastPencilAt < 400 || contact > 48) return;
+        if (pencilActive || performance.now() - lastPencilAt < 600 || contact > 36) return;
       }
       touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (touches.size === 2) return startPinch(e);
@@ -842,20 +873,34 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     }
     if (t === "select") {
       const handle = target.closest<HTMLElement>("[data-handle]")?.dataset.handle;
-      if (handle && id) {
-        const orig = byId().get(id)!;
-        if (orig.locked) return;
-        const c = orig.type === "overlay" ? overlayContents(orig) : { elements: [], strokeIds: new Set<string>() };
-        start(e, { kind: "resize", start: p, orig, corner: handle, children: c.elements, strokeIds: c.strokeIds });
-        return;
+      if (handle) {
+        const singleEl = id ? byId().get(id) : undefined;
+        if (singleEl) {
+          if (singleEl.locked) return;
+          start(e, { kind: "resize", start: p, box: boxOf(singleEl), orig: [singleEl], corner: handle, strokeIds: groupStrokeIds(new Set([singleEl.id])), single: true });
+          return;
+        }
+        const mbox = multiSelectionBox();
+        if (mbox) {
+          const orig = selectedBoxes().filter((el) => !el.locked);
+          if (orig.length) {
+            start(e, { kind: "resize", start: p, box: mbox, orig, corner: handle, strokeIds: groupStrokeIds(selected()), single: false });
+            return;
+          }
+        }
       }
       if (id) {
         const el = byId().get(id);
+        const members = expandGroups(new Set([id]));
         let sel = new Set(selected());
         if (e.shiftKey) {
-          if (sel.has(id)) sel.delete(id);
-          else sel.add(id);
-        } else if (!sel.has(id)) sel = new Set([id]);
+          const allIn = [...members].every((m) => sel.has(m));
+          for (const m of members) {
+            if (allIn) sel.delete(m);
+            else sel.add(m);
+          }
+        } else if (!sel.has(id)) sel = members;
+        else sel = expandGroups(sel);
         setSelected(sel);
         if (sel.has(id) && !el?.locked) {
           const moved = withFrameContents(sel);
@@ -909,8 +954,10 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     setInkXf(null);
     setErasing(new Set<string>());
     const [a, b] = [...touches.entries()];
+    if (!a || !b) return;
     capture(e);
-    setDrag({ kind: "pinch", ids: [a[0], b[0]], dist: Math.hypot(a[1].x - b[1].x, a[1].y - b[1].y) || 1, mid: { x: (a[1].x + b[1].x) / 2, y: (a[1].y + b[1].y) / 2 }, cam: cam(), startedAt: performance.now() });
+    const dist = Math.max(16, Math.hypot(a[1].x - b[1].x, a[1].y - b[1].y));
+    setDrag({ kind: "pinch", ids: [a[0], b[0]], dist, mid: { x: (a[1].x + b[1].x) / 2, y: (a[1].y + b[1].y) / 2 }, cam: cam(), startedAt: performance.now() });
     repaint();
   }
 
@@ -933,15 +980,19 @@ export function BoardScreen(props: { name: string; focus?: string }) {
   }
 
   function onPointerMove(e: PointerEvent) {
+    if (e.pointerType === "touch") lastTouchAt = performance.now();
     if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const d = drag();
     if (!d) return;
     if (d.kind === "pinch") {
+      if (e.pointerId !== d.ids[0] && e.pointerId !== d.ids[1]) return;
       const a = touches.get(d.ids[0]);
       const b = touches.get(d.ids[1]);
       if (!a || !b) return;
+      const curDist = Math.hypot(a.x - b.x, a.y - b.y);
+      if (curDist < 12) return;
       const r = container.getBoundingClientRect();
-      const z = Math.min(4, Math.max(0.1, (d.cam.z * Math.hypot(a.x - b.x, a.y - b.y)) / d.dist));
+      const z = Math.min(4, Math.max(0.1, (d.cam.z * curDist) / d.dist));
       const mid = { x: (a.x + b.x) / 2 - r.left, y: (a.y + b.y) / 2 - r.top };
       // The board point under the starting midpoint follows the fingers' midpoint.
       const wx = (d.mid.x - r.left - d.cam.x) / d.cam.z;
@@ -1008,11 +1059,11 @@ export function BoardScreen(props: { name: string; focus?: string }) {
         break;
       }
       case "resize": {
-        const o = boxOf(d.orig);
-        let { x, y, w, h } = o;
+        const o = d.box;
         const dx = Math.round(p.x - d.start.x);
         const dy = Math.round(p.y - d.start.y);
-        const keepAspect = (isImageElement(d.orig) || d.orig.type === "overlay") && !e.shiftKey && o.w > 0 && o.h > 0;
+        const singleEl = d.single ? d.orig[0] : null;
+        const keepAspect = (!singleEl || isImageElement(singleEl) || singleEl.type === "group") && (!singleEl || !e.shiftKey) && o.w > 0 && o.h > 0;
         if (keepAspect) {
           // Anchor at the opposite corner and scale uniformly along the corner diagonal.
           const ox = d.corner.includes("w") ? o.x + o.w : o.x;
@@ -1021,24 +1072,21 @@ export function BoardScreen(props: { name: string; focus?: string }) {
           const sy = d.corner.includes("s") ? 1 : -1;
           const proj = ((p.x - ox) * sx * o.w + (p.y - oy) * sy * o.h) / (o.w * o.w + o.h * o.h);
           const scale = Math.max(20 / Math.min(o.w, o.h), proj);
-          w = Math.max(20, Math.round(o.w * scale));
-          h = Math.max(20, Math.round(o.h * scale));
-          x = d.corner.includes("w") ? ox - w : ox;
-          y = d.corner.includes("n") ? oy - h : oy;
-          const next = new Map<string, BoardElement>([[d.orig.id, { ...d.orig, x, y, w, h }]]);
-          if (d.orig.type === "overlay") {
-            const actualScale = w / o.w;
-            const t: InkXf = { ids: d.strokeIds, dx: 0, dy: 0, scale: actualScale, origin: { x: ox, y: oy } };
-            for (const c of d.children) next.set(c.id, xfElement(c, t));
-            if (d.strokeIds.size) setInkXf(t);
+          const t: InkXf = { ids: d.strokeIds, dx: 0, dy: 0, scale, origin: { x: ox, y: oy } };
+          const next = new Map<string, BoardElement>();
+          for (const el of d.orig) {
+            const np = xfPt(t, n(el.x), n(el.y));
+            next.set(el.id, { ...el, x: Math.round(np.x), y: Math.round(np.y), w: Math.max(20, Math.round(n(el.w) * scale)), h: Math.max(20, Math.round(n(el.h) * scale)) });
           }
+          if (d.strokeIds.size) setInkXf(t);
           setDraft(next);
-        } else {
+        } else if (singleEl) {
+          let { x, y, w, h } = o;
           if (d.corner.includes("e")) w = o.w + dx;
           if (d.corner.includes("s")) h = o.h + dy;
           if (d.corner.includes("w")) (x = o.x + Math.min(dx, o.w - 20)), (w = o.w - dx);
           if (d.corner.includes("n")) (y = o.y + Math.min(dy, o.h - 20)), (h = o.h - dy);
-          setDraft(new Map([[d.orig.id, { ...d.orig, x, y, w: Math.max(20, w), h: Math.max(20, h) }]]));
+          setDraft(new Map([[singleEl.id, { ...singleEl, x, y, w: Math.max(20, w), h: Math.max(20, h) }]]));
         }
         break;
       }
@@ -1048,10 +1096,10 @@ export function BoardScreen(props: { name: string; focus?: string }) {
         for (const el of elements()) {
           if (el.locked || el.hidden) continue;
           const b = isConnector(el) ? connectorBox(el) : boxOf(el);
-          // Frames & overlays only when wholly inside, so selecting things on them doesn't take them too.
-          if (b && (el.type === "frame" || el.type === "overlay" ? inside(b, m) : intersects(b, m))) sel.add(el.id);
+          // Frames only when wholly inside, so selecting things on them doesn't take them too.
+          if (b && (el.type === "frame" ? inside(b, m) : intersects(b, m))) sel.add(el.id);
         }
-        setSelected(sel);
+        setSelected(expandGroups(sel));
         setDrag({ ...d, now: p });
         break;
       }
@@ -1072,6 +1120,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
   }
 
   async function onPointerUp(e: PointerEvent) {
+    if (e.pointerType === "touch") lastTouchAt = performance.now();
     touches.delete(e.pointerId);
     const d = drag();
     if (!d) return;
@@ -1119,39 +1168,19 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       }
       case "move":
         if (d.moved) {
-          const t = inkXf();
-          const els = [...draft().values()];
-          if (t && t.ids.size) {
-            const cmds: EditCmd[] = [
-              { cmd: "put_elements", board: board(), elements: els },
-              { cmd: "transform_ink", board: board(), ids: [...t.ids], dx: t.dx, dy: t.dy, scale: 1, origin: [0, 0] },
-            ];
-            if (!(await exec({ cmd: "batch", cmds }))) (setInkXf(null), setDraft(new Map()));
-          } else {
-            await put(els);
-          }
+          await commitTransformed([...draft().values()], inkXf());
         }
         // The pointer is captured, so links and code copy controls in cards get no click of their own.
         else clickLink(d.down);
         break;
       case "resize": {
-        const t = inkXf();
-        const els = [...draft().values()];
-        if (t && t.ids.size) {
-          const cmds: EditCmd[] = [
-            { cmd: "put_elements", board: board(), elements: els },
-            { cmd: "transform_ink", board: board(), ids: [...t.ids], dx: t.dx, dy: t.dy, scale: t.scale, origin: [t.origin.x, t.origin.y] },
-          ];
-          if (!(await exec({ cmd: "batch", cmds }))) (setInkXf(null), setDraft(new Map()));
-        } else {
-          await put(els);
-        }
+        await commitTransformed([...draft().values()], inkXf());
         break;
       }
       case "create": {
         const el = newElement(d.tool, normBox(d.start, d.now));
         setTool("select");
-        await add([el], isTextual(el) && el.type !== "overlay");
+        await add([el], isTextual(el));
         break;
       }
       case "connect": {
@@ -1183,7 +1212,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     if (!id) {
       const p = toWorld(e.clientX, e.clientY);
       const hit = [...elements()]
-        .filter((x) => !x.hidden && !isConnector(x) && x.type !== "overlay")
+        .filter((x) => !x.hidden && !isConnector(x) && x.type !== "group")
         .sort((a, b) => (a.type === "frame" ? 0 : 1) - (b.type === "frame" ? 0 : 1) || n(a.z) - n(b.z))
         .reverse()
         .find((x) => p.x >= n(x.x) && p.x <= n(x.x) + n(x.w) && p.y >= n(x.y) && p.y <= n(x.y) + n(x.h));
@@ -1218,6 +1247,8 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       }
     };
     // WebKit's trackpad pinch: `scale` is relative to the gesture's start.
+    // On iOS/touch screens, two-finger pinch is handled by pointer events; ignore gesture events
+    // (while still updating lastScale so a late event after finger-lift never jumps).
     let lastScale = 1;
     const gstart = (e: Event) => {
       e.preventDefault();
@@ -1225,19 +1256,41 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     };
     const gchange = (e: Event) => {
       e.preventDefault();
-      // On a touch screen two fingers are handled as pointers (startPinch).
-      if (touches.size) return;
       const g = e as Event & { scale: number; clientX: number; clientY: number };
-      zoomAt(g.scale / lastScale, g.clientX, g.clientY);
+      if (isIOS || touches.size || performance.now() - lastTouchAt < 500) {
+        lastScale = g.scale;
+        return;
+      }
+      const factor = g.scale / (lastScale || 1);
       lastScale = g.scale;
+      if (factor > 0.5 && factor < 2) zoomAt(factor, g.clientX, g.clientY);
+    };
+    // Always clear stale touch points even if pointerup/pointercancel fires outside `container`.
+    const clearTouch = (e: PointerEvent) => {
+      if (e.pointerType !== "touch") return;
+      lastTouchAt = performance.now();
+      touches.delete(e.pointerId);
+      const d = drag();
+      if (d?.kind === "pinch" && (!touches.has(d.ids[0]) || !touches.has(d.ids[1]))) setDrag(null);
+    };
+    const clearAllTouches = () => {
+      touches.clear();
+      const d = drag();
+      if (d && (d.kind === "pinch" || (d.kind === "pan" && d.touch))) setDrag(null);
     };
     container.addEventListener("wheel", wheel, { passive: false });
     container.addEventListener("gesturestart", gstart);
     container.addEventListener("gesturechange", gchange);
+    window.addEventListener("pointerup", clearTouch);
+    window.addEventListener("pointercancel", clearTouch);
+    window.addEventListener("blur", clearAllTouches);
     onCleanup(() => {
       container.removeEventListener("wheel", wheel);
       container.removeEventListener("gesturestart", gstart);
       container.removeEventListener("gesturechange", gchange);
+      window.removeEventListener("pointerup", clearTouch);
+      window.removeEventListener("pointercancel", clearTouch);
+      window.removeEventListener("blur", clearAllTouches);
     });
   });
 
@@ -1246,17 +1299,14 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     const { elements: els, strokeIds } = withFrameContents(selected());
     const moved = els.map((o) => ({ ...o, x: n(o.x) + dx, y: n(o.y) + dy }));
     if (strokeIds.size) {
-      const cmds: EditCmd[] = [];
-      if (moved.length) cmds.push({ cmd: "put_elements", board: board(), elements: moved });
-      cmds.push({ cmd: "transform_ink", board: board(), ids: [...strokeIds], dx, dy, scale: 1, origin: [0, 0] });
-      void exec({ cmd: "batch", cmds });
+      void commitTransformed(moved, { ids: strokeIds, dx, dy, scale: 1, origin: { x: 0, y: 0 } });
     } else if (moved.length) {
       void put(moved);
     }
   }
 
   function copy(writeClipboard = true) {
-    clipboard = elements().filter((e) => selected().has(e.id)).map((e) => ({ ...e }));
+    clipboard = elements().filter((e) => selected().has(e.id) && e.type !== "group").map((e) => ({ ...e }));
     // Also replace any old system image and ensure a subsequent native paste event fires.
     if (writeClipboard) void navigator.clipboard?.writeText("ntpd:board-elements").catch(() => {});
   }
@@ -1264,7 +1314,14 @@ export function BoardScreen(props: { name: string; focus?: string }) {
   function pasteElements() {
     if (!clipboard.length) return;
     const z = maxZ();
-    void add(clipboard.map((e, i) => ({ ...e, x: n(e.x) + 24, y: n(e.y) + 24, z: e.type === "frame" ? n(e.z) : z + 1 + i })));
+    const groupMap = new Map<string, string>();
+    const mapGroup = (g: string | undefined) => {
+      if (!g) return undefined;
+      let next = groupMap.get(g);
+      if (!next) (next = newGroupId()), groupMap.set(g, next);
+      return next;
+    };
+    void add(clipboard.map((e, i) => ({ ...e, group: mapGroup(e.group), x: n(e.x) + 24, y: n(e.y) + 24, z: e.type === "frame" ? n(e.z) : z + 1 + i })));
     // Pasting again goes further down.
     clipboard = clipboard.map((e) => ({ ...e, x: n(e.x) + 24, y: n(e.y) + 24 }));
   }
@@ -1416,12 +1473,21 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     void put(els.map((e, i) => ({ ...e, z: edge + i })));
   }
 
-  // --- PureRef & 3D blocking actions ---
+  // --- Selection, grouping & reference layout ---
   const selectedEls = createMemo(() => elements().filter((e) => selected().has(e.id)));
   const selectedBoxes = createMemo(() => selectedEls().filter((e) => !isConnector(e)));
-  const selectedImages = createMemo(() => selectedBoxes().filter(isImageElement));
-  const selectedGrid = createMemo(() => (selectedBoxes().length === 1 && selectedBoxes()[0].type === "grid" ? selectedBoxes()[0] : null));
+  const layoutBoxes = createMemo(() => selectedBoxes().filter((e) => !e.locked && e.type !== "frame" && e.type !== "group"));
   const allLocked = createMemo(() => selectedEls().length > 0 && selectedEls().every((e) => !!e.locked));
+  const colorableSelected = createMemo(() => selectedEls().some((e) => !isImageElement(e) && e.type !== "group"));
+
+  const canGroup = createMemo(() => {
+    const els = selectedEls().filter((e) => e.type !== "frame");
+    const hasInk = inkSel().size > 0;
+    if (!hasInk && els.length < 2) return false;
+    if (!hasInk && els.every((e) => e.group && e.group === els[0].group)) return false;
+    return true;
+  });
+  const canUngroup = createMemo(() => selectedEls().some((e) => !!e.group || e.type === "group"));
 
   const patchSelected = (fn: (e: BoardElement) => BoardElement) => {
     const els = selectedEls();
@@ -1433,33 +1499,60 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     patchSelected((e) => ({ ...e, locked: next || undefined }));
   };
 
-  const toggleFlip = (axis: "x" | "y") => {
-    const key = axis === "x" ? "flipX" : "flipY";
-    const imgs = selectedImages();
-    if (!imgs.length) return;
-    void put(imgs.map((e) => ({ ...e, [key]: !e[key] || undefined })));
-  };
+  /** Groups selected elements and/or ink strokes under one shared group id. */
+  async function groupSelection() {
+    const els = selectedEls().filter((e) => e.type !== "frame");
+    const selStrokes = [...inkSel()].map((id) => strokeById().get(id)).filter((s): s is StrokeView => !!s);
+    if (!selStrokes.length && els.length < 2) return;
+    const gid = newGroupId();
+    const cmds: EditCmd[] = [];
+    if (els.length) {
+      cmds.push({ cmd: "put_elements", board: board(), elements: els.map((e) => ({ ...e, group: gid })) });
+    }
+    if (selStrokes.length) {
+      const x1 = Math.min(...selStrokes.map((s) => s.bounds[0]));
+      const y1 = Math.min(...selStrokes.map((s) => s.bounds[1]));
+      const x2 = Math.max(...selStrokes.map((s) => s.bounds[2]));
+      const y2 = Math.max(...selStrokes.map((s) => s.bounds[3]));
+      const pad = 8;
+      const anchorEl: BoardElement = {
+        id: "",
+        type: "group",
+        group: gid,
+        x: Math.round(x1 - pad),
+        y: Math.round(y1 - pad),
+        w: Math.max(24, Math.round(x2 - x1 + pad * 2)),
+        h: Math.max(24, Math.round(y2 - y1 + pad * 2)),
+        z: maxZ() + 1,
+        strokes: selStrokes.map((s) => s.id),
+      };
+      cmds.push({ cmd: "add_elements", board: board(), elements: [anchorEl] });
+    }
+    const out = await exec({ cmd: "batch", cmds });
+    if (out) {
+      setInkSel(new Set<string>());
+      setSelected(new Set([...els.map((e) => e.id), ...out.elements]));
+    }
+  }
 
-  const toggleGrayscale = () => {
-    const imgs = selectedImages();
-    if (!imgs.length) return;
-    const next = !imgs.every((e) => !!e.grayscale);
-    void put(imgs.map((e) => ({ ...e, grayscale: next || undefined })));
-  };
-
-  const setOpacity = (v: number) => {
-    const clamped = Math.round(Math.max(0.1, Math.min(1, v)) * 100) / 100;
-    patchSelected((e) => ({ ...e, opacity: clamped >= 1 ? undefined : clamped }));
-  };
-
-  const setCropEdge = (edge: 0 | 1 | 2 | 3, val: number) => {
-    const e = selectionBox();
-    if (!e || !isImageElement(e)) return;
-    const cur: [number, number, number, number] = [...(e.crop ?? [0, 0, 0, 0])] as [number, number, number, number];
-    cur[edge] = Math.round(Math.max(0, Math.min(0.45, val)) * 100) / 100;
-    const isZero = cur.every((x) => x === 0);
-    void put([{ ...e, crop: isZero ? undefined : cur }]);
-  };
+  /** Ungroups selected elements and releases any grouped ink strokes back to free strokes. */
+  async function ungroupSelection() {
+    const els = selectedEls();
+    const anchors = els.filter((e) => e.type === "group");
+    const members = els.filter((e) => e.type !== "group" && !!e.group);
+    if (!anchors.length && !members.length) return;
+    const cmds: EditCmd[] = [];
+    if (members.length) {
+      cmds.push({ cmd: "put_elements", board: board(), elements: members.map((e) => ({ ...e, group: undefined })) });
+    }
+    if (anchors.length) {
+      cmds.push({ cmd: "remove_elements", board: board(), ids: anchors.map((e) => e.id) });
+    }
+    const out = await exec({ cmd: "batch", cmds });
+    if (out) {
+      setSelected(new Set(members.map((e) => e.id)));
+    }
+  }
 
   /** Focuses camera on selected elements (or restores previous camera if already focused). */
   function focusSelection() {
@@ -1485,7 +1578,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
 
   /** Shelf-packs selected boxes (or all unlocked images when <2 selected) tightly without overlap. */
   function packSelection() {
-    const sel = selectedBoxes().filter((e) => !e.locked && e.type !== "frame" && e.type !== "overlay");
+    const sel = layoutBoxes();
     const items = sel.length >= 2 ? sel : elements().filter((e) => isImageElement(e) && !e.locked && !e.hidden);
     if (items.length < 2) return;
     const gap = 12;
@@ -1515,7 +1608,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
 
   /** Normalizes heights of selected boxes preserving aspect ratios and lays them out in a row. */
   function sameHeightSelection() {
-    const items = selectedBoxes().filter((e) => !e.locked && e.type !== "frame" && e.type !== "overlay");
+    const items = layoutBoxes();
     if (items.length < 2) return;
     const gap = 12;
     const avgH = Math.max(40, Math.round(items.reduce((a, e) => a + Math.max(20, n(e.h)), 0) / items.length));
@@ -1530,83 +1623,6 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       return next;
     });
     void put(updated);
-  }
-
-  /** Option A: locks the selected reference image and creates a tracing overlay directly over it. */
-  async function addOverlayOnSelected() {
-    const target = selectionBox();
-    if (!target) return;
-    const count = elements().filter((x) => x.type === "overlay").length + 1;
-    const overlay: BoardElement = {
-      id: "",
-      type: "overlay",
-      x: n(target.x),
-      y: n(target.y),
-      w: Math.max(40, n(target.w)),
-      h: Math.max(40, n(target.h)),
-      z: Math.max(maxZ(), n(target.z)) + 1,
-      text: tr(`Overlay ${count}`, `Калька ${count}`),
-    };
-    const cmds: EditCmd[] = [];
-    if (!target.locked) cmds.push({ cmd: "put_elements", board: board(), elements: [{ ...target, locked: true }] });
-    cmds.push({ cmd: "add_elements", board: board(), elements: [overlay] });
-    const out = await exec({ cmd: "batch", cmds });
-    if (out?.elements.length) setSelected(new Set(out.elements));
-  }
-
-  /** Option B: wraps selected elements and/or ink strokes in a new movable/scalable tracing overlay. */
-  async function groupIntoOverlay() {
-    const boxes = selectedBoxes().filter((e) => e.type !== "frame" && e.type !== "overlay");
-    const selStrokes = [...inkSel()].map((id) => strokeById().get(id)).filter((s): s is StrokeView => !!s);
-    if (!boxes.length && !selStrokes.length) return;
-    const xs1: number[] = boxes.map((e) => n(e.x));
-    const ys1: number[] = boxes.map((e) => n(e.y));
-    const xs2: number[] = boxes.map((e) => n(e.x) + n(e.w));
-    const ys2: number[] = boxes.map((e) => n(e.y) + n(e.h));
-    for (const s of selStrokes) {
-      xs1.push(s.bounds[0]);
-      ys1.push(s.bounds[1]);
-      xs2.push(s.bounds[2]);
-      ys2.push(s.bounds[3]);
-    }
-    const pad = 16;
-    const x = Math.round(Math.min(...xs1) - pad);
-    const y = Math.round(Math.min(...ys1) - pad);
-    const w = Math.max(60, Math.round(Math.max(...xs2) - Math.min(...xs1) + pad * 2));
-    const h = Math.max(60, Math.round(Math.max(...ys2) - Math.min(...ys1) + pad * 2));
-    const count = elements().filter((el) => el.type === "overlay").length + 1;
-    const minElZ = boxes.length ? Math.min(...boxes.map((e) => n(e.z))) : maxZ() + 1;
-    const overlay: BoardElement = { id: "", type: "overlay", x, y, w, h, z: minElZ, text: tr(`Overlay ${count}`, `Калька ${count}`) };
-    const out = await add([overlay]);
-    if (out?.length) {
-      setInkSel(new Set<string>());
-      setSelected(new Set(out));
-    }
-  }
-
-  const layersList = createMemo(() =>
-    elements()
-      .filter((e) => e.type === "overlay" || e.type === "grid" || e.type === "frame" || isImageElement(e))
-      .sort((a, b) => n(b.z) - n(a.z)),
-  );
-
-  function layerLabel(e: BoardElement): string {
-    if (e.type === "overlay") return e.text || tr("Overlay", "Калька");
-    if (e.type === "frame") return e.text || tr("Frame", "Фрейм");
-    if (e.type === "grid") return tr(`Grid ${e.cols ?? 3}×${e.rows ?? 3}`, `Сетка ${e.cols ?? 3}×${e.rows ?? 3}`);
-    return tr("Reference", "Референс");
-  }
-
-  function nudgeLayerZ(e: BoardElement, dir: 1 | -1) {
-    const list = layersList();
-    const idx = list.findIndex((x) => x.id === e.id);
-    const swapIdx = idx - dir; // list is sorted descending by z
-    if (swapIdx < 0 || swapIdx >= list.length) return;
-    const other = list[swapIdx];
-    const z1 = n(e.z);
-    const z2 = n(other.z);
-    if (z1 === z2) void put([{ ...e, z: z1 + dir }]);
-    else void put([{ ...e, z: z2 }, { ...other, z: z1 }]);
   }
 
   // Keys are `board` commands (commands.ts; App dispatches them while the board is in front),
@@ -1642,15 +1658,10 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       bc("board.to-back", () => tr("Send to back", "На задний план"), () => setZ(false), { enabled: hasSel }),
       bc("board.focus", () => tr("Focus on selection", "Фокус на выделенном"), () => focusSelection(), { enabled: () => selectedBoxes().length > 0 || !!prevFocusCam }),
       bc("board.pack", () => tr("Pack references", "Упаковать референсы (Pack)"), () => packSelection()),
-      bc("board.same-height", () => tr("Same height", "Выровнять по одной высоте"), () => sameHeightSelection(), { enabled: () => selectedBoxes().length >= 2 }),
+      bc("board.same-height", () => tr("Same height", "Выровнять по одной высоте"), () => sameHeightSelection(), { enabled: () => layoutBoxes().length >= 2 }),
       bc("board.lock", () => tr("Lock / unlock", "Заблокировать / разблокировать"), () => toggleLocked(), { enabled: hasSel }),
-      bc("board.flip-h", () => tr("Flip horizontally", "Отразить по горизонтали"), () => toggleFlip("x"), { enabled: () => selectedImages().length > 0 }),
-      bc("board.flip-v", () => tr("Flip vertically", "Отразить по вертикали"), () => toggleFlip("y"), { enabled: () => selectedImages().length > 0 }),
-      bc("board.grayscale", () => tr("Grayscale (selection)", "Чёрно-белый (выделенное)"), () => toggleGrayscale(), { enabled: () => selectedImages().length > 0 }),
-      bc("board.board-grayscale", () => tr("Grayscale board mode", "Чёрно-белый режим всей доски"), () => setBoardGrayscale((v) => !v)),
-      bc("board.overlay-over", () => tr("Add overlay over reference", "Добавить кальку поверх референса"), () => void addOverlayOnSelected(), { enabled: () => !!selectionBox() }),
-      bc("board.group-overlay", () => tr("Group into tracing overlay", "Сгруппировать в слой-кальку"), () => void groupIntoOverlay(), { enabled: () => selectedBoxes().length > 0 || inkSel().size > 0 }),
-      bc("board.layers", () => tr("Layers panel", "Панель слоёв"), () => setLayersOpen((v) => !v)),
+      bc("board.group", () => tr("Group", "Сгруппировать"), () => void groupSelection(), { enabled: canGroup }),
+      bc("board.ungroup", () => tr("Ungroup", "Разгруппировать"), () => void ungroupSelection(), { enabled: canUngroup }),
       bc("board.rename", () => tr("Rename board", "Переименовать доску"), () => setRenaming(props.name)),
       bc("board.delete", () => tr("Delete selection", "Удалить выделенное"), () => void removeSelection(), { enabled: () => hasSel() || inkSel().size > 0 }),
       bc("board.deselect", () => tr("Clear selection", "Снять выделение"), () => (setSelected(new Set<string>()), setInkSel(new Set<string>()), setTool("select")), { hidden: true }),
@@ -1705,12 +1716,28 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     if (sel.length !== 1) return null;
     return sel[0];
   });
+  const multiSelectionBox = createMemo((): Box | null => {
+    const sel = selectedBoxes();
+    if (sel.length < 2 || sel.some((e) => e.locked)) return null;
+    const x1 = Math.min(...sel.map((e) => n(e.x)));
+    const y1 = Math.min(...sel.map((e) => n(e.y)));
+    const x2 = Math.max(...sel.map((e) => n(e.x) + n(e.w)));
+    const y2 = Math.max(...sel.map((e) => n(e.y) + n(e.h)));
+    return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+  });
+  const hideSelbar = () => {
+    const d = drag();
+    if (!d) return false;
+    // Ignore unmoved touch pans so palm rest on iPad never flickers the selection bar.
+    if (d.kind === "pan" && d.touch && !d.moved) return false;
+    return true;
+  };
 
   // --- to the graph ---
   const [savingName, setSavingName] = createSignal<string | null>(null);
   const savable = createMemo(() => {
     const e = selectionBox();
-    return e && ["card", "sticky", "text"].includes(e.type) && selected().size === 1 ? e : null;
+    return e && ["card", "sticky", "text"].includes(e.type) && !isImageElement(e) && selected().size === 1 ? e : null;
   });
   createEffect(on(savable, () => setSavingName(null)));
   async function saveCard(asBlock: boolean, page: string | null = null) {
@@ -1753,7 +1780,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     <div
       ref={container}
       class={`board tool-${tool()}`}
-      classList={{ panning: drag()?.kind === "pan", "board-grayscale": boardGrayscale() }}
+      classList={{ panning: drag()?.kind === "pan" }}
       style={grid()}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -1765,6 +1792,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
         if ((e.target as HTMLElement).closest(".board-md img")) e.preventDefault();
       }}
     >
+      <div class="board-stage">
       <div class="board-world" style={{ transform: `translate(${cam().x}px, ${cam().y}px) scale(${cam().z})` }}>
         <For each={frames()}>{(id) => <Item id={id} />}</For>
         <For each={boxes()}>{(id) => <Item id={id} />}</For>
@@ -1868,8 +1896,16 @@ export function BoardScreen(props: { name: string; focus?: string }) {
             </div>
           )}
         </Show>
+        <Show when={tool() === "select" && !drag() && !inkSel().size ? multiSelectionBox() : null}>
+          {(b) => (
+            <div class="board-handles board-handles-group" style={{ left: `${b().x}px`, top: `${b().y}px`, width: `${b().w}px`, height: `${b().h}px`, "--z": cam().z }}>
+              <For each={["nw", "ne", "sw", "se"]}>{(c) => <div class={`board-handle ${c}`} data-handle={c} />}</For>
+            </div>
+          )}
+        </Show>
       </div>
       <canvas ref={wet} class="board-wet" />
+      </div>
 
       <div class="board-ui board-title" onPointerDown={(e) => e.stopPropagation()}>
         <a onClick={() => navigate({ kind: "boards" })}>{tr("Boards", "Доски")}</a> /{" "}
@@ -1903,136 +1939,18 @@ export function BoardScreen(props: { name: string; focus?: string }) {
         >
           {tr("Document", "Документ")}
         </button>
-        <Show when={isTauri() && !isIOS}>
-          <button
-            class="text-button"
-            classList={{ active: alwaysOnTop() }}
-            title={tr("Pin window always on top (PureRef / Always on Top)", "Закрепить окно поверх остальных (PureRef / Always on Top)")}
-            onClick={() => void toggleAlwaysOnTop()}
-          >
-            📌
-          </button>
-        </Show>
         <Show when={!isIOS}>
           <button
             class="text-button"
             classList={{ active: refMode() }}
-            title={tr("Reference mode: hide sidebars and header", "Режим референсов: скрыть боковые панели и шапку")}
+            title={tr("Clean screen: hide sidebars and header", "Чистый экран: скрыть боковые панели и шапку")}
             onClick={() => setRefMode((v) => !v)}
           >
             {refMode() ? tr("Exit", "Выйти") : tr("Clean screen", "Чистый экран")}
           </button>
         </Show>
-        <button
-          class="text-button"
-          classList={{ active: boardGrayscale() }}
-          title={tr("Grayscale board mode (check values and silhouette)", "Чёрно-белый режим доски (проверка тона и силуэта)")}
-          onClick={() => setBoardGrayscale((v) => !v)}
-        >
-          {tr("B/W", "Ч/Б")}
-        </button>
-        <button
-          class="text-button"
-          classList={{ active: layersOpen() }}
-          title={tr("Layers & overlays panel", "Панель слоёв и калек")}
-          onClick={() => setLayersOpen((v) => !v)}
-        >
-          {tr("Layers", "Слои")}
-        </button>
       </div>
-      <Show when={layersOpen()}>
-        <div class="board-ui board-layers" onPointerDown={(e) => e.stopPropagation()}>
-          <div class="board-layers-head">
-            <span>{tr("Layers", "Слои")}</span>
-            <span class="spacer" />
-            <button
-              class="text-button"
-              title={tr("Add tracing overlay at screen center", "Добавить слой-кальку в центр экрана")}
-              onClick={() => {
-                const r = container.getBoundingClientRect();
-                const c = toWorld(r.left + r.width / 2, r.top + r.height / 2);
-                void add([newElement("overlay", { x: c.x, y: c.y, w: 0, h: 0 })]);
-              }}
-            >
-              {tr("+ Overlay", "+ Калька")}
-            </button>
-            <button
-              class="text-button"
-              title={tr("Add proportion grid at screen center", "Добавить сетку пропорций в центр экрана")}
-              onClick={() => {
-                const r = container.getBoundingClientRect();
-                const c = toWorld(r.left + r.width / 2, r.top + r.height / 2);
-                void add([newElement("grid", { x: c.x, y: c.y, w: 0, h: 0 })]);
-              }}
-            >
-              {tr("+ Grid", "+ Сетка")}
-            </button>
-          </div>
-          <div class="board-layers-list">
-            <Show when={layersList().length} fallback={<div class="board-layers-empty">{tr("No overlays, grids, or references", "Нет калек, сеток или референсов")}</div>}>
-              <For each={layersList()}>
-                {(el) => (
-                  <div
-                    class="board-layer-row"
-                    classList={{ selected: selected().has(el.id), hidden: !!el.hidden }}
-                    onClick={() => setSelected(new Set([el.id]))}
-                    onDblClick={() => {
-                      setSelected(new Set([el.id]));
-                      prevFocusCam = null;
-                      focusSelection();
-                    }}
-                  >
-                    <span class="board-layer-name" title={layerLabel(el)}>
-                      {layerLabel(el)}
-                    </span>
-                    <button
-                      class="icon-button"
-                      title={el.hidden ? tr("Show", "Показать") : tr("Hide", "Скрыть")}
-                      onClick={(ev) => {
-                        ev.stopPropagation();
-                        void put([{ ...el, hidden: !el.hidden || undefined }]);
-                      }}
-                    >
-                      {el.hidden ? "○" : "●"}
-                    </button>
-                    <button
-                      class="icon-button"
-                      title={el.locked ? tr("Unlock", "Разблокировать") : tr("Lock", "Заблокировать")}
-                      onClick={(ev) => {
-                        ev.stopPropagation();
-                        void put([{ ...el, locked: !el.locked || undefined }]);
-                      }}
-                    >
-                      {el.locked ? "🔒" : "🔓"}
-                    </button>
-                    <button
-                      class="icon-button"
-                      title={tr("Move up", "Выше")}
-                      onClick={(ev) => {
-                        ev.stopPropagation();
-                        nudgeLayerZ(el, 1);
-                      }}
-                    >
-                      ↑
-                    </button>
-                    <button
-                      class="icon-button"
-                      title={tr("Move down", "Ниже")}
-                      onClick={(ev) => {
-                        ev.stopPropagation();
-                        nudgeLayerZ(el, -1);
-                      }}
-                    >
-                      ↓
-                    </button>
-                  </div>
-                )}
-              </For>
-            </Show>
-          </div>
-        </div>
-      </Show>
-      <div class="board-ui board-toolbar">
+      <div class="board-ui board-toolbar" onPointerDown={(e) => e.stopPropagation()}>
         <div class="board-history">
           <For each={[{ cmd: "undo", label: () => tr("Undo", "Отменить"), icon: "↶" }, { cmd: "redo", label: () => tr("Redo", "Повторить"), icon: "↷" }] as const}>
             {(action) => (
@@ -2051,26 +1969,164 @@ export function BoardScreen(props: { name: string; focus?: string }) {
             )}
           </For>
         </div>
+        <span class="sep" />
         <div class="board-tools">
-          <For each={TOOLS}>
+          <For each={["select", "hand"] as Tool[]}>
             {(t) => (
               <button
                 class="icon-button"
-                classList={{ active: tool() === t.tool }}
-                title={toolTitle(t)}
-                onClick={() => {
-                  if (t.tool === "page") {
-                    const r = container.getBoundingClientRect();
-                    setPicking(toWorld(r.left + r.width / 2, r.top + r.height / 2));
-                  } else if (t.tool === "asset") {
-                    setPickingAsset(true);
-                  } else setTool(t.tool);
-                }}
+                classList={{ active: tool() === t }}
+                title={toolTitle(toolByName.get(t)!)}
+                onClick={() => pickTool(t)}
               >
-                {TOOL_ICONS[t.tool]()}
+                {TOOL_ICONS[t]()}
               </button>
             )}
           </For>
+          <span class="sep" />
+          <For each={["pen", "marker", "eraser", "lasso"] as Tool[]}>
+            {(t) => (
+              <button
+                class="icon-button"
+                classList={{ active: tool() === t }}
+                title={toolTitle(toolByName.get(t)!)}
+                onClick={() => pickTool(t)}
+              >
+                {TOOL_ICONS[t]()}
+              </button>
+            )}
+          </For>
+          <span class="sep" />
+          <div class="board-tool-group">
+            <button
+              class="icon-button has-menu"
+              classList={{ active: tool() === "card" || tool() === "sticky" || tool() === "text" }}
+              title={toolTitle(toolByName.get(noteTool())!)}
+              onClick={() => {
+                const cur = noteTool();
+                if (tool() === cur) setToolMenu((m) => (m === "notes" ? null : "notes"));
+                else (setTool(cur), setToolMenu("notes"));
+              }}
+            >
+              {TOOL_ICONS[noteTool()]()}
+            </button>
+            <Show when={toolMenu() === "notes"}>
+              <div class="board-tool-menu">
+                <For each={["card", "sticky", "text"] as NoteTool[]}>
+                  {(t) => (
+                    <button
+                      class="board-tool-menu-item"
+                      classList={{ active: tool() === t }}
+                      onClick={() => {
+                        setNoteTool(t);
+                        setTool(t);
+                        setToolMenu(null);
+                      }}
+                    >
+                      {TOOL_ICONS[t]()}
+                      <span>{toolByName.get(t)!.label()}</span>
+                    </button>
+                  )}
+                </For>
+              </div>
+            </Show>
+          </div>
+          <div class="board-tool-group">
+            <button
+              class="icon-button has-menu"
+              classList={{ active: tool() === "rect" || tool() === "ellipse" || tool() === "diamond" || tool() === "frame" }}
+              title={toolTitle(toolByName.get(shapeTool())!)}
+              onClick={() => {
+                const cur = shapeTool();
+                if (tool() === cur) setToolMenu((m) => (m === "shapes" ? null : "shapes"));
+                else (setTool(cur), setToolMenu("shapes"));
+              }}
+            >
+              {TOOL_ICONS[shapeTool()]()}
+            </button>
+            <Show when={toolMenu() === "shapes"}>
+              <div class="board-tool-menu">
+                <For each={["rect", "ellipse", "diamond", "frame"] as ShapeTool[]}>
+                  {(t) => (
+                    <button
+                      class="board-tool-menu-item"
+                      classList={{ active: tool() === t }}
+                      onClick={() => {
+                        setShapeTool(t);
+                        setTool(t);
+                        setToolMenu(null);
+                      }}
+                    >
+                      {TOOL_ICONS[t]()}
+                      <span>{toolByName.get(t)!.label()}</span>
+                    </button>
+                  )}
+                </For>
+              </div>
+            </Show>
+          </div>
+          <div class="board-tool-group">
+            <button
+              class="icon-button has-menu"
+              classList={{ active: tool() === "arrow" || tool() === "line" }}
+              title={toolTitle(toolByName.get(connTool())!)}
+              onClick={() => {
+                const cur = connTool();
+                if (tool() === cur) setToolMenu((m) => (m === "connectors" ? null : "connectors"));
+                else (setTool(cur), setToolMenu("connectors"));
+              }}
+            >
+              {TOOL_ICONS[connTool()]()}
+            </button>
+            <Show when={toolMenu() === "connectors"}>
+              <div class="board-tool-menu">
+                <For each={["arrow", "line"] as ConnTool[]}>
+                  {(t) => (
+                    <button
+                      class="board-tool-menu-item"
+                      classList={{ active: tool() === t }}
+                      onClick={() => {
+                        setConnTool(t);
+                        setTool(t);
+                        setToolMenu(null);
+                      }}
+                    >
+                      {TOOL_ICONS[t]()}
+                      <span>{toolByName.get(t)!.label()}</span>
+                    </button>
+                  )}
+                </For>
+              </div>
+            </Show>
+          </div>
+          <div class="board-tool-group">
+            <button
+              class="icon-button"
+              classList={{ active: toolMenu() === "insert" }}
+              title={tr("Insert image, page or query", "Вставить изображение, страницу или запрос")}
+              onClick={() => setToolMenu((m) => (m === "insert" ? null : "insert"))}
+            >
+              {TOOL_ICONS.plus()}
+            </button>
+            <Show when={toolMenu() === "insert"}>
+              <div class="board-tool-menu">
+                <For each={["asset", "page", "query"] as Tool[]}>
+                  {(t) => (
+                    <button
+                      class="board-tool-menu-item"
+                      onClick={() => {
+                        setToolMenu(null);
+                        pickTool(t);
+                      }}
+                    >
+                      {TOOL_ICONS[t]()}
+                      <span>{toolByName.get(t)!.label()}</span>
+                    </button>
+                  )}
+                </For>
+              </div>
+            </Show>
+          </div>
         </div>
       </div>
       <Show when={isInkTool(tool()) || tool() === "eraser"}>
@@ -2140,8 +2196,8 @@ export function BoardScreen(props: { name: string; focus?: string }) {
           </Show>
         </div>
       </Show>
-      <Show when={(selected().size > 0 || inkSel().size > 0) && !drag()}>
-        <div class="board-ui board-selbar">
+      <Show when={(selected().size > 0 || inkSel().size > 0) && !hideSelbar()}>
+        <div class="board-ui board-selbar" onPointerDown={(e) => e.stopPropagation()}>
           <Show when={inkSel().size > 0}>
             <For each={PEN_COLORS}>{(c) => <button class="swatch" title={tr(`Strokes: ${c === INK ? "ink" : c}`, `Штрихи: ${c === INK ? "чернила" : c}`)} style={{ background: c === INK ? "var(--ink)" : c }} onClick={() => void recolorInk(c)} />}</For>
             <label class="swatch swatch-custom" title={tr("Custom stroke color", "Свой цвет штрихов")}>
@@ -2156,101 +2212,64 @@ export function BoardScreen(props: { name: string; focus?: string }) {
             </Show>
           </Show>
           <Show when={selected().size > 0}>
-          <For each={PALETTE}>
-            {(c) => (
-              <button
-                class="swatch"
-                title={c}
-                style={{ background: colorVar(c) }}
-                onClick={() => void put(elements().filter((e) => selected().has(e.id)).map((e) => ({ ...e, color: c })))}
-              />
-            )}
-          </For>
-          <label class="swatch swatch-custom" title={tr("Custom color", "Свой цвет")}>
-            <input
-              type="color"
-              value={selectedEls()[0]?.color?.startsWith("#") ? selectedEls()[0]!.color! : "#0a84ff"}
-              onChange={(ev) => void put(elements().filter((e) => selected().has(e.id)).map((e) => ({ ...e, color: ev.currentTarget.value })))}
-            />
-          </label>
-          <button class="swatch none" title={tr("No color", "Без цвета")} onClick={() => void put(elements().filter((e) => selected().has(e.id)).map((e) => ({ ...e, color: undefined })))} />
-          <span class="sep" />
-          <button class="text-button" title={tr(`Bring to front (${shortcut("]")})`, `Наверх (${shortcut("]")})`)} onClick={() => setZ(true)}>
-            {tr("Front", "Наверх")}
-          </button>
-          <button class="text-button" title={tr(`Send to back (${shortcut("[")})`, `Вниз (${shortcut("[")})`)} onClick={() => setZ(false)}>
-            {tr("Back", "Вниз")}
-          </button>
-          <span class="sep" />
-          <button class="text-button" classList={{ active: allLocked() }} title={tr("Lock / unlock (prevent moving reference while drawing)", "Заблокировать / разблокировать (чтобы не сдвигать реф при рисовании)")} onClick={() => toggleLocked()}>
-            {allLocked() ? "🔓" : "🔒"}
-          </button>
-          <button class="text-button" title={tr("Zoom selection to fit screen (click again to restore camera)", "Приблизить выделенное на весь экран (повторно — вернуть камеру)")} onClick={() => focusSelection()}>
-            {tr("Focus", "Фокус")}
-          </button>
-          <label class="board-opacity" title={tr("Opacity", "Прозрачность")}>
-            <input
-              type="range"
-              min="0.1"
-              max="1"
-              step="0.05"
-              value={selectedEls()[0]?.opacity ?? 1}
-              onInput={(ev) => setOpacity(Number(ev.currentTarget.value))}
-            />
-          </label>
-          <Show when={selectedImages().length > 0}>
+            <Show when={colorableSelected()}>
+              <For each={PALETTE}>
+                {(c) => (
+                  <button
+                    class="swatch"
+                    title={c}
+                    style={{ background: colorVar(c) }}
+                    onClick={() => void put(elements().filter((e) => selected().has(e.id) && !isImageElement(e) && e.type !== "group").map((e) => ({ ...e, color: c })))}
+                  />
+                )}
+              </For>
+              <label class="swatch swatch-custom" title={tr("Custom color", "Свой цвет")}>
+                <input
+                  type="color"
+                  value={selectedEls()[0]?.color?.startsWith("#") ? selectedEls()[0]!.color! : "#0a84ff"}
+                  onChange={(ev) => void put(elements().filter((e) => selected().has(e.id) && !isImageElement(e) && e.type !== "group").map((e) => ({ ...e, color: ev.currentTarget.value })))}
+                />
+              </label>
+              <button class="swatch none" title={tr("No color", "Без цвета")} onClick={() => void put(elements().filter((e) => selected().has(e.id) && !isImageElement(e) && e.type !== "group").map((e) => ({ ...e, color: undefined })))} />
+              <span class="sep" />
+            </Show>
+            <button class="text-button" title={tr(`Bring to front (${shortcut("]")})`, `Наверх (${shortcut("]")})`)} onClick={() => setZ(true)}>
+              {tr("Front", "Наверх")}
+            </button>
+            <button class="text-button" title={tr(`Send to back (${shortcut("[")})`, `Вниз (${shortcut("[")})`)} onClick={() => setZ(false)}>
+              {tr("Back", "Вниз")}
+            </button>
             <span class="sep" />
-            <button class="text-button" title={tr("Flip horizontally", "Отразить по горизонтали")} onClick={() => toggleFlip("x")}>
-              ⇄
+            <button class="text-button" classList={{ active: allLocked() }} title={tr("Lock / unlock", "Заблокировать / разблокировать")} onClick={() => toggleLocked()}>
+              {allLocked() ? "🔓" : "🔒"}
             </button>
-            <button class="text-button" title={tr("Flip vertically", "Отразить по вертикали")} onClick={() => toggleFlip("y")}>
-              ⇅
+            <button class="text-button" title={tr("Zoom selection to fit screen (click again to restore camera)", "Приблизить выделенное (повторно — вернуть камеру)")} onClick={() => focusSelection()}>
+              {tr("Focus", "Фокус")}
             </button>
-            <button class="text-button" classList={{ active: selectedImages().every((e) => !!e.grayscale) }} title={tr("Grayscale", "Чёрно-белый")} onClick={() => toggleGrayscale()}>
-              {tr("B/W", "Ч/Б")}
-            </button>
-            <Show when={selectedImages().length === 1}>
-              <button class="text-button" classList={{ active: cropOpen() }} title={tr("Non-destructive crop", "Недеструктивная обрезка (Crop)")} onClick={() => setCropOpen((v) => !v)}>
-                Crop
+            <Show when={layoutBoxes().length >= 2}>
+              <span class="sep" />
+              <button class="text-button" title={tr("Pack selected references tightly without overlap", "Упаковать референсы сеткой без наложений")} onClick={() => packSelection()}>
+                {tr("Pack", "Упаковать")}
               </button>
-              <button class="text-button" title={tr("Lock reference and place a tracing overlay on top", "Залочить реф и положить прозрачный слой-кальку поверх")} onClick={() => void addOverlayOnSelected()}>
-                {tr("+ Overlay on top", "+ Калька поверх")}
+              <button class="text-button" title={tr("Normalize to the same height in a row", "Выровнять по одной высоте в ряд")} onClick={() => sameHeightSelection()}>
+                {tr("Same height", "Одна высота")}
               </button>
             </Show>
           </Show>
-          <Show when={selectedGrid()}>
-            {(g) => (
-              <>
-                <span class="sep" />
-                <button class="text-button" onClick={() => void put([{ ...g(), cols: 2, rows: 2, centerCross: true }])}>2×2</button>
-                <button class="text-button" onClick={() => void put([{ ...g(), cols: 3, rows: 3 }])}>3×3</button>
-                <button class="text-button" onClick={() => void put([{ ...g(), cols: 4, rows: 4 }])}>4×4</button>
-                <button class="text-button" title={tr("8-head proportions", "Пропорции 8 голов")} onClick={() => void put([{ ...g(), cols: 1, rows: 8 }])}>1×8</button>
-                <button class="text-button" classList={{ active: !!g().centerCross }} title={tr("Symmetry axes", "Оси симметрии")} onClick={() => void put([{ ...g(), centerCross: !g().centerCross || undefined }])}>{tr("Axes", "Оси")}</button>
-                <button class="text-button" classList={{ active: !!g().diagonals }} title={tr("Diagonals", "Диагонали")} onClick={() => void put([{ ...g(), diagonals: !g().diagonals || undefined }])}>{tr("Diag.", "Диаг.")}</button>
-              </>
-            )}
-          </Show>
-          <Show when={selectedBoxes().length >= 2}>
+          <Show when={canGroup() || canUngroup()}>
             <span class="sep" />
-            <button class="text-button" title={tr("Pack selected references tightly without overlap", "Упаковать выделенные референсы сеткой без наложений")} onClick={() => packSelection()}>
-              {tr("Pack", "Упаковать")}
-            </button>
-            <button class="text-button" title={tr("Normalize to the same height in a row", "Привести к одной высоте в ряд")} onClick={() => sameHeightSelection()}>
-              {tr("Same height", "Одна высота")}
-            </button>
+            <Show when={canGroup()}>
+              <button class="text-button" title={tr(`Group (${shortcut("G")})`, `Сгруппировать (${shortcut("G")})`)} onClick={() => void groupSelection()}>
+                {tr("Group", "Сгруппировать")}
+              </button>
+            </Show>
+            <Show when={canUngroup()}>
+              <button class="text-button" title={tr(`Ungroup (${shortcut("Shift+G")})`, `Разгруппировать (${shortcut("Shift+G")})`)} onClick={() => void ungroupSelection()}>
+                {tr("Ungroup", "Разгруппировать")}
+              </button>
+            </Show>
           </Show>
-          <Show when={selectedBoxes().some((e) => e.type !== "frame" && e.type !== "overlay") || inkSel().size > 0}>
-            <button class="text-button" title={tr("Group selected elements and strokes into a movable overlay", "Сгруппировать выделенные элементы и штрихи в перетаскиваемую кальку")} onClick={() => void groupIntoOverlay()}>
-              {tr("To overlay", "В кальку")}
-            </button>
-          </Show>
-          </Show>
-          <Show when={selected().size === 0 && inkSel().size > 0}>
-            <button class="text-button" title={tr("Group strokes into a movable overlay", "Сгруппировать штрихи в перетаскиваемую кальку")} onClick={() => void groupIntoOverlay()}>
-              {tr("To overlay", "В кальку")}
-            </button>
-          </Show>
+          <span class="sep" />
           <button class="text-button danger" title={tr("Delete (Delete)", "Удалить (Delete)")} onClick={() => void removeSelection()}>
             {tr("Delete", "Удалить")}
           </button>
@@ -2289,26 +2308,6 @@ export function BoardScreen(props: { name: string; focus?: string }) {
               </>
             )}
           </Show>
-        </div>
-      </Show>
-      <Show when={cropOpen() && selectionBox() && isImageElement(selectionBox()!)}>
-        <div class="board-ui board-cropbar" onPointerDown={(e) => e.stopPropagation()}>
-          {([() => tr("Left", "Слева"), () => tr("Top", "Сверху"), () => tr("Right", "Справа"), () => tr("Bottom", "Снизу")] as const).map((label, idx) => (
-            <label class="board-crop-field">
-              <span>{label()}</span>
-              <input
-                type="range"
-                min="0"
-                max="0.45"
-                step="0.01"
-                value={selectionBox()!.crop?.[idx] ?? 0}
-                onInput={(ev) => setCropEdge(idx as 0 | 1 | 2 | 3, Number(ev.currentTarget.value))}
-              />
-            </label>
-          ))}
-          <button class="text-button" onClick={() => void put([{ ...selectionBox()!, crop: undefined }])}>
-            {tr("Reset", "Сброс")}
-          </button>
         </div>
       </Show>
       <div class="board-ui board-zoom">

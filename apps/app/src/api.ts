@@ -220,17 +220,10 @@ export interface BoardElement {
   to?: string;
   locked?: boolean;
   hidden?: boolean;
-  opacity?: number;
-  flipX?: boolean;
-  flipY?: boolean;
-  grayscale?: boolean;
-  /** Non-destructive crop insets [left, top, right, bottom] in 0..0.95 fractions. */
-  crop?: [number, number, number, number];
-  /** Proportion grid (`type: "grid"`). */
-  cols?: number;
-  rows?: number;
-  diagonals?: boolean;
-  centerCross?: boolean;
+  /** Group id shared by grouped elements. */
+  group?: string;
+  /** Grouped ink stroke ids (on `type: "group"` anchor elements). */
+  strokes?: string[];
   [extra: string]: unknown;
 }
 

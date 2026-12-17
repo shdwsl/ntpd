@@ -64,7 +64,6 @@ import {
   setEditing,
   setRefMode,
   setRightOpen,
-  toggleAlwaysOnTop,
 } from "./state";
 
 /** The panels' slide on a phone (styles.css). */
@@ -398,8 +397,7 @@ export default function App() {
             },
           },
           { id: "plugins.manage", title: () => tr("Graph plugins…", "Плагины графа…"), enabled: () => !!graph(), run: () => setManaging(true) },
-          { id: "window.always_on_top", title: () => tr("Pin window on top (Always on Top)", "Закрепить окно поверх всех (Always on Top)"), enabled: () => isTauri() && !isIOS, run: () => void toggleAlwaysOnTop() },
-          { id: "window.ref_mode", title: () => tr("Reference mode (hide panels)", "Режим референсов (скрыть панели)"), enabled: () => !isIOS, run: () => setRefMode((v) => !v) },
+          { id: "window.ref_mode", title: () => tr("Clean screen (hide panels)", "Чистый экран (скрыть панели)"), enabled: () => !isIOS, run: () => setRefMode((v) => !v) },
           { id: "lang.toggle", title: () => tr("Switch language (English / Русский)", "Переключить язык (Русский / English)"), run: toggleLang },
           { id: "lang.en", title: () => tr("Language: English", "Язык: English"), run: () => setLang("en") },
           { id: "lang.ru", title: () => tr("Language: Русский", "Язык: Русский"), run: () => setLang("ru") },

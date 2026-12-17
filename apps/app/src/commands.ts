@@ -197,6 +197,8 @@ const DEFAULTS: Keymap = {
     "mod+x": "board.cut",
     "mod+v": "board.paste",
     "mod+d": "board.duplicate",
+    "mod+g": "board.group",
+    "mod+shift+g": "board.ungroup",
     "mod+=": "board.zoom-in",
     "mod+-": "board.zoom-out",
     "mod+0": "board.zoom-reset",

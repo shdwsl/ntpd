@@ -2416,9 +2416,6 @@ main.board-pane {
   width: 100%;
   height: 100%;
 }
-.board.board-grayscale .board-world {
-  filter: grayscale(1);
-}
 .app.ref-mode .sidebar,
 .app.ref-mode .right-sidebar,
 .app.ref-mode .header,
@@ -2431,77 +2428,31 @@ main.board-pane {
 .board-el.locked {
   cursor: default;
 }
-/* Tracing overlay: transparent interior lets drawing/clicks pass through; grab the top tab to move/scale. */
-.board-overlay {
+/* Lightweight anchor for grouped ink strokes: invisible until selected. */
+.board-group {
   background: transparent;
-  border: 1.5px dashed color-mix(in srgb, var(--el-color, var(--accent)) 70%, transparent);
+  border: 1.5px dashed transparent;
   border-radius: 6px;
-  pointer-events: none;
 }
-.board-overlay.selected {
-  border-style: solid;
-  border-color: var(--el-color, var(--accent));
+.board-group:hover {
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
 }
-.board-overlay-head {
+.board-group.selected {
+  border-color: var(--accent);
+}
+.board-handles-group {
+  border: 1px dashed var(--accent);
+  border-radius: 4px;
+}
+/* Isolated canvas stage so WebKit never flickers floating .board-ui behind canvas layers on iPad. */
+.board-stage {
   position: absolute;
-  top: -24px;
-  left: -1px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: 6px 6px 0 0;
-  background: color-mix(in srgb, var(--el-color, var(--accent)) 18%, var(--bg));
-  border: 1px solid color-mix(in srgb, var(--el-color, var(--accent)) 55%, var(--line));
-  border-bottom: none;
-  color: var(--fg);
-  font-size: 11px;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: grab;
-  pointer-events: auto;
-  user-select: none;
+  inset: 0;
+  z-index: 1;
+  isolation: isolate;
+  overflow: hidden;
 }
-.board-overlay-meta {
-  color: var(--fg-muted);
-  font-size: 10px;
-}
-/* Proportion grid element */
-.board-grid {
-  background: transparent;
-  border: none;
-}
-.board-grid-svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-  color: var(--el-color, var(--accent));
-}
-.board-grid-svg .grid-border {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  vector-effect: non-scaling-stroke;
-}
-.board-grid-svg .grid-line {
-  stroke: currentColor;
-  stroke-width: 1;
-  stroke-opacity: 0.7;
-  vector-effect: non-scaling-stroke;
-}
-.board-grid-svg .grid-axis {
-  stroke: currentColor;
-  stroke-width: 1.8;
-  vector-effect: non-scaling-stroke;
-}
-.board-grid-svg .grid-diag {
-  stroke: currentColor;
-  stroke-width: 1;
-  stroke-dasharray: 4 4;
-  stroke-opacity: 0.65;
-  vector-effect: non-scaling-stroke;
-}
-/* Top-right PureRef & Layers bar */
+/* Top-right document & clean-screen bar */
 .page-head {
   display: flex;
   align-items: baseline;
@@ -2540,113 +2491,6 @@ main.board-pane {
 .board-selbar .text-button.active {
   background: var(--accent-soft);
   color: var(--link);
-}
-/* Floating layers panel */
-.board-ui.board-layers {
-  position: absolute;
-  top: 54px;
-  right: 12px;
-  z-index: 20;
-  width: 248px;
-  max-height: calc(100% - 120px);
-  display: flex;
-  flex-direction: column;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow: var(--shadow);
-  overflow: hidden;
-}
-.board-layers-head {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--line);
-  font-size: 12px;
-  font-weight: 600;
-}
-.board-layers-head .spacer {
-  flex: 1;
-}
-.board-layers-list {
-  overflow-y: auto;
-  padding: 4px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.board-layers-empty {
-  padding: 12px 8px;
-  color: var(--fg-muted);
-  font-size: 12px;
-  text-align: center;
-}
-.board-layer-row {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px 6px;
-  border-radius: 6px;
-  font-size: 12px;
-  cursor: pointer;
-}
-.board-layer-row:hover {
-  background: var(--bg-hover);
-}
-.board-layer-row.selected {
-  background: var(--accent-soft);
-  color: var(--link);
-}
-.board-layer-row.hidden {
-  opacity: 0.45;
-}
-.board-layer-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.board-layer-row .icon-button {
-  width: 22px;
-  height: 22px;
-  font-size: 11px;
-}
-.board-opacity {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 4px;
-}
-.board-opacity input[type="range"] {
-  width: 64px;
-  accent-color: var(--accent);
-}
-.board-cropbar {
-  position: absolute;
-  left: 50%;
-  bottom: 62px;
-  transform: translateX(-50%);
-  z-index: 21;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 12px;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow: var(--shadow);
-  font-size: 12px;
-}
-.board-crop-field {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--fg-muted);
-}
-.board-crop-field input[type="range"] {
-  width: 70px;
-  accent-color: var(--accent);
 }
 /* Asset gallery picker modal on board */
 .board-ui.asset-picker {
@@ -2881,14 +2725,24 @@ main.board-pane {
 .board-handle.se { right: calc(-7px / var(--z)); bottom: calc(-7px / var(--z)); cursor: nwse-resize; }
 .board-ui {
   position: absolute;
-  z-index: 5;
+  z-index: 20;
   background: var(--bg);
+  border: 1px solid var(--line);
   box-shadow: var(--shadow);
-  border-radius: 10px;
+  border-radius: 12px;
   display: flex;
   align-items: center;
   gap: 2px;
   padding: 4px;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+}
+.board-ui .sep {
+  width: 1px;
+  height: 18px;
+  background: var(--line);
+  margin: 0 4px;
+  flex-shrink: 0;
 }
 .board-ui .icon-button.active {
   background: var(--accent-soft);
@@ -2922,8 +2776,8 @@ main.board-pane {
 .board-toolbar {
   left: 50%;
   bottom: 16px;
-  transform: translateX(-50%);
-  max-width: calc(100% - 32px);
+  transform: translate3d(-50%, 0, 0);
+  max-width: calc(100% - 24px);
 }
 .board-history,
 .board-tools {
@@ -2933,17 +2787,72 @@ main.board-pane {
 }
 .board-history {
   flex-shrink: 0;
-  padding-right: 4px;
-  border-right: 1px solid var(--line);
 }
-.board-tools {
-  min-width: 0;
-  overflow-x: auto;
+.board-tool-group {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.board-tool-group .icon-button.has-menu {
+  position: relative;
+}
+.board-tool-group .icon-button.has-menu::after {
+  content: "";
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 0;
+  height: 0;
+  border-left: 3.5px solid transparent;
+  border-top: 3.5px solid transparent;
+  border-right: 3.5px solid currentColor;
+  border-bottom: 3.5px solid currentColor;
+  opacity: 0.45;
+  pointer-events: none;
+}
+.board-tool-menu {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 10px);
+  transform: translateX(-50%);
+  min-width: 156px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  z-index: 30;
+}
+.board-tool-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.board-tool-menu-item:hover {
+  background: var(--bg-hover);
+}
+.board-tool-menu-item.active {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 .board-selbar {
   left: 50%;
   top: 12px;
-  transform: translateX(-50%);
+  transform: translate3d(-50%, 0, 0);
   flex-wrap: wrap;
   justify-content: center;
   max-width: calc(100% - 32px);
@@ -2996,8 +2905,8 @@ main.board-pane {
 }
 .board-inkbar {
   left: 50%;
-  bottom: 64px;
-  transform: translateX(-50%);
+  bottom: 68px;
+  transform: translate3d(-50%, 0, 0);
 }
 /* The ring fits in the gap, so neighbours aren't covered. */
 .board-inkbar,
@@ -3256,9 +3165,6 @@ main.board-pane {
   .board-zoom {
     top: 66px;
     bottom: auto;
-  }
-  .board-ui.board-layers {
-    top: 66px;
   }
   /* Below the title and zoom, which share the top row here. */
   .board-selbar {
