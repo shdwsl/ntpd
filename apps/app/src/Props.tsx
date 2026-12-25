@@ -75,13 +75,14 @@ export function PropsBox(props: {
   onChange: (next: [string, string][]) => void;
 }) {
   const [editing, setEditing] = createSignal<{ key: string; field: "key" | "value" } | null>(null);
-  /** Being added: «+ свойство» asks the key, then the value. */
-  const [adding, setAddingRaw] = createSignal<"key" | string | null>(null);
-  const setAdding = (v: "key" | string | null) => {
+  /** Being added: «+ свойство» asks the key, then the value (tagged so a key literally named `"key"` works). */
+  type Adding = { step: "key" } | { step: "value"; key: string } | null;
+  const [adding, setAddingRaw] = createSignal<Adding>(null);
+  const setAdding = (v: Adding) => {
     setAddingRaw(v);
     if (v === null) props.onAdded?.();
   };
-  createEffect(() => props.startAdding && setAddingRaw("key"));
+  createEffect(() => props.startAdding && setAddingRaw({ step: "key" }));
   const rows = (): Row[] => {
     const hidden = new Set(props.hide ?? []);
     const specs = [...(props.extra ?? []), ...specsFor(props.types, props.entries.map(([k]) => k)).filter((s) => !props.extra?.some((x) => x.key === s.key))];
@@ -98,14 +99,15 @@ export function PropsBox(props: {
           .map((spec) => ({ key: spec.key, value: "", at: -1, spec }));
     const all = [...set, ...unset];
     const a = adding();
-    if (a && a !== "key" && !all.some((r) => r.key === a))
-      all.push({ key: a, value: "", at: -1, spec: specs.find((x) => x.key === a) ?? specsFor(props.types, [a]).find((x) => x.key === a) });
+    if (a?.step === "value" && !all.some((r) => r.key === a.key))
+      all.push({ key: a.key, value: "", at: -1, spec: specs.find((x) => x.key === a.key) ?? specsFor(props.types, [a.key]).find((x) => x.key === a.key) });
     return props.only ? all.filter((r) => props.only!.includes(r.key)) : all;
   };
 
   const setValue = (row: Row, value: string) => {
     setEditing(null);
-    if (adding() === row.key) setAdding(null);
+    const a = adding();
+    if (a?.step === "value" && a.key === row.key) setAdding(null);
     if (row.at < 0) {
       if (value.trim()) props.onChange([...props.entries, [row.key, value.trim()]]);
       return;
@@ -132,11 +134,13 @@ export function PropsBox(props: {
       setAdding(null);
       return setError(tr(`Invalid property name: “${key}” (letters, digits, _ and -)`, `Недопустимое имя свойства: «${key}» (буквы, цифры, _ и -)`));
     }
-    setAdding(key);
+    setAdding({ step: "value", key });
     const row = rows().find((r) => r.key === key);
     // An enum is picked from its menu; anything else is typed.
-    if (row?.spec?.type === "bool") props.onChange([...props.entries, [key, "true"]]);
-    else setEditing({ key, field: "value" });
+    if (row?.spec?.type === "bool") {
+      setAdding(null);
+      props.onChange([...props.entries, [key, "true"]]);
+    } else setEditing({ key, field: "value" });
   };
   const suggestKeys = async (q: string) => {
     const typed = q.trim().toLowerCase();
@@ -175,7 +179,7 @@ export function PropsBox(props: {
     } else if (e.key === "o" && canAdd()) {
       e.preventDefault();
       e.stopPropagation();
-      setAdding("key");
+      setAdding({ step: "key" });
     } else if ((e.key === "d" || e.key === "Backspace" || e.key === "Delete") && row.at >= 0) {
       e.preventDefault();
       e.stopPropagation();
@@ -208,7 +212,18 @@ export function PropsBox(props: {
               >
                 <TextInput class="prop-key" value={row.key} suggest={(q) => api.propertyKeys(q, 8)} onDone={(v) => (v === null ? setEditing(null) : setKey(row, v))} />
               </Show>
-              <Value row={row} readonly={props.readonly} editing={isEditing(row, "value")} onEdit={() => edit(row, "value")} onSet={(v) => setValue(row, v)} onCancel={() => (setEditing(null), adding() === row.key && setAdding(null))} />
+              <Value
+                row={row}
+                readonly={props.readonly}
+                editing={isEditing(row, "value")}
+                onEdit={() => edit(row, "value")}
+                onSet={(v) => setValue(row, v)}
+                onCancel={() => {
+                  setEditing(null);
+                  const a = adding();
+                  if (a?.step === "value" && a.key === row.key) setAdding(null);
+                }}
+              />
               <Show when={!props.readonly && !isEditing(row, "value") && row.spec?.type !== "bool" && row.spec?.type !== "enum"}>
                 <button
                   type="button"
@@ -225,11 +240,11 @@ export function PropsBox(props: {
         </For>
         <Show when={canAdd()}>
           <Show
-            when={adding() === "key"}
+            when={adding()?.step === "key"}
             fallback={
               <button
                 class="prop-add"
-                onClick={() => setAdding("key")}
+                onClick={() => setAdding({ step: "key" })}
                 onKeyDown={(e) => {
                   if (e.key === "k" || e.key === "ArrowUp") {
                     e.preventDefault();
