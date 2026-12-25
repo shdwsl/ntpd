@@ -12,6 +12,7 @@ pub mod git;
 pub mod ink;
 mod plugins;
 mod rename;
+mod tasks;
 pub mod typedef;
 mod views;
 mod watch;
@@ -1628,7 +1629,15 @@ impl Core {
             }
             EditCmd::Batch { cmds } => return self.run_at(EditCmd::Batch { cmds }, now),
         };
-        let group = forced_group.or(group);
+        let parents = tasks::affected_parents(&self.graph, &self.schema, &e.ops);
+        let group = forced_group.or(group).or_else(|| {
+            if parents.is_empty() {
+                None
+            } else {
+                self.next_group += 1;
+                Some(self.next_group)
+            }
+        });
         let typing = match (group, &e.ops[..]) {
             (Some(grp), [Op::SetContent { block, .. }]) if forced_group.is_none() => {
                 Some((*block, now, grp))
@@ -1636,6 +1645,9 @@ impl Core {
             _ => None,
         };
         self.graph.transact_grouped(e.ops, group)?;
+        if !parents.is_empty() {
+            tasks::propagate(&mut self.graph, &self.schema, parents, group)?;
+        }
         self.typing = typing;
         self.board_typing = board_typing.filter(|_| forced_group.is_none());
         let focus = e.focus.map(|(block, at)| self.focus(block, at));

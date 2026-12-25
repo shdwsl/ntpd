@@ -4,7 +4,8 @@
 
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { Marked, type Tokens } from "marked";
-import type { PropSpec } from "./api";
+import type { BlockView, PropSpec } from "./api";
+import { tr } from "./i18n";
 import { graphRoot, typeIcon, typesInText, workflowFor } from "./state";
 
 const esc = (s: string) =>
@@ -74,6 +75,26 @@ const marked = new Marked({
       },
       renderer: (t) => `<span class="block-ref" data-id="${t.id}">((${t.id}))</span>`,
     },
+    {
+      // Org-style progress cookies: `[/]` (n/m) and `[%]` (percentage).
+      name: "progressCookie",
+      level: "inline",
+      start(src) {
+        const m = /\[[/%]\]/.exec(src);
+        return m ? m.index : undefined;
+      },
+      tokenizer(src) {
+        if (currentProgress === undefined) return;
+        const m = /^\[([/%])\]/.exec(src);
+        if (!m) return;
+        // Leave markdown links like `[/](https://...)` or `[/][ref]` alone.
+        if (src[3] === "(" || src[3] === "[") return;
+        return { type: "progressCookie", raw: m[0], kind: m[1] as "/" | "%" };
+      },
+      renderer(t) {
+        return renderProgressBadge(currentProgress ?? null, t.kind as "/" | "%");
+      },
+    },
   ],
   renderer: {
     html: ({ text }: Tokens.HTML | Tokens.Tag) => esc(text),
@@ -134,14 +155,71 @@ export function toggleMarker(content: string, wf: PropSpec): string {
   return target ? `${target} ${rest}` : rest;
 }
 
+export interface TaskProgress {
+  done: number;
+  total: number;
+}
+
+/** Direct child task progress, excluding `task: false` workflows and `canceled` subtasks. */
+export function subtaskProgress(block: BlockView): TaskProgress | null {
+  let done = 0;
+  let total = 0;
+  for (const child of block.children) {
+    const wf = workflowFor(child.types);
+    if (!wf.task) continue;
+    const [marker] = splitMarker(child.content, wf);
+    if (!marker) continue;
+    const { category } = markerInfo(marker, wf);
+    if (category === "canceled") continue;
+    total++;
+    if (category === "done") done++;
+  }
+  return total > 0 ? { done, total } : null;
+}
+
+export function formatProgress(progress: TaskProgress | null, kind: "/" | "%"): string {
+  const done = progress?.done ?? 0;
+  const total = progress?.total ?? 0;
+  if (kind === "%") return `${total > 0 ? Math.round((done / total) * 100) : 0}%`;
+  return `${done}/${total}`;
+}
+
+function progressRingSvg(done: number, total: number): string {
+  const r = 4.5;
+  const c = 2 * Math.PI * r;
+  const ratio = total > 0 ? Math.min(1, Math.max(0, done / total)) : 0;
+  const offset = c * (1 - ratio);
+  return `<svg class="progress-ring" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><circle class="progress-track" cx="6" cy="6" r="${r}"/><circle class="progress-fill" cx="6" cy="6" r="${r}" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"/></svg>`;
+}
+
+function renderProgressBadge(progress: TaskProgress | null, kind: "/" | "%"): string {
+  const done = progress?.done ?? 0;
+  const total = progress?.total ?? 0;
+  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+  const label = formatProgress(progress, kind);
+  const complete = total > 0 && done === total;
+  const empty = total === 0;
+  const cls = `task-progress inline${complete ? " complete" : ""}${empty ? " empty" : ""}`;
+  const title = esc(
+    total > 0
+      ? tr(`Subtasks: ${done} of ${total} (${pct}%)`, `Подзадачи: ${done} из ${total} (${pct}%)`)
+      : tr("No subtasks", "Нет подзадач"),
+  );
+  return `<span class="${cls}" title="${title}">${progressRingSvg(done, total)}<span>${label}</span></span>`;
+}
+
 /** Tags left out of the text being rendered (a block's types, shown beside it). */
 let hiddenTags: Set<string> | null = null;
+/** Subtask progress for inline `[/]` / `[%]` cookies; `undefined` disables cookie substitution. */
+let currentProgress: TaskProgress | null | undefined = undefined;
 
-export function render(content: string, hideTags: string[] = []): string {
+export function render(content: string, hideTags: string[] = [], progress?: TaskProgress | null): string {
   hiddenTags = hideTags.length ? new Set(hideTags.map((t) => t.toLowerCase())) : null;
+  currentProgress = progress;
   try {
     return marked.parse(content, { async: false });
   } finally {
     hiddenTags = null;
+    currentProgress = undefined;
   }
 }

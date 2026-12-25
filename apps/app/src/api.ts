@@ -337,6 +337,8 @@ export interface ItemView {
   status: string | null;
   types: string[];
   properties: [string, string][];
+  /** Direct child task progress `[done, total]`, excluding canceled subtasks. */
+  progress?: [number, number] | null;
   /** Drawn by the type's Lua card view. */
   card: UiCard | null;
 }

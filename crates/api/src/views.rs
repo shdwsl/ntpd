@@ -181,6 +181,9 @@ pub struct ItemView {
     pub types: Vec<String>,
     /// Block properties, or page frontmatter.
     pub properties: Vec<(String, String)>,
+    /// Direct child task progress `(done, total)`, excluding canceled subtasks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<(usize, usize)>,
     /// Drawn by its type's Lua card view (`views: { card: … }`), if it has one.
     pub card: Option<UiCard>,
 }
@@ -247,6 +250,7 @@ pub(crate) fn item(g: &Graph, s: &Schema, r: ntpd_query::ItemRef) -> Option<Item
                 status: None,
                 types: s.page_types(p.frontmatter.as_ref()),
                 properties: frontmatter_properties(p.frontmatter.as_ref()),
+                progress: None,
                 card: None,
             }
         }
@@ -265,6 +269,7 @@ pub(crate) fn item(g: &Graph, s: &Schema, r: ntpd_query::ItemRef) -> Option<Item
                 status,
                 types: s.block_types(&b.content, &b.properties),
                 properties: b.properties.clone(),
+                progress: crate::tasks::subtask_progress(g, s, bk),
                 card: None,
             }
         }

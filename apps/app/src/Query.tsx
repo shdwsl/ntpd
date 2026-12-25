@@ -8,7 +8,7 @@ import { openMenuAt, Picker } from "./Menu";
 import { pluginViews } from "./plugins";
 import { UiRoot } from "./Ui";
 import { clickLink, Html } from "./html";
-import { markerInfo, render, splitMarker } from "./markdown";
+import { formatProgress, markerInfo, render, splitMarker } from "./markdown";
 import { colorOf, withProperty } from "./Props";
 import { cardFor, collectionViewPages, exec, graphViews, setGraphViews, navigate, openInSidebar, openPage, specsFor, version, visibleTypes, workflowFor } from "./state";
 import {
@@ -389,12 +389,26 @@ const itemData = (item: ItemView) =>
   item.kind === "page" ? { "data-item-page": item.page } : { "data-item-block": String(item.block) };
 
 function Name(props: { item: ItemView; noStatus?: boolean }) {
+  const prog = () => (props.item.progress ? { done: props.item.progress[0], total: props.item.progress[1] } : null);
+  const hasCookie = () => /\[[/%]\]/.test(props.item.name);
+  const displayName = () => {
+    const raw = props.item.name || "…";
+    if (!hasCookie()) return raw;
+    return raw.replace(/\[([/%])\]/g, (_, k: "/" | "%") => formatProgress(prog(), k));
+  };
   return (
     <a class="item-name" {...itemData(props.item)} onClick={(e) => open(props.item, e)} title={props.item.kind === "block" ? props.item.page : undefined}>
       <Show when={props.item.status && !props.noStatus}>
         <span class={`item-status status-${markerInfo(props.item.status!, workflowFor(props.item.types)).category}`}>{props.item.status}</span>
       </Show>
-      {props.item.name || "…"}
+      {displayName()}
+      <Show when={!hasCookie() ? prog() : null}>
+        {(p) => (
+          <span class="task-progress compact" classList={{ complete: p().done === p().total }}>
+            {p().done}/{p().total}
+          </span>
+        )}
+      </Show>
     </a>
   );
 }

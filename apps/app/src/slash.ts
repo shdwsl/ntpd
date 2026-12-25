@@ -80,6 +80,8 @@ export function commands(): SlashCommand[] {
     { label: tr("Done", "Готово"), hint: "DONE", keywords: tr("done готово выполнено", "done выполнено"), apply: marker("DONE") },
     { label: tr("Canceled", "Отменено"), hint: "CANCELED", keywords: tr("canceled cancelled отменено", "canceled cancelled"), apply: marker("CANCELED") },
     { label: tr("No status", "Без статуса"), hint: "", keywords: tr("remove clear status убрать без статуса", "remove status убрать"), apply: marker(null) },
+    { label: tr("Subtasks progress (n/m)", "Счётчик подзадач (n/m)"), hint: "[/]", keywords: tr("progress counter subtasks org счётчик прогресс подзадачи", "progress counter subtasks org"), apply: (t, a) => insert(t, a, "[/]") },
+    { label: tr("Subtasks progress (%)", "Прогресс подзадач (%)"), hint: "[%]", keywords: tr("progress percent subtasks org процент прогресс подзадачи", "progress percent subtasks org"), apply: (t, a) => insert(t, a, "[%]") },
     { label: tr("Page reference", "Ссылка на страницу"), hint: "[[]]", keywords: tr("page reference link ссылка страница", "page reference link"), apply: (t, a) => insert(t, a, "[[]]", 2) },
     { label: tr("Block reference", "Ссылка на блок"), hint: "(())", keywords: tr("block reference ссылка блок", "block reference"), apply: (t, a) => insert(t, a, "(())", 2) },
     { label: tr("Tag", "Тег"), hint: "#", keywords: tr("tag тег", "tag"), apply: (t, a) => insert(t, a, "#") },

@@ -2,7 +2,7 @@ import { createEffect, createSignal, For, Match, on, onCleanup, onMount, Show, S
 import { api, type BlockKey, type BlockView } from "./api";
 import { dragging, drop, startDrag, takeSuppressedClick } from "./dnd";
 import { lang, tr } from "./i18n";
-import { type Category, markerInfo, render, splitMarker, toggleMarker } from "./markdown";
+import { type Category, markerInfo, render, splitMarker, subtaskProgress, type TaskProgress, toggleMarker } from "./markdown";
 import { copyText, type MenuEntry, openMenu } from "./Menu";
 import { copyRich, outlineHtml, outlineText } from "./clipboard";
 import { extractClipboardImages, isPlainImageLabel, saveImageBlobs, saveImagePaths } from "./media";
@@ -261,11 +261,48 @@ const categoryName = (c: Category): string =>
     canceled: tr("canceled", "отменено"),
   })[c];
 
+function ProgressBadge(props: { progress: TaskProgress }) {
+  const pct = () => Math.round((props.progress.done / props.progress.total) * 100);
+  const complete = () => props.progress.done === props.progress.total;
+  const r = 4.5;
+  const c = 2 * Math.PI * r;
+  const offset = () => c * (1 - Math.min(1, Math.max(0, props.progress.done / props.progress.total)));
+  return (
+    <span
+      class="task-progress"
+      classList={{ complete: complete() }}
+      title={tr(
+        `Subtasks: ${props.progress.done} of ${props.progress.total} (${pct()}%)`,
+        `Подзадачи: ${props.progress.done} из ${props.progress.total} (${pct()}%)`,
+      )}
+    >
+      <svg class="progress-ring" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+        <circle class="progress-track" cx="6" cy="6" r={r} />
+        <circle class="progress-fill" cx="6" cy="6" r={r} stroke-dasharray={c.toFixed(2)} stroke-dashoffset={offset().toFixed(2)} />
+      </svg>
+      <span>
+        {props.progress.done}/{props.progress.total}
+      </span>
+    </span>
+  );
+}
+
 function Rendered(props: { block: BlockView; readonly?: boolean }) {
   const pane = useContext(PaneContext);
   const wf = () => workflowFor(props.block.types);
   const parts = () => splitMarker(props.block.content, wf());
   const info = () => (parts()[0] ? markerInfo(parts()[0]!, wf()) : null);
+  const progress = () => subtaskProgress(props.block);
+  const renderedHtml = () => render(parts()[1], props.block.types, progress());
+  const isSpecial = () =>
+    isQuery(props.block.content) ||
+    isTransform(props.block.content) ||
+    codeLangs().has(fenceLang(props.block.content) ?? "");
+  const showAutoProgress = () =>
+    !!parts()[0] &&
+    wf().task &&
+    !!progress() &&
+    (isSpecial() || !renderedHtml().includes('class="task-progress inline'));
   const toggle = (e: Event) => {
     e.stopPropagation();
     if (props.readonly) return;
@@ -321,7 +358,7 @@ function Rendered(props: { block: BlockView; readonly?: boolean }) {
         )}
       </Show>
       <Show when={props.block.content.trim()} fallback={<span class="empty">&nbsp;</span>}>
-        <Switch fallback={<Html class="md" html={render(parts()[1], props.block.types)} onClick={() => {}} />}>
+        <Switch fallback={<Html class="md" html={renderedHtml()} onClick={() => {}} />}>
           <Match when={isQuery(props.block.content)}>
             <QueryBlock block={props.block} onEdit={edit} />
           </Match>
@@ -332,6 +369,9 @@ function Rendered(props: { block: BlockView; readonly?: boolean }) {
             <PluginCode block={props.block} onEdit={edit} />
           </Match>
         </Switch>
+      </Show>
+      <Show when={showAutoProgress() && progress()}>
+        {(p) => <ProgressBadge progress={p()} />}
       </Show>
       {/* Types on the right, as in Logseq: their tags are left out of the text above. */}
       <Show when={shownTypes(props.block).length}>

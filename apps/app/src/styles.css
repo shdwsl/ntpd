@@ -711,6 +711,64 @@ code.inline-code.copied {
   text-decoration: line-through;
   opacity: 0.6;
 }
+/* Subtask progress counter: automatic pill on tasks and inline Org cookies ([/] / [%]). */
+.task-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 0 6px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--bg-secondary);
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.task-progress.inline {
+  align-self: auto;
+  margin: 0 2px;
+  vertical-align: 1px;
+}
+.task-progress.compact {
+  margin: 0 0 0 6px;
+  height: 18px;
+  padding: 0 5px;
+  font-size: 11px;
+  vertical-align: middle;
+}
+.task-progress.complete {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+}
+.task-progress.empty {
+  opacity: 0.65;
+}
+.task-progress .progress-ring {
+  flex: none;
+  transform: rotate(-90deg);
+}
+.task-progress .progress-track {
+  fill: none;
+  stroke: color-mix(in srgb, var(--fg-faint) 40%, transparent);
+  stroke-width: 1.8;
+}
+.task-progress .progress-fill {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+.rendered.done .md .task-progress.inline,
+.rendered.canceled .md .task-progress.inline {
+  text-decoration: none;
+}
 /* Properties in a soft box, as in Logseq. */
 .props {
   font-size: 14px;

@@ -976,3 +976,186 @@ fn assets_deduplicate_and_prune_unused() {
     assert!(root.join(&b1).is_file());
     assert!(!root.join(&orphan).exists());
 }
+
+#[test]
+fn parent_task_status_follows_direct_subtasks_and_undoes_in_one_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "pages/Plan.md",
+        "- TODO Epic\n  - TODO Story\n    - TODO A\n    - TODO B\n  - Plain note\n- Plain heading\n  - TODO C\n- CANCELED Dropped\n  - TODO D\n",
+    );
+    let (mut core, _) = Core::open(root).unwrap();
+    let page = core.page("Plan").unwrap();
+    let epic = page.blocks[0].key;
+    let story = page.blocks[0].children[0].key;
+    let a = page.blocks[0].children[0].children[0].key;
+    let b = page.blocks[0].children[0].children[1].key;
+    let plain_heading = page.blocks[1].key;
+    let c = page.blocks[1].children[0].key;
+    let dropped = page.blocks[2].key;
+    let d = page.blocks[2].children[0].key;
+    let text = |core: &Core, k| core.graph().block(k).unwrap().content.clone();
+
+    // Completing one child moves Story and Epic to DOING.
+    core.run(EditCmd::SetContent {
+        block: a,
+        content: "DONE A".into(),
+    })
+    .unwrap();
+    assert_eq!(text(&core, story), "DOING Story");
+    assert_eq!(text(&core, epic), "DOING Epic");
+
+    // Canceling the second child excludes it: 1/1 done → Story and Epic become DONE.
+    core.run(EditCmd::SetContent {
+        block: b,
+        content: "CANCELED B".into(),
+    })
+    .unwrap();
+    assert_eq!(text(&core, story), "DONE Story");
+    assert_eq!(text(&core, epic), "DONE Epic");
+
+    // Single Undo reverts b, Story, and Epic together.
+    core.undo().unwrap();
+    assert_eq!(text(&core, b), "TODO B");
+    assert_eq!(text(&core, story), "DOING Story");
+    assert_eq!(text(&core, epic), "DOING Epic");
+
+    // Redo reapplies all three together.
+    core.redo().unwrap();
+    assert_eq!(text(&core, b), "CANCELED B");
+    assert_eq!(text(&core, story), "DONE Story");
+    assert_eq!(text(&core, epic), "DONE Epic");
+
+    // Reopening a child moves Story and Epic back to DOING, then TODO.
+    core.run(EditCmd::SetContent {
+        block: b,
+        content: "TODO B".into(),
+    })
+    .unwrap();
+    assert_eq!(text(&core, story), "DOING Story");
+    assert_eq!(text(&core, epic), "DOING Epic");
+    core.run(EditCmd::SetContent {
+        block: a,
+        content: "TODO A".into(),
+    })
+    .unwrap();
+    assert_eq!(text(&core, story), "TODO Story");
+    assert_eq!(text(&core, epic), "TODO Epic");
+
+    // Manually marking Story DONE does not touch its children or snap Story back.
+    core.run(EditCmd::SetContent {
+        block: story,
+        content: "DONE Story".into(),
+    })
+    .unwrap();
+    assert_eq!(text(&core, story), "DONE Story");
+    assert_eq!(text(&core, a), "TODO A");
+    assert_eq!(text(&core, b), "TODO B");
+    assert_eq!(text(&core, epic), "DONE Epic");
+
+    // Plain parent block and CANCELED parent block are never auto-updated.
+    core.run(EditCmd::SetContent {
+        block: c,
+        content: "DONE C".into(),
+    })
+    .unwrap();
+    assert_eq!(text(&core, plain_heading), "Plain heading");
+    core.run(EditCmd::SetContent {
+        block: d,
+        content: "DONE D".into(),
+    })
+    .unwrap();
+    assert_eq!(text(&core, dropped), "CANCELED Dropped");
+}
+
+#[test]
+fn structural_edits_and_progress_view_update_parent_tasks() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "pages/Tasks.md",
+        "- TODO Parent\n  - DONE First\n  - TODO Second\n  - CANCELED Skipped\n- TODO Outside\n",
+    );
+    let (mut core, _) = Core::open(root).unwrap();
+    let page = core.page("Tasks").unwrap();
+    let parent = page.blocks[0].key;
+    let second = page.blocks[0].children[1].key;
+    let outside = page.blocks[1].key;
+    let text = |core: &Core, k| core.graph().block(k).unwrap().content.clone();
+
+    // Query ItemView reports direct non-canceled subtask progress (1, 2).
+    let q = core.run_query("tasks()", None);
+    let ntpd_api::QueryResult::Items { items } = q else {
+        panic!("expected items");
+    };
+    let parent_item = items.iter().find(|i| i.block == Some(parent)).unwrap();
+    assert_eq!(parent_item.progress, Some((1, 2)));
+
+    // Deleting the remaining TODO child completes Parent in one undo step.
+    core.run(EditCmd::Delete {
+        blocks: vec![second],
+    })
+    .unwrap();
+    assert_eq!(text(&core, parent), "DONE Parent");
+    core.undo().unwrap();
+    assert_eq!(text(&core, parent), "TODO Parent");
+
+    // Outdenting the remaining TODO child also completes Parent.
+    core.run(EditCmd::Outdent { block: second }).unwrap();
+    assert_eq!(text(&core, parent), "DONE Parent");
+
+    // Indenting an open sibling task under Parent reopens Parent to DOING.
+    core.run(EditCmd::Move {
+        block: outside,
+        target: parent,
+        placement: ntpd_api::Placement::LastChild,
+    })
+    .unwrap();
+    assert_eq!(text(&core, parent), "DOING Parent");
+}
+
+#[test]
+fn custom_workflow_without_active_and_non_task_workflow() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "pages/Simple.md",
+        "---\nkind: type\nproperties:\n  status:\n    workflow: true\n    values:\n      OPEN: { category: todo }\n      CLOSED: { category: done }\n---\n",
+    );
+    write(
+        root,
+        "pages/Book.md",
+        "---\nkind: type\nproperties:\n  status:\n    workflow: true\n    task: false\n    values:\n      WANT: { category: todo }\n      READ: { category: done }\n---\n",
+    );
+    write(
+        root,
+        "pages/Work.md",
+        "- OPEN Release #Simple\n  - TODO One\n  - TODO Two\n  - WANT Dune #Book\n",
+    );
+    let (mut core, _) = Core::open(root).unwrap();
+    let page = core.page("Work").unwrap();
+    let release = page.blocks[0].key;
+    let one = page.blocks[0].children[0].key;
+    let two = page.blocks[0].children[1].key;
+    let text = |core: &Core, k| core.graph().block(k).unwrap().content.clone();
+
+    // No `active` category on #Simple → stays OPEN when partially done.
+    core.run(EditCmd::SetContent {
+        block: one,
+        content: "DONE One".into(),
+    })
+    .unwrap();
+    assert_eq!(text(&core, release), "OPEN Release #Simple");
+
+    // Both task children DONE (#Book has task: false so it is ignored) → CLOSED.
+    core.run(EditCmd::SetContent {
+        block: two,
+        content: "DONE Two".into(),
+    })
+    .unwrap();
+    assert_eq!(text(&core, release), "CLOSED Release #Simple");
+}
