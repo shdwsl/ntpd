@@ -392,6 +392,29 @@ function Rendered(props: { block: BlockView; readonly?: boolean; inChecklist?: b
     if (props.readonly) return;
     void exec({ cmd: "set_content", block: props.block.key, content: toggleCheckedText(props.block.content) });
   };
+  const checklistMenu = (): MenuEntry[] => {
+    const items: MenuEntry[] = [];
+    if (!props.readonly && hasAnyChecked(props.block)) {
+      items.push({
+        label: tr("Reset checklist", "Сбросить чеклист"),
+        run: () => exec({ cmd: "reset_checklist", block: props.block.key }, null),
+      });
+    }
+    items.push({
+      label: tr("Copy unchecked", "Скопировать без отметок"),
+      run: async () => {
+        const text = outlineText(stripChecklistMarks(props.block));
+        await copyRich(text, outlineHtml(text));
+      },
+    });
+    if (!props.readonly) {
+      items.push("separator", {
+        label: tr("Remove checklist", "Убрать чеклист"),
+        run: () => exec({ cmd: "set_checklist", block: props.block.key, enabled: false }, null),
+      });
+    }
+    return items;
+  };
   const toggle = (e: Event) => {
     e.stopPropagation();
     if (props.readonly) return;
@@ -445,6 +468,22 @@ function Rendered(props: { block: BlockView; readonly?: boolean; inChecklist?: b
             <StatusIcon category={info()!.category} />
           </button>
         )}
+      </Show>
+      <Show when={isChecklist()}>
+        <button
+          class="checklist-icon"
+          title={tr("Checklist — click for actions (reset, copy unchecked, remove)", "Чеклист — нажмите для действий (сбросить, скопировать без отметок, убрать)")}
+          onClick={(e) => (e.stopPropagation(), openMenu(e, checklistMenu()))}
+        >
+          <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2.5 5l1.5 1.5L6.5 4" />
+            <path d="M9 5.5h6.5" />
+            <path d="M2.5 10l1.5 1.5L6.5 9" />
+            <path d="M9 10.5h6.5" />
+            <path d="M9 14.5h6.5" />
+            <rect x="3" y="13.2" width="2.6" height="2.6" rx="0.6" />
+          </svg>
+        </button>
       </Show>
       <Show when={isCheckItem()}>
         <button

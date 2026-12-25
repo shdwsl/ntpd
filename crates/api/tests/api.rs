@@ -1291,6 +1291,34 @@ fn checklists_propagate_reset_and_stay_out_of_tasks() {
     let updated = core.page("Party").unwrap().blocks.pop().unwrap();
     assert_eq!(updated.children.len(), 1);
     assert_eq!(out.focus.map(|f| f.block), Some(updated.children[0].key));
+
+    // Enabling checklist on a block whose children are existing TODO/DONE tasks converts them
+    // into checklist items (DONE → [x], TODO → unchecked) and removes them from `tasks()`.
+    write(
+        root,
+        "pages/Convert.md",
+        "- Покупки\n  - DONE Хлеб\n    - DONE Мука\n  - TODO Молоко\n",
+    );
+    let (mut core2, _) = Core::open(root).unwrap();
+    let p = core2.page("Convert").unwrap();
+    let root_b = p.blocks[0].key;
+    let bread = p.blocks[0].children[0].key;
+    let flour2 = p.blocks[0].children[0].children[0].key;
+    let milk2 = p.blocks[0].children[1].key;
+    core2
+        .run(EditCmd::SetChecklist {
+            block: root_b,
+            enabled: true,
+        })
+        .unwrap();
+    assert_eq!(text(&core2, bread), "[x] Хлеб");
+    assert_eq!(text(&core2, flour2), "[x] Мука");
+    assert_eq!(text(&core2, milk2), "Молоко");
+    // Single Undo restores all original TODO/DONE markers.
+    core2.undo().unwrap();
+    assert_eq!(text(&core2, bread), "DONE Хлеб");
+    assert_eq!(text(&core2, flour2), "DONE Мука");
+    assert_eq!(text(&core2, milk2), "TODO Молоко");
 }
 
 #[test]

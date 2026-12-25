@@ -337,9 +337,16 @@ pub(crate) fn propagate(
     Ok(())
 }
 
-/// Turns checklist mode on or off for `block`. When enabling on a block with no children, inserts
-/// an empty first child and focuses it so the user can start typing items immediately.
-pub(crate) fn set_checklist(g: &Graph, block: BlockKey, enabled: bool) -> Result<Edit> {
+/// Turns checklist mode on or off for `block`. When enabling:
+/// - converts any existing descendant task markers (`TODO`/`DOING`/`DONE`/`CANCELED`) into
+///   checklist items (`DONE` → `[x]`, others → unchecked) in the same undo step;
+/// - if `block` has no children yet, inserts and focuses an empty first item.
+pub(crate) fn set_checklist(
+    g: &Graph,
+    schema: &Schema,
+    block: BlockKey,
+    enabled: bool,
+) -> Result<Edit> {
     let b = g.block(block).ok_or(Error::NoBlock(block))?;
     let mut properties = b.properties.clone();
     match (
@@ -358,17 +365,41 @@ pub(crate) fn set_checklist(g: &Graph, block: BlockKey, enabled: bool) -> Result
         ops.push(Op::SetProperties { block, properties });
     }
     let mut focus = None;
-    if enabled && b.children.is_empty() {
-        let child = g.new_block_key();
-        ops.push(Op::InsertBlock {
-            at: Position {
-                page: b.page,
-                parent: Some(block),
-                index: 0,
-            },
-            tree: Tree::leaf(child, ""),
-        });
-        focus = Some((child, 0));
+    if enabled {
+        if b.children.is_empty() {
+            let child = g.new_block_key();
+            ops.push(Op::InsertBlock {
+                at: Position {
+                    page: b.page,
+                    parent: Some(block),
+                    index: 0,
+                },
+                tree: Tree::leaf(child, ""),
+            });
+            focus = Some((child, 0));
+        } else {
+            // Convert existing descendant tasks into checklist items (DONE → [x], others → unchecked).
+            let mut stack: Vec<BlockKey> = b.children.iter().rev().copied().collect();
+            while let Some(k) = stack.pop() {
+                let Some(c) = g.block(k) else { continue };
+                if let Some(m) = schema.marker(&c.content, &c.properties)
+                    && m.task
+                {
+                    let rest = &c.content[m.word.len()..];
+                    let body = rest.strip_prefix(' ').unwrap_or(rest);
+                    let next = with_checked(body, m.category == Category::Done);
+                    if next != c.content {
+                        ops.push(Op::SetContent {
+                            block: k,
+                            content: next,
+                        });
+                    }
+                }
+                for &ch in c.children.iter().rev() {
+                    stack.push(ch);
+                }
+            }
+        }
     }
     Ok(Edit { ops, focus })
 }

@@ -727,6 +727,26 @@ code.inline-code.copied {
 .check-box.checked .check-mark {
   stroke: var(--bg);
 }
+/* Checklist container icon at the start of a checklist header block. */
+.checklist-icon {
+  flex: none;
+  align-self: flex-start;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 24px;
+  margin: 0 0 0 -2px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+  opacity: 0.85;
+}
+.checklist-icon:hover {
+  background: none;
+  opacity: 1;
+}
 .marker {
   font: 600 11px var(--font);
   letter-spacing: 0.03em;

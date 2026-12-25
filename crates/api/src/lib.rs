@@ -1552,7 +1552,9 @@ impl Core {
                     focus: None,
                 }
             }
-            EditCmd::SetChecklist { block, enabled } => tasks::set_checklist(g, block, enabled)?,
+            EditCmd::SetChecklist { block, enabled } => {
+                tasks::set_checklist(g, &self.schema, block, enabled)?
+            }
             EditCmd::ResetChecklist { block } => tasks::reset_checklist(g, block)?,
             EditCmd::InsertTemplate { block, name } => templates::insert(g, block, &name)?,
             EditCmd::RefBlock { block } => {

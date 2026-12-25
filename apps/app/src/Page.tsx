@@ -6,7 +6,7 @@ import { locale, tr } from "./i18n";
 import { PropsBox } from "./Props";
 import { TypeSchema } from "./TypeSchema";
 import { metaQuietKeys, metaSpecs } from "./meta";
-import { splitMarker } from "./markdown";
+import { isChecklistProps, splitMarker } from "./markdown";
 import { TypeObjects } from "./Query";
 import { copyText, openMenu } from "./Menu";
 import { copyPage } from "./clipboard";
@@ -496,7 +496,11 @@ export function BlockScreen(props: { page: string; block: BlockKey }) {
       <Show when={path()} fallback={<Show when={page()}><p class="muted">{tr("Block no longer exists.", "Блок больше не существует.")}</p></Show>}>
         {(p) => (
           <div class="outline zoomed">
-            <Block block={p()[p().length - 1]} page={props.page} />
+            <Block
+              block={p()[p().length - 1]}
+              page={props.page}
+              inChecklist={p().slice(0, -1).some((a) => isChecklistProps(a.properties))}
+            />
           </div>
         )}
       </Show>
