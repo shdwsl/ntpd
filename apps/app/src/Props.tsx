@@ -145,7 +145,7 @@ export function PropsBox(props: {
       .filter((k) => k.includes(typed) && !props.entries.some(([e]) => e === k))
       .filter((k) => !props.quiet?.includes(k) || (typed && k.startsWith(typed)));
     const found = await api.propertyKeys(q, 8);
-    return [...own, ...found.filter((k) => !own.includes(k))].slice(0, 10);
+    return [...own, ...found.filter((k) => !own.includes(k) && !props.entries.some(([e]) => e === k))].slice(0, 10);
   };
   const canAdd = () => !props.readonly && !props.only && !!props.addable;
   const onPropKeyDown = (e: KeyboardEvent, row: Row) => {
@@ -294,9 +294,20 @@ export function problem(row: { value: string; spec?: PropSpec }): string | null 
   return null;
 }
 
+const cleanToken = (s: string) => s.trim().replace(/^#?\[\[|\]\]$/g, "").replace(/^#/, "").toLowerCase();
+
+function splitMulti(raw: string): { prefix: string; token: string; existing: Set<string> } {
+  const comma = raw.lastIndexOf(",");
+  if (comma < 0) return { prefix: "", token: raw.trimStart(), existing: new Set() };
+  const head = raw.slice(0, comma);
+  const existing = new Set(head.split(",").map(cleanToken).filter(Boolean));
+  return { prefix: `${head.trimEnd()}, `, token: raw.slice(comma + 1).trimStart(), existing };
+}
+
 /** Text input that commits on Enter or blur and cancels on Escape (`null`). With `suggest`, a
  * list under it (the app's own, not `<datalist>`, a native popup in WebKitGTK): ↑/↓ pick,
- * Enter or a click takes one. */
+ * Enter or a click takes one. With `multi`, suggestions apply to the last comma-separated item
+ * and Tab accepts a suggestion and stays open for the next one. */
 export function TextInput(props: {
   class: string;
   value: string;
@@ -304,11 +315,14 @@ export function TextInput(props: {
   placeholder?: string;
   /** Focus on mount (default): an editor opened by a click. */
   autofocus?: boolean;
+  /** Comma-separated multiple values (e.g. `tags`, `many: true` properties). */
+  multi?: boolean;
   suggest?: (query: string) => Promise<string[]>;
   onDone: (v: string | null) => void;
 }) {
   let done = false;
   let req = 0;
+  let inputEl!: HTMLInputElement;
   const [items, setItems] = createSignal<string[]>([]);
   const [sel, setSel] = createSignal(-1);
   const finish = (v: string | null) => {
@@ -317,12 +331,31 @@ export function TextInput(props: {
     setItems([]);
     props.onDone(v);
   };
+  const applySuggestion = (picked: string, keepOpen: boolean) => {
+    if (!props.multi) {
+      finish(picked);
+      return;
+    }
+    const { prefix } = splitMulti(inputEl.value);
+    const next = `${prefix}${picked}`;
+    if (keepOpen) {
+      inputEl.value = `${next}, `;
+      inputEl.focus();
+      inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length);
+      void load(inputEl.value);
+    } else {
+      finish(next);
+    }
+  };
   const load = async (q: string) => {
     if (!props.suggest) return;
     const n = ++req;
-    const found = await props.suggest(q).catch(() => [] as string[]);
+    const part = props.multi ? splitMulti(q) : null;
+    const query = part ? part.token : q;
+    const found = await props.suggest(query).catch(() => [] as string[]);
     if (n !== req || done) return;
-    setItems(found.filter((x) => x !== q || found.length > 1).slice(0, 8));
+    const filtered = part ? found.filter((x) => !part.existing.has(cleanToken(x))) : found;
+    setItems(filtered.filter((x) => x !== query || filtered.length > 1).slice(0, 8));
     setSel(-1);
   };
   return (
@@ -332,7 +365,10 @@ export function TextInput(props: {
         type={props.type ?? "text"}
         value={props.value}
         placeholder={props.placeholder}
-        ref={(el) => props.autofocus !== false && queueMicrotask(() => (el.focus(), void load(el.value)))}
+        ref={(el) => {
+          inputEl = el;
+          if (props.autofocus !== false) queueMicrotask(() => (el.focus(), void load(el.value)));
+        }}
         onFocus={(e) => (done = false, void load(e.currentTarget.value))}
         onInput={(e) => void load(e.currentTarget.value)}
         onKeyDown={(e) => {
@@ -340,9 +376,13 @@ export function TextInput(props: {
           if ((e.key === "ArrowDown" || e.key === "ArrowUp") && list.length) {
             e.preventDefault();
             setSel((i) => (e.key === "ArrowDown" ? (i + 1) % list.length : (i <= 0 ? list.length : i) - 1));
+          } else if (e.key === "Tab" && !e.shiftKey && props.multi && list.length) {
+            e.preventDefault();
+            applySuggestion(list[sel() >= 0 ? sel() : 0], true);
           } else if (e.key === "Enter") {
             e.preventDefault();
-            finish(sel() >= 0 && list[sel()] !== undefined ? list[sel()] : e.currentTarget.value);
+            if (sel() >= 0 && list[sel()] !== undefined) applySuggestion(list[sel()], false);
+            else finish(e.currentTarget.value);
           } else if (e.key === "Escape") {
             e.preventDefault();
             e.stopPropagation();
@@ -359,7 +399,7 @@ export function TextInput(props: {
                 class="suggest-item"
                 classList={{ sel: i() === sel() }}
                 // Before the input's blur, which would commit what's typed.
-                onMouseDown={(e) => (e.preventDefault(), finish(x))}
+                onMouseDown={(e) => (e.preventDefault(), applySuggestion(x, false))}
                 onMouseEnter={() => setSel(i())}
               >
                 {x}
@@ -386,7 +426,10 @@ function Value(props: {
   const done = (x: string | null) => (x === null ? props.onCancel() : props.onSet(x));
   const textClick = (e: MouseEvent) => clickLink(e) || props.onEdit();
 
+  const isMulti = () => props.row.key === "tags" || !!spec()?.many;
+
   const suggestValues = async (q: string) => {
+    if (props.row.key === "tags") return api.propertyValues("tags", q, 12);
     if (type() === "ref") {
       const clean = q.trim().replace(/^\[\[|\]\]$/g, "");
       if (spec()?.to) {
@@ -419,6 +462,7 @@ function Value(props: {
             class="prop-value"
             type={type() === "number" ? "number" : "text"}
             value={v()}
+            multi={isMulti()}
             suggest={type() === "number" ? undefined : suggestValues}
             onDone={done}
           />

@@ -1159,3 +1159,35 @@ fn custom_workflow_without_active_and_non_task_workflow() {
     .unwrap();
     assert_eq!(text(&core, release), "CLOSED Release #Simple");
 }
+
+#[test]
+fn tags_property_key_and_values_autocomplete() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "pages/Project.md",
+        "---\nkind: type\n---\n- projects\n",
+    );
+    write(
+        root,
+        "pages/ntpd.md",
+        "---\ntags:\n- Project\n- rust-tool\n---\n- Notes #ntpd-review\n- Block\n  tags:: local-tag, Project\n",
+    );
+    let (core, _) = Core::open(root).unwrap();
+
+    // `tags` is always suggested as a property key even if never used on blocks.
+    assert!(core.property_keys("ta", 10).unwrap().contains(&"tags".to_owned()));
+    assert!(core.property_keys("", 50).unwrap().contains(&"tags".to_owned()));
+
+    // `tags` values include types, pages, inline tags, frontmatter tags, and split block `tags::`.
+    let all = core.property_values("tags", "", 20).unwrap();
+    for expected in ["Project", "Task", "ntpd", "ntpd-review", "rust-tool", "local-tag"] {
+        assert!(all.iter().any(|v| v == expected), "missing {expected} in {all:?}");
+    }
+    // Prefix matches come first, and `#` / `[[` are tolerated in the query.
+    let nt = core.property_values("tags", "#nt", 10).unwrap();
+    assert_eq!(nt, ["ntpd", "ntpd-review"]);
+    assert_eq!(core.property_values("tags", "rust", 10).unwrap(), ["rust-tool"]);
+    assert_eq!(core.property_values("tags", "loc", 10).unwrap(), ["local-tag"]);
+}

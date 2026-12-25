@@ -36,6 +36,7 @@ import {
   selection,
   setCollapsedFor,
   setEditing,
+  specsFor,
   startEmptyRow,
   togglePropsShown,
   typed,
@@ -415,6 +416,8 @@ interface Autocomplete {
   start: number;
   items: Suggestion[];
   sel: number;
+  /** Comma-separated property value (`tags::` or `many: true`). */
+  multi?: boolean;
 }
 
 /** What the core keeps of typed text (`normalize_content`, without closing fences): no
@@ -504,20 +507,43 @@ function Editor(props: { block: BlockView }) {
     const propValue = propKey ? null : /\n([\p{L}\p{N}_-]+):: ([^\n]*)$/u.exec(before);
     if (propKey || propValue) {
       const req = ++acRequest;
-      const q = (propKey ?? propValue)![propKey ? 1 : 2];
-      let found = propKey ? await api.propertyKeys(q, 8) : await api.propertyValues(propValue![1], q, 8);
+      const keyName = propValue?.[1] ?? "";
+      const multi = !!propValue && (keyName === "tags" || !!specsFor(props.block.types, [keyName]).find((s) => s.key === keyName)?.many);
+      const raw = (propKey ?? propValue)![propKey ? 1 : 2];
+      let q = raw;
+      let start = propKey ? propKey.index + 1 : before.length - raw.length;
+      let existing = new Set<string>();
+      if (multi) {
+        const comma = raw.lastIndexOf(",");
+        if (comma >= 0) {
+          existing = new Set(
+            raw
+              .slice(0, comma)
+              .split(",")
+              .map((x) => x.trim().replace(/^#?\[\[|\]\]$/g, "").replace(/^#/, "").toLowerCase())
+              .filter(Boolean),
+          );
+          const after = raw.slice(comma + 1);
+          const lead = /^\s*/.exec(after)![0].length;
+          q = after.slice(lead);
+          start = before.length - raw.length + comma + 1 + lead;
+        }
+      }
+      let found = propKey ? await api.propertyKeys(q, 8) : await api.propertyValues(keyName, q, multi ? 12 : 8);
       if (propKey) {
         // The block's own empty fields (its types') first.
         const own = emptyFields(props.block.properties, props.block.types).filter((k) => k.toLowerCase().includes(q.toLowerCase()));
         found = [...own, ...found.filter((k) => !own.includes(k) && !props.block.properties.some(([p]) => p === k))].slice(0, 8);
+      } else if (multi && existing.size) {
+        found = found
+          .filter((x) => !existing.has(x.trim().replace(/^#?\[\[|\]\]$/g, "").replace(/^#/, "").toLowerCase()))
+          .slice(0, 8);
       }
       if (req !== acRequest) return;
       const items = found.filter((x) => x !== q).map((label) => ({ label }));
-      // `start`: where the replaced part begins — the line for a key, the value for a value.
-      const start = propKey ? propKey.index + 1 : before.length - q.length;
       // A value being typed stays what Enter takes until ↓ picks a suggestion.
       const sel = propValue && q ? -1 : 0;
-      return setAc(items.length ? { kind: propKey ? "propkey" : "propvalue", start, items, sel } : null);
+      return setAc(items.length ? { kind: propKey ? "propkey" : "propvalue", start, items, sel, multi } : null);
     }
     const page = /\[\[([^[\]\n]*)$/.exec(before);
     const block = /\(\(([^()\n]*)$/.exec(before);
@@ -544,7 +570,7 @@ function Editor(props: { block: BlockView }) {
     setAc(items.length ? { kind, start, items, sel: 0 } : null);
   };
 
-  const choose = async (item: Suggestion) => {
+  const choose = async (item: Suggestion, keepOpen = false) => {
     const a = ac()!;
     setAc(null);
     const caret = ta.selectionStart;
@@ -574,12 +600,12 @@ function Editor(props: { block: BlockView }) {
       return;
     }
     if (a.kind === "propkey" || a.kind === "propvalue") {
-      // The rest of the line goes: a value is replaced whole.
+      // The rest of the line goes: a value (or current comma-separated item) is replaced.
       const end = v.indexOf("\n", caret) < 0 ? v.length : v.indexOf("\n", caret);
-      const ins = a.kind === "propkey" ? `${item.label}:: ` : item.label;
+      const ins = a.kind === "propkey" ? `${item.label}:: ` : keepOpen ? `${item.label}, ` : item.label;
       change(v.slice(0, a.start) + ins + v.slice(end), a.start + ins.length);
       // A value picked: the line is a property now, as Enter at its end makes it.
-      if (a.kind === "propvalue") lineToProperty(a.start + ins.length);
+      if (a.kind === "propvalue" && !keepOpen) lineToProperty(a.start + ins.length);
       return;
     }
     if (a.kind === "tag") {
@@ -656,6 +682,11 @@ function Editor(props: { block: BlockView }) {
         e.preventDefault();
         const from = a.sel < 0 ? (e.key === "ArrowDown" ? n - 1 : 0) : a.sel;
         setAc({ ...a, sel: (from + (e.key === "ArrowDown" ? 1 : n - 1)) % n });
+        return;
+      }
+      if (e.key === "Tab" && !e.shiftKey && a.multi) {
+        e.preventDefault();
+        void choose(a.items[a.sel >= 0 ? a.sel : 0], true);
         return;
       }
       if ((e.key === "Enter" || e.key === "Tab") && a.sel >= 0) {

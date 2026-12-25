@@ -989,11 +989,13 @@ impl Core {
             .map(|(k, _)| k)
             .filter(|k| k != "id" && k != "conflict")
             .collect();
-        let schema_keys = self.schema.properties().map(|p| p.key.clone()).chain(
-            self.schema
-                .types()
-                .flat_map(|t| t.properties.iter().map(|p| p.key.clone())),
-        );
+        let schema_keys = std::iter::once("tags".to_owned())
+            .chain(self.schema.properties().map(|p| p.key.clone()))
+            .chain(
+                self.schema
+                    .types()
+                    .flat_map(|t| t.properties.iter().map(|p| p.key.clone())),
+            );
         for k in schema_keys {
             if k.to_lowercase().contains(&q) && !out.contains(&k) {
                 out.push(k);
@@ -1005,26 +1007,75 @@ impl Core {
         Ok(out)
     }
 
-    /// Values for `key`: an enum's own (any type's or the property page's) first, then those
-    /// used on blocks; containing `query`.
+    /// Values for `key`: for `tags`, types, existing tags and pages; otherwise an enum's own
+    /// (any type's or the property page's) first, then those used on blocks; containing `query`.
     pub fn property_values(&self, key: &str, query: &str, limit: usize) -> Result<Vec<String>> {
-        let q = query
-            .trim()
-            .trim_start_matches("[[")
-            .trim_end_matches("]]")
-            .to_lowercase();
+        let q = ntpd_schema::clean_name(query).to_lowercase();
         let mut out: Vec<String> = Vec::new();
         let mut seen = std::collections::HashSet::<String>::new();
         let mut push_unique = |val: String| {
-            let norm = val
-                .trim()
-                .trim_start_matches("[[")
-                .trim_end_matches("]]")
-                .to_lowercase();
-            if seen.insert(norm) {
+            let norm = ntpd_schema::clean_name(&val).to_lowercase();
+            if !norm.is_empty() && seen.insert(norm) {
                 out.push(val);
             }
         };
+        if key == "tags" {
+            let mut type_names: Vec<String> = self
+                .schema
+                .types()
+                .map(|t| t.name.clone())
+                .filter(|n| n.to_lowercase().contains(&q))
+                .collect();
+            type_names.sort_by_key(|n| (!n.to_lowercase().starts_with(&q), n.to_lowercase()));
+            for name in type_names {
+                push_unique(name);
+            }
+            for name in self.index.find_tags(&q, limit.saturating_mul(2).max(16))? {
+                push_unique(name);
+            }
+            let mut extra_tags: Vec<String> = Vec::new();
+            for (_, page) in self.graph.pages() {
+                let Some(Frontmatter::Map(m)) = &page.frontmatter else {
+                    continue;
+                };
+                match m.get("tags") {
+                    Some(Value::Sequence(l)) => {
+                        for x in l {
+                            if let Some(s) = x.as_str() {
+                                let clean = ntpd_schema::clean_name(s);
+                                if !clean.is_empty() && clean.to_lowercase().contains(&q) {
+                                    extra_tags.push(clean.to_owned());
+                                }
+                            }
+                        }
+                    }
+                    Some(Value::String(s)) => {
+                        for part in s.split(',') {
+                            let clean = ntpd_schema::clean_name(part);
+                            if !clean.is_empty() && clean.to_lowercase().contains(&q) {
+                                extra_tags.push(clean.to_owned());
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for raw in self.index.property_values("tags", "", usize::MAX)? {
+                for part in raw.split(',') {
+                    let clean = ntpd_schema::clean_name(part);
+                    if !clean.is_empty() && clean.to_lowercase().contains(&q) {
+                        extra_tags.push(clean.to_owned());
+                    }
+                }
+            }
+            extra_tags.sort_by_key(|n| (!n.to_lowercase().starts_with(&q), n.to_lowercase()));
+            for name in extra_tags {
+                push_unique(name);
+            }
+            out.sort_by_key(|n| !n.to_lowercase().starts_with(&q));
+            out.truncate(limit);
+            return Ok(out);
+        }
         let specs: Vec<_> = self
             .schema
             .property(key)
