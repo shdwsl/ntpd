@@ -2785,12 +2785,15 @@ main.board-pane {
 .board-connector {
   color: var(--fg-muted);
 }
-.board-connector line {
+.board-connector path.stroke {
+  fill: none;
   stroke: currentColor;
   stroke-width: 2;
   stroke-linecap: round;
+  stroke-linejoin: round;
 }
-.board-connector line.hit {
+.board-connector path.hit {
+  fill: none;
   stroke: transparent;
   stroke-width: 14;
   pointer-events: stroke;
@@ -2803,18 +2806,26 @@ main.board-pane {
   font-size: 13px;
   paint-order: stroke;
   stroke: var(--bg);
-  stroke-width: 4px;
+  stroke-width: 6px;
+  stroke-linejoin: round;
 }
 .board-connector polygon.head {
   fill: currentColor;
 }
-.board-preview line {
+.board-preview path {
+  fill: none;
   stroke: var(--accent);
   stroke-width: 2;
   stroke-dasharray: 6 4;
+  stroke-linecap: round;
 }
 .board-preview polygon {
   fill: var(--accent);
+}
+.board-preview .port-snap {
+  fill: var(--bg);
+  stroke: var(--accent);
+  stroke-width: 2;
 }
 .board-marquee {
   position: absolute;
@@ -2839,6 +2850,27 @@ main.board-pane {
 .board-handle.ne { right: calc(-7px / var(--z)); top: calc(-7px / var(--z)); cursor: nesw-resize; }
 .board-handle.sw { left: calc(-7px / var(--z)); bottom: calc(-7px / var(--z)); cursor: nesw-resize; }
 .board-handle.se { right: calc(-7px / var(--z)); bottom: calc(-7px / var(--z)); cursor: nwse-resize; }
+/* Obsidian Canvas-style side connection ports on a selected card. */
+.board-port {
+  position: absolute;
+  width: calc(10px / var(--z));
+  height: calc(10px / var(--z));
+  border-radius: 50%;
+  background: var(--bg);
+  border: calc(1.5px / var(--z)) solid color-mix(in srgb, var(--accent) 70%, transparent);
+  pointer-events: auto;
+  cursor: crosshair;
+  transition: transform 0.1s ease, background 0.1s ease;
+}
+.board-port:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  transform: scale(1.25);
+}
+.board-port.top { left: 50%; top: calc(-10px / var(--z)); margin-left: calc(-5px / var(--z)); }
+.board-port.bottom { left: 50%; bottom: calc(-10px / var(--z)); margin-left: calc(-5px / var(--z)); }
+.board-port.left { top: 50%; left: calc(-10px / var(--z)); margin-top: calc(-5px / var(--z)); }
+.board-port.right { top: 50%; right: calc(-10px / var(--z)); margin-top: calc(-5px / var(--z)); }
 .board-ui {
   position: absolute;
   z-index: 20;

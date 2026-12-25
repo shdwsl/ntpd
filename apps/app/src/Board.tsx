@@ -128,45 +128,257 @@ const strokeInsideBox = (s: StrokeView, b: Box) => {
 const intersects = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 const normBox = (a: Pt, b: Pt): Box => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) });
 
-/** Where a line from the element's centre towards `p` leaves its outline (plus a small gap). */
-function anchor(e: BoardElement, p: Pt): Pt {
+export type Side = "top" | "right" | "bottom" | "left";
+export type CurveStyle = "curve" | "straight" | "ortho";
+const SIDES: Side[] = ["top", "right", "bottom", "left"];
+
+const sideNormal = (s: Side): Pt =>
+  s === "top" ? { x: 0, y: -1 } : s === "right" ? { x: 1, y: 0 } : s === "bottom" ? { x: 0, y: 1 } : { x: -1, y: 0 };
+
+/** Anchor point at the midpoint of `side` on `e`'s box, offset outward by `gap`. */
+function sidePoint(e: BoardElement, side: Side, gap = 4): Pt {
   const b = boxOf(e);
-  const c = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
-  const dx = p.x - c.x;
-  const dy = p.y - c.y;
-  if (!dx && !dy) return c;
-  const hw = b.w / 2 + 6;
-  const hh = b.h / 2 + 6;
-  let t: number;
-  if (e.type === "shape" && e.shape === "ellipse") t = 1 / Math.hypot(dx / hw, dy / hh);
-  else if (e.type === "shape" && e.shape === "diamond") t = 1 / (Math.abs(dx) / hw + Math.abs(dy) / hh);
-  else t = Math.min(dx ? hw / Math.abs(dx) : Infinity, dy ? hh / Math.abs(dy) : Infinity);
-  return { x: c.x + dx * Math.min(t, 1), y: c.y + dy * Math.min(t, 1) };
+  switch (side) {
+    case "top":
+      return { x: b.x + b.w / 2, y: b.y - gap };
+    case "right":
+      return { x: b.x + b.w + gap, y: b.y + b.h / 2 };
+    case "bottom":
+      return { x: b.x + b.w / 2, y: b.y + b.h + gap };
+    case "left":
+      return { x: b.x - gap, y: b.y + b.h / 2 };
+  }
 }
 
-/** Arrowhead triangle at `b` (WebKit can't colour SVG markers from the line). */
+/** Side of `e` facing point `p` (normalized by aspect ratio so wide/tall cards pick cleanly). */
+function nearestSide(e: BoardElement, p: Pt): Side {
+  const b = boxOf(e);
+  const dx = (p.x - (b.x + b.w / 2)) / Math.max(b.w / 2, 1);
+  const dy = (p.y - (b.y + b.h / 2)) / Math.max(b.h / 2, 1);
+  if (Math.abs(dx) >= Math.abs(dy)) return dx >= 0 ? "right" : "left";
+  return dy >= 0 ? "bottom" : "top";
+}
+
+/** Picks the cleanest pair of card sides between `from` and `to` (Obsidian Canvas style). */
+function pickSides(from: BoardElement, to: BoardElement, fromPin?: Side, toPin?: Side): [Side, Side] {
+  if (fromPin && toPin) return [fromPin, toPin];
+  if (fromPin) return [fromPin, nearestSide(to, sidePoint(from, fromPin, 0))];
+  if (toPin) return [nearestSide(from, sidePoint(to, toPin, 0)), toPin];
+  const a = boxOf(from);
+  const b = boxOf(to);
+  const gapRight = b.x - (a.x + a.w);
+  const gapLeft = a.x - (b.x + b.w);
+  const gapDown = b.y - (a.y + a.h);
+  const gapUp = a.y - (b.y + b.h);
+  const hGap = Math.max(gapRight, gapLeft);
+  const vGap = Math.max(gapDown, gapUp);
+  if (hGap > 0 || vGap > 0) {
+    if (hGap >= vGap) return gapRight >= gapLeft ? ["right", "left"] : ["left", "right"];
+    return gapDown >= gapUp ? ["bottom", "top"] : ["top", "bottom"];
+  }
+  const dx = (b.x + b.w / 2 - (a.x + a.w / 2)) / Math.max((a.w + b.w) / 2, 1);
+  const dy = (b.y + b.h / 2 - (a.y + a.h / 2)) / Math.max((a.h + b.h) / 2, 1);
+  if (Math.abs(dx) >= Math.abs(dy)) return dx >= 0 ? ["right", "left"] : ["left", "right"];
+  return dy >= 0 ? ["bottom", "top"] : ["top", "bottom"];
+}
+
+/** Arrowhead triangle at `b` pointing along `a → b` (WebKit can't colour SVG markers from stroke). */
 function arrowHead(a: Pt, b: Pt): string {
   const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
   const ux = (b.x - a.x) / len;
   const uy = (b.y - a.y) / len;
-  const s = 12;
+  const s = 11;
   const bx = b.x - ux * s;
   const by = b.y - uy * s;
-  return `${b.x},${b.y} ${bx - uy * s * 0.45},${by + ux * s * 0.45} ${bx + uy * s * 0.45},${by - ux * s * 0.45}`;
+  return `${b.x},${b.y} ${bx - uy * s * 0.44},${by + ux * s * 0.44} ${bx + uy * s * 0.44},${by - ux * s * 0.44}`;
 }
 
 const centre = (e: BoardElement): Pt => ({ x: n(e.x) + n(e.w) / 2, y: n(e.y) + n(e.h) / 2 });
 
-/** Ends of an arrow or line: bound ends sit on their elements' outlines. */
-export function ends(e: BoardElement, byId: Map<string, BoardElement>): [Pt, Pt] | null {
+export interface Route {
+  /** Full SVG path `d` (used for hit-testing and lines). */
+  d: string;
+  /** Stroke path `d` slightly pulled back at the tip when drawing an arrow so the round cap doesn't blunt the tip. */
+  strokeD: string;
+  p1: Pt;
+  p2: Pt;
+  /** Point defining incoming tangent into `p2` for the arrowhead. */
+  prev: Pt;
+  /** Visual midpoint of the curve/path for labels. */
+  mid: Pt;
+  fromSide?: Side;
+  toSide?: Side;
+}
+
+function pullBack(from: Pt, to: Pt, px: number): Pt {
+  const len = Math.hypot(to.x - from.x, to.y - from.y);
+  if (len <= px) return to;
+  const t = (len - px) / len;
+  return { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t };
+}
+
+function roundedPolyPath(raw: Pt[]): { d: string; prev: Pt; mid: Pt } {
+  // Collapse consecutive near-identical or collinear points.
+  const pts: Pt[] = [];
+  for (const p of raw) {
+    const last = pts[pts.length - 1];
+    if (last && Math.hypot(p.x - last.x, p.y - last.y) < 0.5) continue;
+    if (pts.length >= 2) {
+      const a = pts[pts.length - 2];
+      const b = pts[pts.length - 1];
+      const cross = (b.x - a.x) * (p.y - b.y) - (b.y - a.y) * (p.x - b.x);
+      if (Math.abs(cross) < 0.5) {
+        pts[pts.length - 1] = p;
+        continue;
+      }
+    }
+    pts.push(p);
+  }
+  if (pts.length < 2) {
+    const p = raw[0] ?? { x: 0, y: 0 };
+    return { d: `M ${p.x} ${p.y}`, prev: p, mid: p };
+  }
+  let d = `M ${pts[0].x} ${pts[0].y}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const prev = pts[i - 1];
+    const cur = pts[i];
+    const next = pts[i + 1];
+    const l1 = Math.hypot(cur.x - prev.x, cur.y - prev.y);
+    const l2 = Math.hypot(next.x - cur.x, next.y - cur.y);
+    const r = Math.min(12, l1 / 2, l2 / 2);
+    if (r < 1) {
+      d += ` L ${cur.x} ${cur.y}`;
+      continue;
+    }
+    const pIn = { x: cur.x - ((cur.x - prev.x) / l1) * r, y: cur.y - ((cur.y - prev.y) / l1) * r };
+    const pOut = { x: cur.x + ((next.x - cur.x) / l2) * r, y: cur.y + ((next.y - cur.y) / l2) * r };
+    d += ` L ${pIn.x} ${pIn.y} Q ${cur.x} ${cur.y} ${pOut.x} ${pOut.y}`;
+  }
+  const end = pts[pts.length - 1];
+  d += ` L ${end.x} ${end.y}`;
+
+  // Label sits on the longest segment.
+  let bestLen = -1;
+  let mid = { x: (pts[0].x + end.x) / 2, y: (pts[0].y + end.y) / 2 };
+  for (let i = 0; i < pts.length - 1; i++) {
+    const l = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+    if (l > bestLen) {
+      bestLen = l;
+      mid = { x: (pts[i].x + pts[i + 1].x) / 2, y: (pts[i].y + pts[i + 1].y) / 2 };
+    }
+  }
+  return { d, prev: pts[pts.length - 2], mid };
+}
+
+function buildRoute(
+  p1: Pt,
+  p2: Pt,
+  fromSide: Side | undefined,
+  toSide: Side | undefined,
+  style: CurveStyle,
+  isArrow: boolean,
+): Route {
+  const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+  // Standalone free-to-free connectors stay straight unless orthogonal is explicitly chosen.
+  const effective: CurveStyle = !fromSide && !toSide && style === "curve" ? "straight" : style;
+  if (effective === "straight" || dist < 1) {
+    const tip = isArrow ? pullBack(p1, p2, 4) : p2;
+    return {
+      d: `M ${p1.x} ${p1.y} L ${p2.x} ${p2.y}`,
+      strokeD: `M ${p1.x} ${p1.y} L ${tip.x} ${tip.y}`,
+      p1,
+      p2,
+      prev: p1,
+      mid: { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 },
+      fromSide,
+      toSide,
+    };
+  }
+  const unit = (a: Pt, b: Pt): Pt => {
+    const l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    return { x: (b.x - a.x) / l, y: (b.y - a.y) / l };
+  };
+  const n1 = fromSide ? sideNormal(fromSide) : unit(p1, p2);
+  const n2 = toSide ? sideNormal(toSide) : unit(p2, p1);
+  if (effective === "ortho") {
+    const stub = Math.min(26, Math.max(12, dist * 0.22));
+    const a = { x: p1.x + n1.x * stub, y: p1.y + n1.y * stub };
+    const b = { x: p2.x + n2.x * stub, y: p2.y + n2.y * stub };
+    const h1 = Math.abs(n1.x) >= Math.abs(n1.y);
+    const h2 = Math.abs(n2.x) >= Math.abs(n2.y);
+    let raw: Pt[];
+    if (h1 && h2) {
+      if (n1.x * n2.x < 0 && (b.x - a.x) * n1.x >= 0) {
+        const mx = (a.x + b.x) / 2;
+        raw = [p1, a, { x: mx, y: a.y }, { x: mx, y: b.y }, b, p2];
+      } else {
+        const my = (a.y + b.y) / 2;
+        raw = [p1, a, { x: a.x, y: my }, { x: b.x, y: my }, b, p2];
+      }
+    } else if (!h1 && !h2) {
+      if (n1.y * n2.y < 0 && (b.y - a.y) * n1.y >= 0) {
+        const my = (a.y + b.y) / 2;
+        raw = [p1, a, { x: a.x, y: my }, { x: b.x, y: my }, b, p2];
+      } else {
+        const mx = (a.x + b.x) / 2;
+        raw = [p1, a, { x: mx, y: a.y }, { x: mx, y: b.y }, b, p2];
+      }
+    } else if (h1) {
+      raw = [p1, a, { x: b.x, y: a.y }, b, p2];
+    } else {
+      raw = [p1, a, { x: a.x, y: b.y }, b, p2];
+    }
+    const full = roundedPolyPath(raw);
+    const tip = isArrow ? pullBack(full.prev, p2, 4) : p2;
+    const stroke = isArrow ? roundedPolyPath([...raw.slice(0, -1), tip]).d : full.d;
+    return { d: full.d, strokeD: stroke, p1, p2, prev: full.prev, mid: full.mid, fromSide, toSide };
+  }
+  // Obsidian Canvas cubic Bézier leaving/entering card sides perpendicularly.
+  const handle = dist < 100 ? Math.max(18, dist * 0.45) : Math.min(180, Math.max(48, dist * 0.4));
+  const c1 = { x: p1.x + n1.x * handle, y: p1.y + n1.y * handle };
+  const c2 = { x: p2.x + n2.x * handle, y: p2.y + n2.y * handle };
+  const mid = {
+    x: 0.125 * p1.x + 0.375 * c1.x + 0.375 * c2.x + 0.125 * p2.x,
+    y: 0.125 * p1.y + 0.375 * c1.y + 0.375 * c2.y + 0.125 * p2.y,
+  };
+  const tip = isArrow ? pullBack(c2, p2, 4) : p2;
+  return {
+    d: `M ${p1.x} ${p1.y} C ${c1.x} ${c1.y} ${c2.x} ${c2.y} ${p2.x} ${p2.y}`,
+    strokeD: `M ${p1.x} ${p1.y} C ${c1.x} ${c1.y} ${c2.x} ${c2.y} ${tip.x} ${tip.y}`,
+    p1,
+    p2,
+    prev: c2,
+    mid,
+    fromSide,
+    toSide,
+  };
+}
+
+/** Routed geometry of a connector element (bound ends snap cleanly to card sides). */
+export function routeOf(e: BoardElement, byId: Map<string, BoardElement>): Route | null {
   const from = e.from ? byId.get(e.from) : undefined;
   const to = e.to ? byId.get(e.to) : undefined;
   if ((e.from && !from) || (e.to && !to)) return null;
   const free1 = { x: n(e.x), y: n(e.y) };
   const free2 = { x: n(e.x) + n(e.w), y: n(e.y) + n(e.h) };
-  const p1 = from ? centre(from) : free1;
-  const p2 = to ? centre(to) : free2;
-  return [from ? anchor(from, p2) : p1, to ? anchor(to, p1) : p2];
+  let fromSide = e.fromSide;
+  let toSide = e.toSide;
+  if (from && to) {
+    [fromSide, toSide] = pickSides(from, to, fromSide, toSide);
+  } else if (from) {
+    fromSide = fromSide ?? nearestSide(from, free2);
+  } else if (to) {
+    toSide = toSide ?? nearestSide(to, free1);
+  }
+  const p1 = from ? sidePoint(from, fromSide!) : free1;
+  const p2 = to ? sidePoint(to, toSide!) : free2;
+  return buildRoute(p1, p2, fromSide, toSide, e.curve ?? "curve", e.type === "arrow");
+}
+
+/** Ends of an arrow or line: bound ends sit on their elements' sides. */
+export function ends(e: BoardElement, byId: Map<string, BoardElement>): [Pt, Pt] | null {
+  const r = routeOf(e, byId);
+  return r ? [r.p1, r.p2] : null;
 }
 
 interface Camera {
@@ -181,7 +393,7 @@ type Drag =
   | { kind: "resize"; start: Pt; box: Box; orig: BoardElement[]; corner: string; strokeIds: Set<string>; single: boolean }
   | { kind: "marquee"; start: Pt; now: Pt; base: Set<string> }
   | { kind: "create"; tool: Tool; start: Pt; now: Pt }
-  | { kind: "connect"; tool: "arrow" | "line"; from: string | null; start: Pt; now: Pt; over: string | null }
+  | { kind: "connect"; tool: "arrow" | "line"; from: string | null; fromSide?: Side; start: Pt; now: Pt; over: string | null; toSide?: Side }
   // Mutated in place while drawing (no reactivity per sample); the canvas repaints.
   | { kind: "ink"; tool: InkTool; color: string; size: number; points: InkPoint[]; predicted: InkPoint[]; snapped: boolean; hold?: number; still: Pt }
   | { kind: "erase"; path: [number, number][]; hits: Set<string>; partial: boolean }
@@ -907,6 +1119,15 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       return;
     }
     if (t === "select") {
+      const port = target.closest<HTMLElement>("[data-port]");
+      if (port && port.dataset.el) {
+        const host = byId().get(port.dataset.el);
+        if (host && !host.locked) {
+          const fromSide = port.dataset.port as Side;
+          start(e, { kind: "connect", tool: "arrow", from: host.id, fromSide, start: sidePoint(host, fromSide), now: p, over: null });
+          return;
+        }
+      }
       const handle = target.closest<HTMLElement>("[data-handle]")?.dataset.handle;
       if (handle) {
         const singleEl = id ? byId().get(id) : undefined;
@@ -1142,16 +1363,26 @@ export function BoardScreen(props: { name: string; focus?: string }) {
         setDrag({ ...d, now: p });
         break;
       case "connect": {
-        const over = elementAt(document.elementFromPoint(e.clientX, e.clientY));
-        setDrag({ ...d, now: p, over: over && over !== d.from && !isConnector(byId().get(over)!) ? over : null });
+        const hit = document.elementFromPoint(e.clientX, e.clientY);
+        const port = hit?.closest<HTMLElement>("[data-port]");
+        const over = port?.dataset.el ?? elementAt(hit);
+        const target = over && over !== d.from ? byId().get(over) : undefined;
+        const valid = target && !isConnector(target) && target.type !== "group" ? target : undefined;
+        const toSide = valid ? ((port?.dataset.port as Side | undefined) ?? nearestSide(valid, p)) : undefined;
+        setDrag({ ...d, now: p, over: valid?.id ?? null, toSide });
         break;
       }
     }
   }
 
   function connectorBox(e: BoardElement): Box | null {
-    const pts = ends(e, byId());
-    return pts && normBox(pts[0], pts[1]);
+    const r = routeOf(e, byId());
+    if (!r) return null;
+    const minX = Math.min(r.p1.x, r.p2.x, r.mid.x);
+    const minY = Math.min(r.p1.y, r.p2.y, r.mid.y);
+    const maxX = Math.max(r.p1.x, r.p2.x, r.mid.x);
+    const maxY = Math.max(r.p1.y, r.p2.y, r.mid.y);
+    return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
   }
 
   async function onPointerUp(e: PointerEvent) {
@@ -1223,7 +1454,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
         if (d.from) el.from = d.from;
         else Object.assign(el, { x: Math.round(d.start.x), y: Math.round(d.start.y) });
         if (d.over) el.to = d.over;
-        const p1 = d.from ? centre(byId().get(d.from)!) : d.start;
+        const p1 = d.from ? (d.fromSide ? sidePoint(byId().get(d.from)!, d.fromSide) : centre(byId().get(d.from)!)) : d.start;
         if (!d.over) {
           // A free end is relative to (x, y); with a bound start, (x, y) is that point.
           if (d.from) Object.assign(el, { x: Math.round(p1.x), y: Math.round(p1.y) });
@@ -1874,18 +2105,18 @@ export function BoardScreen(props: { name: string; focus?: string }) {
           <For each={connectors()}>
             {(id) => {
               const el = () => byId().get(id);
-              const pts = () => (el() ? ends(el()!, byId()) : null);
+              const route = () => (el() ? routeOf(el()!, byId()) : null);
               return (
-                <Show when={pts()}>
-                  {(p) => (
+                <Show when={route()}>
+                  {(r) => (
                     <g class="board-connector" classList={{ selected: selected().has(id) }} data-el={id} style={{ color: colorVar(el()?.color) }}>
-                      <line class="hit" x1={p()[0].x} y1={p()[0].y} x2={p()[1].x} y2={p()[1].y} />
-                      <line x1={p()[0].x} y1={p()[0].y} x2={p()[1].x} y2={p()[1].y} />
+                      <path class="hit" d={r().d} />
+                      <path class="stroke" d={r().strokeD} />
                       <Show when={el()?.type === "arrow"}>
-                        <polygon class="head" points={arrowHead(p()[0], p()[1])} />
+                        <polygon class="head" points={arrowHead(r().prev, r().p2)} />
                       </Show>
                       <Show when={el()?.text}>
-                        <text x={(p()[0].x + p()[1].x) / 2} y={(p()[0].y + p()[1].y) / 2 - 6} text-anchor="middle">
+                        <text x={r().mid.x} y={r().mid.y} text-anchor="middle" dominant-baseline="central">
                           {el()!.text}
                         </text>
                       </Show>
@@ -1897,18 +2128,26 @@ export function BoardScreen(props: { name: string; focus?: string }) {
           </For>
           <Show when={(() => { const d = drag(); return d?.kind === "connect" ? d : null; })()}>
             {(d) => {
-              const a = () => {
+              const route = () => {
                 const from = d().from ? byId().get(d().from!) : undefined;
                 const to = d().over ? byId().get(d().over!) : undefined;
-                const p2 = to ? centre(to) : d().now;
-                const p1 = from ? anchor(from, p2) : d().start;
-                return [p1, to ? anchor(to, p1) : p2];
+                let fs = d().fromSide;
+                let ts = d().toSide;
+                if (from && to) [fs, ts] = pickSides(from, to, fs, ts);
+                else if (from) fs = fs ?? nearestSide(from, d().now);
+                else if (to) ts = ts ?? nearestSide(to, d().start);
+                const p1 = from ? sidePoint(from, fs!) : d().start;
+                const p2 = to ? sidePoint(to, ts!) : d().now;
+                return buildRoute(p1, p2, fs, ts, "curve", d().tool === "arrow");
               };
               return (
                 <g class="board-preview">
-                  <line x1={a()[0].x} y1={a()[0].y} x2={a()[1].x} y2={a()[1].y} />
+                  <path d={route().strokeD} />
                   <Show when={d().tool === "arrow"}>
-                    <polygon points={arrowHead(a()[0], a()[1])} />
+                    <polygon points={arrowHead(route().prev, route().p2)} />
+                  </Show>
+                  <Show when={d().over}>
+                    <circle class="port-snap" cx={route().p2.x} cy={route().p2.y} r={5 / cam().z} />
                   </Show>
                 </g>
               );
@@ -1967,6 +2206,18 @@ export function BoardScreen(props: { name: string; focus?: string }) {
           {(e) => (
             <div class="board-handles" style={{ left: `${n(e().x)}px`, top: `${n(e().y)}px`, width: `${n(e().w)}px`, height: `${n(e().h)}px`, "--z": cam().z }}>
               <For each={["nw", "ne", "sw", "se"]}>{(c) => <div class={`board-handle ${c}`} data-el={e().id} data-handle={c} />}</For>
+              <Show when={e().type !== "group"}>
+                <For each={SIDES}>
+                  {(s) => (
+                    <div
+                      class={`board-port ${s}`}
+                      data-el={e().id}
+                      data-port={s}
+                      title={tr("Drag to connect with an arrow", "Потяните, чтобы провести стрелку")}
+                    />
+                  )}
+                </For>
+              </Show>
             </div>
           )}
         </Show>
@@ -2328,6 +2579,48 @@ export function BoardScreen(props: { name: string; focus?: string }) {
             <button class="text-button" title={tr("Zoom selection to fit screen (click again to restore camera)", "Приблизить выделенное (повторно — вернуть камеру)")} onClick={() => focusSelection()}>
               {tr("Focus", "Фокус")}
             </button>
+            <Show when={selectedEls().some(isConnector)}>
+              <span class="sep" />
+              <For each={[
+                ["curve", tr("Curved", "Кривая")],
+                ["straight", tr("Straight", "Прямая")],
+                ["ortho", tr("Elbow", "Ломаная")],
+              ] as [CurveStyle, string][]}>
+                {([style, label]) => (
+                  <button
+                    class="text-button"
+                    classList={{ active: selectedEls().filter(isConnector).every((c) => (c.curve ?? "curve") === style) }}
+                    title={label}
+                    onClick={() =>
+                      void put(
+                        selectedEls()
+                          .filter(isConnector)
+                          .map((c) => ({ ...c, curve: style === "curve" ? undefined : style })),
+                      )
+                    }
+                  >
+                    {label}
+                  </button>
+                )}
+              </For>
+              <button
+                class="text-button"
+                title={tr("Reverse arrow direction", "Поменять направление стрелки")}
+                onClick={() =>
+                  void put(
+                    selectedEls()
+                      .filter(isConnector)
+                      .map((c) => {
+                        if (c.from && c.to) return { ...c, from: c.to, to: c.from, fromSide: c.toSide, toSide: c.fromSide };
+                        if (!c.from && !c.to) return { ...c, x: n(c.x) + n(c.w), y: n(c.y) + n(c.h), w: -n(c.w), h: -n(c.h) };
+                        return c;
+                      }),
+                  )
+                }
+              >
+                ⇄
+              </button>
+            </Show>
             <Show when={layoutBoxes().length >= 2}>
               <span class="sep" />
               <button class="text-button" title={tr("Pack selected references tightly without overlap", "Упаковать референсы сеткой без наложений")} onClick={() => packSelection()}>

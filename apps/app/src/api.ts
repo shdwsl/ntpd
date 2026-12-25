@@ -224,6 +224,11 @@ export interface BoardElement {
   view?: string;
   from?: string;
   to?: string;
+  /** Optional pinned card sides (`top` | `right` | `bottom` | `left`); omitted = auto-adapt. */
+  fromSide?: "top" | "right" | "bottom" | "left";
+  toSide?: "top" | "right" | "bottom" | "left";
+  /** Connector routing style: `curve` (Obsidian-style Bézier, default), `straight`, `ortho`. */
+  curve?: "curve" | "straight" | "ortho";
   locked?: boolean;
   hidden?: boolean;
   /** Group id shared by grouped elements. */
