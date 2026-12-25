@@ -8,7 +8,7 @@ mod plugins;
 
 use ntpd_api::{
     BlockId, BlockKey, BlockView, BoardHit, BoardSummary, BoardView, Core, EditCmd, OnBoard,
-    Outcome, PageSummary, PageView, QueryResult, QueryView, RefGroup, SearchResult,
+    Outcome, PageSummary, PageView, QueryResult, QueryView, RefGroup, SearchResult, TemplateInfo,
     TransformPreview, ViewTarget, Watcher,
 };
 use serde::Serialize;
@@ -370,6 +370,15 @@ async fn find_pages(state: State<'_, App>, query: String, limit: usize) -> Res<V
 #[tauri::command]
 async fn find_tags(state: State<'_, App>, query: String, limit: usize) -> Res<Vec<String>> {
     state.with(|c| c.find_tags(&query, limit))
+}
+
+#[tauri::command]
+async fn find_templates(
+    state: State<'_, App>,
+    query: String,
+    limit: usize,
+) -> Res<Vec<TemplateInfo>> {
+    state.with(|c| Ok(c.find_templates(&query, limit)))
 }
 
 #[tauri::command]
@@ -752,6 +761,7 @@ pub fn run() {
             search,
             find_pages,
             find_tags,
+            find_templates,
             property_keys,
             property_values,
             edit,

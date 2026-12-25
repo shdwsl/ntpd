@@ -384,6 +384,20 @@ pub fn paste(
         block,
         content: first_content,
     });
+    if before.is_empty() && after.is_empty() && !first.properties.is_empty() {
+        let mut props = b.properties.clone();
+        for (k, v) in first.properties {
+            if let Some(existing) = props.iter_mut().find(|(ek, _)| *ek == k) {
+                existing.1 = v;
+            } else {
+                props.push((k, v));
+            }
+        }
+        ops.push(Op::SetProperties {
+            block,
+            properties: props,
+        });
+    }
     for (i, child) in first.children.into_iter().enumerate() {
         ops.push(Op::InsertBlock {
             at: Position {

@@ -13,6 +13,7 @@ pub mod ink;
 mod plugins;
 mod rename;
 mod tasks;
+mod templates;
 pub mod typedef;
 mod views;
 mod watch;
@@ -24,6 +25,7 @@ pub use ntpd_model::edit::Placement;
 pub use ntpd_model::{BlockId, BlockKey, LoadWarning, PageKind, SaveReport};
 pub use ntpd_schema::{PropSpec, PropType, Schema, TypeDef};
 pub use plugins::{PluginCtx, PluginInfo, PluginRun};
+pub use templates::TemplateInfo;
 pub use views::{
     BlockView, ChangeView, FileReport, Focus, ItemView, Outcome, PageSummary, PageView,
     QueryResult, QueryView, RefGroup, SearchResult, TransformPreview, UiCard, UiView,
@@ -57,6 +59,8 @@ pub enum Error {
     NoPage(String),
     #[error("no board named {0:?}")]
     NoBoard(String),
+    #[error("no template named {0:?}")]
+    NoTemplate(String),
     #[error("invalid date {0:?}")]
     BadDate(String),
     #[error("frontmatter must be a YAML mapping: {0}")]
@@ -154,6 +158,21 @@ pub enum EditCmd {
         block: BlockKey,
         key: String,
         value: Option<String>,
+    },
+    /// Enables or disables checklist container mode on `block` (`checklist:: true`).
+    /// Enabling on a childless block also creates and focuses its first empty item.
+    SetChecklist {
+        block: BlockKey,
+        enabled: bool,
+    },
+    /// Unchecks every `[x]` checklist item under `block` in one undo step.
+    ResetChecklist {
+        block: BlockKey,
+    },
+    /// Inserts a clean copy of the template named `name` into/under `block`.
+    InsertTemplate {
+        block: BlockKey,
+        name: String,
     },
     /// Gives the block an id (for `((id))`), returned in [`Outcome::block_id`].
     RefBlock {
@@ -978,6 +997,12 @@ impl Core {
         Ok(self.index.find_tags(query, limit)?)
     }
 
+    /// Reusable templates (blocks with `template:: Name`, or pages tagged `#Template` / with
+    /// `template:` frontmatter), matching `query`.
+    pub fn find_templates(&self, query: &str, limit: usize) -> Vec<TemplateInfo> {
+        templates::find(&self.graph, query, limit)
+    }
+
     /// Property keys for `key::` autocomplete: those used on blocks, of property pages and of
     /// types, containing `query`; the ones starting with it first, then the most used.
     pub fn property_keys(&self, query: &str, limit: usize) -> Result<Vec<String>> {
@@ -989,7 +1014,9 @@ impl Core {
             .map(|(k, _)| k)
             .filter(|k| k != "id" && k != "conflict")
             .collect();
-        let schema_keys = std::iter::once("tags".to_owned())
+        let schema_keys = ["tags", "template"]
+            .into_iter()
+            .map(str::to_owned)
             .chain(self.schema.properties().map(|p| p.key.clone()))
             .chain(
                 self.schema
@@ -1525,6 +1552,9 @@ impl Core {
                     focus: None,
                 }
             }
+            EditCmd::SetChecklist { block, enabled } => tasks::set_checklist(g, block, enabled)?,
+            EditCmd::ResetChecklist { block } => tasks::reset_checklist(g, block)?,
+            EditCmd::InsertTemplate { block, name } => templates::insert(g, block, &name)?,
             EditCmd::RefBlock { block } => {
                 let (id, op) = g.ensure_id(block)?;
                 block_id = Some(id);

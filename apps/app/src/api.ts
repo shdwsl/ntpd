@@ -142,6 +142,12 @@ export interface RefGroup {
   blocks: BlockView[];
 }
 
+export interface TemplateInfo {
+  name: string;
+  source: string;
+  checklist: boolean;
+}
+
 export interface SearchResult {
   page: string;
   block: BlockKey;
@@ -308,6 +314,9 @@ export type EditCmd =
   | { cmd: "set_content"; block: BlockKey; content: string }
   | { cmd: "set_properties"; block: BlockKey; properties: [string, string][] }
   | { cmd: "set_property"; block: BlockKey; key: string; value: string | null }
+  | { cmd: "set_checklist"; block: BlockKey; enabled: boolean }
+  | { cmd: "reset_checklist"; block: BlockKey }
+  | { cmd: "insert_template"; block: BlockKey; name: string }
   | { cmd: "ref_block"; block: BlockKey }
   | { cmd: "rename_page"; from: string; to: string }
   | { cmd: "set_frontmatter"; page: string; frontmatter: string }
@@ -483,6 +492,7 @@ export const api = {
   search: (query: string, limit = 30) => invoke<SearchResult[]>("search", { query, limit }),
   findPages: (query: string, limit = 10) => invoke<string[]>("find_pages", { query, limit }),
   findTags: (query: string, limit = 10) => invoke<string[]>("find_tags", { query, limit }),
+  findTemplates: (query: string, limit = 10) => invoke<TemplateInfo[]>("find_templates", { query, limit }),
   /** Keys for `key::`: used on blocks, of property pages and types. */
   propertyKeys: (query: string, limit = 10) => invoke<string[]>("property_keys", { query, limit }),
   /** Values for a key: an enum's own first, then those used. */

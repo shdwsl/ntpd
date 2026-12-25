@@ -23,6 +23,8 @@ export interface SlashCommand {
   apply(text: string, at: number): TextEdit;
   /** Also set this property on the block (its value is then picked in the block's properties). */
   property?: [string, string];
+  /** Turn the block into a checklist container (and focus its first item if childless). */
+  checklist?: boolean;
 }
 
 const insert = (text: string, at: number, s: string, caretOffset = s.length, selLen = 0): TextEdit => ({
@@ -82,6 +84,8 @@ export function commands(): SlashCommand[] {
     { label: tr("No status", "Без статуса"), hint: "", keywords: tr("remove clear status убрать без статуса", "remove status убрать"), apply: marker(null) },
     { label: tr("Subtasks progress (n/m)", "Счётчик подзадач (n/m)"), hint: "[/]", keywords: tr("progress counter subtasks org счётчик прогресс подзадачи", "progress counter subtasks org"), apply: (t, a) => insert(t, a, "[/]") },
     { label: tr("Subtasks progress (%)", "Прогресс подзадач (%)"), hint: "[%]", keywords: tr("progress percent subtasks org процент прогресс подзадачи", "progress percent subtasks org"), apply: (t, a) => insert(t, a, "[%]") },
+    { label: tr("Checklist", "Чеклист"), hint: "☑", keywords: tr("checklist list check чеклист список галочки", "checklist list check"), apply: (t, a) => ({ text: t, caret: a }), checklist: true },
+    { label: tr("Insert template", "Вставить шаблон"), hint: "/template", keywords: tr("template checklist snippet шаблон чеклист вставка", "template checklist snippet"), apply: (t, a) => insert(t, a, "/template ") },
     { label: tr("Page reference", "Ссылка на страницу"), hint: "[[]]", keywords: tr("page reference link ссылка страница", "page reference link"), apply: (t, a) => insert(t, a, "[[]]", 2) },
     { label: tr("Block reference", "Ссылка на блок"), hint: "(())", keywords: tr("block reference ссылка блок", "block reference"), apply: (t, a) => insert(t, a, "(())", 2) },
     { label: tr("Tag", "Тег"), hint: "#", keywords: tr("tag тег", "tag"), apply: (t, a) => insert(t, a, "#") },

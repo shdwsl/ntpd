@@ -692,6 +692,41 @@ code.inline-code.copied {
   color: var(--danger);
   opacity: 0.7;
 }
+/* Checklist item square checkbox (visually distinct from circular task statuses). */
+.check-box {
+  flex: none;
+  align-self: flex-start;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 24px;
+  margin: 0 0 0 -2px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--fg-faint);
+  cursor: pointer;
+}
+.check-box:hover:not(:disabled) {
+  background: none;
+  color: var(--fg-muted);
+}
+.check-box:hover:not(:disabled) svg {
+  transform: scale(1.08);
+}
+.check-box:disabled {
+  cursor: default;
+}
+.check-box.checked {
+  color: var(--accent);
+}
+.check-box.checked .check-rect {
+  fill: currentColor;
+  stroke: currentColor;
+}
+.check-box.checked .check-mark {
+  stroke: var(--bg);
+}
 .marker {
   font: 600 11px var(--font);
   letter-spacing: 0.03em;

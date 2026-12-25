@@ -8,7 +8,7 @@ import type { BlockKey } from "./api";
 import { cmdTitle, type Command, commands, registerCommands } from "./commands";
 import { openGestures } from "./Gestures";
 import { tr } from "./i18n";
-import { cycleMarker } from "./markdown";
+import { cycleMarker, toggleCheckedText } from "./markdown";
 import { editing, exec, setEditing } from "./state";
 import { keyboardViewport } from "./viewport";
 
@@ -66,6 +66,17 @@ registerCommands([
     const v = cycleMarker(ta.value);
     setValue(ta, v, Math.max(0, ta.selectionStart + v.length - ta.value.length));
   }),
+  ed("checklist.toggle", "☑", () => tr("Checklist / Check item", "Чеклист / Отметить пункт"), (c) => {
+    const row = c.textarea.closest<HTMLElement>(".row[data-block]");
+    if (row?.dataset.checklistItem) {
+      const ta = c.textarea;
+      const v = toggleCheckedText(ta.value);
+      setValue(ta, v, Math.max(0, ta.selectionStart + v.length - ta.value.length));
+    } else {
+      const enabled = !row?.dataset.checklist;
+      void exec({ cmd: "set_checklist", block: c.block, enabled });
+    }
+  }),
   ed("insert.page-link", "[[ ]]", () => tr("Page link", "Ссылка на страницу"), (c) => c.insert("[[]]", 2)),
   ed("insert.block-ref", "(( ))", () => tr("Block reference", "Ссылка на блок"), (c) => c.insert("(())", 2)),
   ed("insert.tag", "#", () => tr("Tag", "Тег"), (c) => c.insert("#")),
@@ -81,7 +92,7 @@ registerCommands([
 /** Commands that can be on the bar: `editing` ones with a label (plugins' too). */
 const actions = () => commands().filter((c) => c.context === "editing" && c.label);
 
-const DEFAULT = ["block.outdent", "block.indent", "block.move-up", "block.move-down", "task.cycle", "insert.page-link", "insert.block-ref", "insert.tag", "insert.slash", "edit.undo", "edit.redo", "editor.done", "text.bold", "text.italic", "text.code"];
+const DEFAULT = ["block.outdent", "block.indent", "block.move-up", "block.move-down", "task.cycle", "checklist.toggle", "insert.page-link", "insert.block-ref", "insert.tag", "insert.slash", "edit.undo", "edit.redo", "editor.done", "text.bold", "text.italic", "text.code"];
 const KEY = "editor-bar";
 const PINNED_KEY = "editor-bar-pinned";
 /** Ids before the command registry. */

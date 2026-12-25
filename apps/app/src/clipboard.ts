@@ -5,8 +5,17 @@
 // only http(s)/mailto links survive, so a block cannot carry markup into another program.
 
 import { api, type BlockView } from "./api";
-import { render } from "./markdown";
+import { render, stripCheckedPrefix } from "./markdown";
 import { copyText } from "./Menu";
+
+/** Recursively clears `[x]` checkmarks from a block tree (for copying a clean checklist). */
+export function stripChecklistMarks(b: BlockView): BlockView {
+  return {
+    ...b,
+    content: stripCheckedPrefix(b.content) ?? b.content,
+    children: b.children.map(stripChecklistMarks),
+  };
+}
 
 /** A block with its children as a Markdown outline, as in its file. */
 export function outlineText(b: BlockView, depth = 0): string {

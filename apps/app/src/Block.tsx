@@ -2,9 +2,21 @@ import { createEffect, createSignal, For, Match, on, onCleanup, onMount, Show, S
 import { api, type BlockKey, type BlockView } from "./api";
 import { dragging, drop, startDrag, takeSuppressedClick } from "./dnd";
 import { lang, tr } from "./i18n";
-import { type Category, markerInfo, render, splitMarker, subtaskProgress, type TaskProgress, toggleMarker } from "./markdown";
+import {
+  type Category,
+  isCheckedText,
+  isChecklistProps,
+  markerInfo,
+  render,
+  splitMarker,
+  stripCheckedPrefix,
+  subtaskProgress,
+  type TaskProgress,
+  toggleCheckedText,
+  toggleMarker,
+} from "./markdown";
 import { copyText, type MenuEntry, openMenu } from "./Menu";
-import { copyRich, outlineHtml, outlineText } from "./clipboard";
+import { copyRich, outlineHtml, outlineText, stripChecklistMarks } from "./clipboard";
 import { extractClipboardImages, isPlainImageLabel, saveImageBlobs, saveImagePaths } from "./media";
 import { dispatch } from "./commands";
 import { findCommands, type SlashCommand } from "./slash";
@@ -46,12 +58,14 @@ import {
 } from "./state";
 
 /** A block with its children. `readonly` blocks (backlinks) aren't edited in place. */
-export function Block(props: { block: BlockView; page: string; readonly?: boolean }) {
+export function Block(props: { block: BlockView; page: string; readonly?: boolean; inChecklist?: boolean }) {
   const key = () => props.block.key;
   const pane = useContext(PaneContext);
   const isEditing = () => !props.readonly && editing()?.block === key() && editing()?.pane === pane;
   const hasChildren = () => props.block.children.length > 0;
   const folded = () => hasChildren() && isCollapsed(key());
+  const isChecklist = () => isChecklistProps(props.block.properties);
+  const childrenInChecklist = () => isChecklist() || !!props.inChecklist;
   createEffect(() => {
     if (!props.readonly) {
       contentOf.set(key(), props.block.content);
@@ -79,6 +93,8 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
         }}
         data-block={props.readonly ? undefined : key()}
         data-len={props.block.content.length}
+        data-checklist={isChecklist() ? "1" : undefined}
+        data-checklist-item={props.inChecklist ? "1" : undefined}
       >
         <span
           class="fold"
@@ -98,7 +114,7 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
             if (e.shiftKey) openInSidebar({ kind: "block", page: props.page, block: key() });
             else navigate({ kind: "block", page: props.page, block: key() });
           }}
-          onContextMenu={(e) => openMenu(e, bulletMenu(props.block, props.page, !!props.readonly))}
+          onContextMenu={(e) => openMenu(e, bulletMenu(props.block, props.page, !!props.readonly, !!props.inChecklist))}
         >
           <span />
         </span>
@@ -119,17 +135,24 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
               </div>
             )}
           </Show>
-          <Show when={isEditing()} fallback={<Rendered block={props.block} readonly={props.readonly} />}>
+          <Show when={isEditing()} fallback={<Rendered block={props.block} readonly={props.readonly} inChecklist={props.inChecklist} />}>
             <Editor block={props.block} />
           </Show>
           <PropsBox
-            entries={props.block.properties.filter(([k]) => k !== "conflict")}
+            entries={props.block.properties.filter(([k]) => k !== "conflict" && k !== "checklist")}
             types={props.block.types}
             reveal={isEditing() || arePropsShown(key())}
             revealEmpty={arePropsShown(key())}
             readonly={props.readonly}
             onChange={(properties) =>
-              void exec({ cmd: "set_properties", block: key(), properties: [...properties, ...props.block.properties.filter(([k]) => k === "conflict")] }, null)
+              void exec(
+                {
+                  cmd: "set_properties",
+                  block: key(),
+                  properties: [...properties, ...props.block.properties.filter(([k]) => k === "conflict" || k === "checklist")],
+                },
+                null,
+              )
             }
           />
           {/* Filled hidden properties always have a mark; empty fields only open from the bullet's
@@ -159,7 +182,7 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
       <Show when={hasChildren() && !folded()}>
         <div class="children">
           <For each={props.block.children}>
-            {(c) => <Block block={c} page={props.page} readonly={props.readonly} />}
+            {(c) => <Block block={c} page={props.page} readonly={props.readonly} inChecklist={childrenInChecklist()} />}
           </For>
         </div>
       </Show>
@@ -173,10 +196,16 @@ function setFoldedTree(b: BlockView, value: boolean) {
   b.children.forEach((c) => setFoldedTree(c, value));
 }
 
+/** True if this block or any descendant has a `[x]` mark. */
+function hasAnyChecked(b: BlockView): boolean {
+  return isCheckedText(b.content) || b.children.some(hasAnyChecked);
+}
+
 /** Right click on a bullet (Logseq's set). Read-only blocks (backlinks) only open and copy. */
-function bulletMenu(b: BlockView, page: string, readonly: boolean): MenuEntry[] {
+function bulletMenu(b: BlockView, page: string, readonly: boolean, inChecklist: boolean): MenuEntry[] {
   const at = { kind: "block" as const, page, block: b.key };
   const wf = workflowFor(b.types);
+  const isChecklist = isChecklistProps(b.properties);
   const items: MenuEntry[] = [
     { label: tr("Open block", "Открыть блок"), run: () => navigate(at) },
     { label: tr("Open in right sidebar", "Открыть в правой панели"), hint: tr("Shift+click", "Shift+клик"), run: () => openInSidebar(at) },
@@ -196,6 +225,15 @@ function bulletMenu(b: BlockView, page: string, readonly: boolean): MenuEntry[] 
       },
     },
   ];
+  if (isChecklist || (inChecklist && b.children.length > 0)) {
+    items.push({
+      label: tr("Copy unchecked", "Скопировать без отметок"),
+      run: async () => {
+        const text = outlineText(stripChecklistMarks(b));
+        await copyRich(text, outlineHtml(text));
+      },
+    });
+  }
   if (readonly) return items;
   items.push({
     label: tr("Cut", "Вырезать"),
@@ -212,6 +250,33 @@ function bulletMenu(b: BlockView, page: string, readonly: boolean): MenuEntry[] 
       hint: wf.cycle[0],
       run: () => exec({ cmd: "set_content", block: b.key, content: `${wf.cycle[0]} ${b.content}`.trimEnd() }, null),
     });
+  if (isChecklist) {
+    if (hasAnyChecked(b))
+      items.push({
+        label: tr("Reset checklist", "Сбросить чеклист"),
+        run: () => exec({ cmd: "reset_checklist", block: b.key }, null),
+      });
+    items.push({
+      label: tr("Remove checklist", "Убрать чеклист"),
+      run: () => exec({ cmd: "set_checklist", block: b.key, enabled: false }, null),
+    });
+  } else if (!inChecklist) {
+    items.push({
+      label: tr("Make checklist", "Сделать чеклистом"),
+      hint: "☑",
+      run: () => exec({ cmd: "set_checklist", block: b.key, enabled: true }),
+    });
+  }
+  if (!b.properties.some(([k]) => k === "template")) {
+    const [, rest] = splitMarker(b.content, wf);
+    const defaultName = (stripCheckedPrefix(rest) ?? rest).split("\n", 1)[0].trim();
+    if (defaultName) {
+      items.push({
+        label: tr("Save as template", "Сохранить как шаблон"),
+        run: () => exec({ cmd: "set_property", block: b.key, key: "template", value: defaultName }, null),
+      });
+    }
+  }
   const empty = emptyFields(b.properties, b.types).length;
   if (empty || hiddenCount(b.properties, b.types) || arePropsShown(b.key))
     items.push(
@@ -262,20 +327,31 @@ const categoryName = (c: Category): string =>
     canceled: tr("canceled", "отменено"),
   })[c];
 
-function ProgressBadge(props: { progress: TaskProgress }) {
-  const pct = () => Math.round((props.progress.done / props.progress.total) * 100);
-  const complete = () => props.progress.done === props.progress.total;
+function ProgressBadge(props: { progress: TaskProgress; checklist?: boolean }) {
+  const pct = () => (props.progress.total > 0 ? Math.round((props.progress.done / props.progress.total) * 100) : 0);
+  const complete = () => props.progress.total > 0 && props.progress.done === props.progress.total;
+  const empty = () => props.progress.total === 0;
   const r = 4.5;
   const c = 2 * Math.PI * r;
-  const offset = () => c * (1 - Math.min(1, Math.max(0, props.progress.done / props.progress.total)));
+  const offset = () =>
+    c * (1 - (props.progress.total > 0 ? Math.min(1, Math.max(0, props.progress.done / props.progress.total)) : 0));
   return (
     <span
       class="task-progress"
-      classList={{ complete: complete() }}
-      title={tr(
-        `Subtasks: ${props.progress.done} of ${props.progress.total} (${pct()}%)`,
-        `Подзадачи: ${props.progress.done} из ${props.progress.total} (${pct()}%)`,
-      )}
+      classList={{ complete: complete(), empty: empty() }}
+      title={
+        empty()
+          ? tr("Checklist (empty)", "Чеклист (пусто)")
+          : props.checklist
+            ? tr(
+                `Checklist: ${props.progress.done} of ${props.progress.total} (${pct()}%)`,
+                `Чеклист: ${props.progress.done} из ${props.progress.total} (${pct()}%)`,
+              )
+            : tr(
+                `Subtasks: ${props.progress.done} of ${props.progress.total} (${pct()}%)`,
+                `Подзадачи: ${props.progress.done} из ${props.progress.total} (${pct()}%)`,
+              )
+      }
     >
       <svg class="progress-ring" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
         <circle class="progress-track" cx="6" cy="6" r={r} />
@@ -288,22 +364,34 @@ function ProgressBadge(props: { progress: TaskProgress }) {
   );
 }
 
-function Rendered(props: { block: BlockView; readonly?: boolean }) {
+function Rendered(props: { block: BlockView; readonly?: boolean; inChecklist?: boolean }) {
   const pane = useContext(PaneContext);
   const wf = () => workflowFor(props.block.types);
   const parts = () => splitMarker(props.block.content, wf());
   const info = () => (parts()[0] ? markerInfo(parts()[0]!, wf()) : null);
-  const progress = () => subtaskProgress(props.block);
-  const renderedHtml = () => render(parts()[1], props.block.types, progress());
+  const isChecklist = () => isChecklistProps(props.block.properties);
+  const isCheckItem = () => !!props.inChecklist && !parts()[0];
+  const checked = () => isCheckItem() && isCheckedText(props.block.content);
+  const displayText = () => (isCheckItem() ? (stripCheckedPrefix(props.block.content) ?? props.block.content) : parts()[1]);
+  const progress = () => subtaskProgress(props.block, !!props.inChecklist);
+  const renderedHtml = () => render(displayText(), props.block.types, progress());
   const isSpecial = () =>
     isQuery(props.block.content) ||
     isTransform(props.block.content) ||
     codeLangs().has(fenceLang(props.block.content) ?? "");
-  const showAutoProgress = () =>
-    !!parts()[0] &&
-    wf().task &&
-    !!progress() &&
-    (isSpecial() || !renderedHtml().includes('class="task-progress inline'));
+  const hasInlineCookie = () => !isSpecial() && renderedHtml().includes('class="task-progress inline');
+  const autoProgress = (): TaskProgress | null => {
+    if (hasInlineCookie()) return null;
+    const p = progress();
+    if (isChecklist()) return p ?? { done: 0, total: 0 };
+    if (p && ((parts()[0] && wf().task) || props.inChecklist)) return p;
+    return null;
+  };
+  const toggleCheck = (e: Event) => {
+    e.stopPropagation();
+    if (props.readonly) return;
+    void exec({ cmd: "set_content", block: props.block.key, content: toggleCheckedText(props.block.content) });
+  };
   const toggle = (e: Event) => {
     e.stopPropagation();
     if (props.readonly) return;
@@ -340,7 +428,7 @@ function Rendered(props: { block: BlockView; readonly?: boolean }) {
     setEditing({ block: props.block.key, caret: props.block.content.length, pane });
   };
   return (
-    <div class="rendered" classList={{ done: info()?.category === "done", canceled: info()?.category === "canceled" }} onClick={onClick}>
+    <div class="rendered" classList={{ done: info()?.category === "done" || checked(), canceled: info()?.category === "canceled" }} onClick={onClick}>
       <Show when={parts()[0]}>
         {(m) => (
           <button
@@ -358,7 +446,23 @@ function Rendered(props: { block: BlockView; readonly?: boolean }) {
           </button>
         )}
       </Show>
-      <Show when={props.block.content.trim()} fallback={<span class="empty">&nbsp;</span>}>
+      <Show when={isCheckItem()}>
+        <button
+          class="check-box"
+          classList={{ checked: checked() }}
+          title={checked() ? tr("Uncheck item", "Снять отметку") : tr("Check item", "Отметить пункт")}
+          disabled={props.readonly}
+          onClick={toggleCheck}
+        >
+          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="2" width="12" height="12" rx="3" class="check-rect" />
+            <Show when={checked()}>
+              <path d="M5 8.2l2.1 2.1L11.2 6" class="check-mark" />
+            </Show>
+          </svg>
+        </button>
+      </Show>
+      <Show when={displayText().trim()} fallback={<span class="empty">&nbsp;</span>}>
         <Switch fallback={<Html class="md" html={renderedHtml()} onClick={() => {}} />}>
           <Match when={isQuery(props.block.content)}>
             <QueryBlock block={props.block} onEdit={edit} />
@@ -371,8 +475,8 @@ function Rendered(props: { block: BlockView; readonly?: boolean }) {
           </Match>
         </Switch>
       </Show>
-      <Show when={showAutoProgress() && progress()}>
-        {(p) => <ProgressBadge progress={p()} />}
+      <Show when={autoProgress()}>
+        {(p) => <ProgressBadge progress={p()} checklist={isChecklist() || !!props.inChecklist} />}
       </Show>
       {/* Types on the right, as in Logseq: their tags are left out of the text above. */}
       <Show when={shownTypes(props.block).length}>
@@ -411,7 +515,7 @@ interface Suggestion {
 
 interface Autocomplete {
   /** `propkey`: a line `::query` (as Logseq's `::`); `propvalue`: a line `key:: query`. */
-  kind: "page" | "board" | "block" | "tag" | "slash" | "propkey" | "propvalue" | "lua";
+  kind: "page" | "board" | "block" | "tag" | "slash" | "template" | "propkey" | "propvalue" | "lua";
   /** Offset of `[[`, `((`, `#` or `/`. */
   start: number;
   items: Suggestion[];
@@ -494,6 +598,19 @@ function Editor(props: { block: BlockView }) {
       if (req !== acRequest) return;
       return setAc(c ? { kind: "lua", start: c.start, items: c.items.map((lua) => ({ label: lua.label, detail: lua.detail, lua })), sel: c.eager ? 0 : -1 } : null);
     }
+    // `/template <query>` or `/шаблон <query>` opens the live template picker.
+    const tpl = /(?:^|\s)\/(?:template|шаблон)\s+([^\n]*)$/i.exec(before);
+    if (tpl) {
+      const req = ++acRequest;
+      const found = await api.findTemplates(tpl[1].trim(), 10);
+      if (req !== acRequest) return;
+      const start = before.length - tpl[0].length + (/^\s/.test(tpl[0]) ? 1 : 0);
+      const items = found.map((t) => ({
+        label: t.name,
+        detail: `${t.checklist ? "☑ · " : ""}${t.source}`,
+      }));
+      return setAc(items.length ? { kind: "template", start, items, sel: 0 } : null);
+    }
     // `/` at the start or after a space opens the command menu.
     const slash = /(?:^|\s)\/([^\s/]*)$/.exec(before);
     if (slash) {
@@ -574,6 +691,16 @@ function Editor(props: { block: BlockView }) {
     const a = ac()!;
     setAc(null);
     const caret = ta.selectionStart;
+    if (a.kind === "template") {
+      const v = ta.value;
+      const next = (v.slice(0, a.start) + v.slice(caret)).replace(/[ \t]+$/, "");
+      setText(next);
+      ta.value = next;
+      typed(key, next);
+      resize();
+      void exec({ cmd: "insert_template", block: key, name: item.label });
+      return;
+    }
     if (a.kind === "slash") {
       const v = ta.value;
       const r = item.command!.apply(v.slice(0, a.start) + v.slice(caret), a.start);
@@ -584,6 +711,9 @@ function Editor(props: { block: BlockView }) {
         typed(key, r.text);
         const at = props.block.properties.findIndex(([k]) => k === p[0]);
         void exec({ cmd: "set_properties", block: key, properties: withProperty(props.block.properties, at, p[0], p[1]) }, { block: key, caret: r.caret });
+      } else if (item.command!.checklist) {
+        typed(key, r.text);
+        void exec({ cmd: "set_checklist", block: key, enabled: true });
       }
       return;
     }

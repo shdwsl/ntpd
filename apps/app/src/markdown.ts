@@ -160,19 +160,44 @@ export interface TaskProgress {
   total: number;
 }
 
-/** Direct child task progress, excluding `task: false` workflows and `canceled` subtasks. */
-export function subtaskProgress(block: BlockView): TaskProgress | null {
+export const isChecklistProps = (properties: [string, string][]): boolean =>
+  properties.some(([k, v]) => k === "checklist" && /^(true|yes|1|да)$/i.test(v.trim()));
+
+/** Strips leading `[x]` / `[X]` from a checklist item's text; `null` if unchecked. */
+export function stripCheckedPrefix(content: string): string | null {
+  const m = /^\[[xX]\](?: |\n|$)/.exec(content);
+  if (!m) return null;
+  if (content[3] === "\n") return content.slice(3);
+  return content.slice(m[0].length);
+}
+
+export const isCheckedText = (content: string): boolean => stripCheckedPrefix(content) !== null;
+
+export function toggleCheckedText(content: string): string {
+  const stripped = stripCheckedPrefix(content);
+  if (stripped !== null) return stripped;
+  if (!content) return "[x]";
+  return content.startsWith("\n") ? `[x]${content}` : `[x] ${content}`;
+}
+
+/** Direct child task & checklist progress, excluding `task: false` workflows, `canceled` tasks,
+ *  and empty leaf checklist rows. */
+export function subtaskProgress(block: BlockView, inChecklist = false): TaskProgress | null {
+  const checkChildren = inChecklist || isChecklistProps(block.properties);
   let done = 0;
   let total = 0;
   for (const child of block.children) {
     const wf = workflowFor(child.types);
-    if (!wf.task) continue;
-    const [marker] = splitMarker(child.content, wf);
-    if (!marker) continue;
-    const { category } = markerInfo(marker, wf);
-    if (category === "canceled") continue;
-    total++;
-    if (category === "done") done++;
+    const [marker] = wf.task ? splitMarker(child.content, wf) : [null];
+    if (marker) {
+      const { category } = markerInfo(marker, wf);
+      if (category === "canceled") continue;
+      total++;
+      if (category === "done") done++;
+    } else if (checkChildren && (child.content.trim() || child.children.length > 0)) {
+      total++;
+      if (isCheckedText(child.content)) done++;
+    }
   }
   return total > 0 ? { done, total } : null;
 }

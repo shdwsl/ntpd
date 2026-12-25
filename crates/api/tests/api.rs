@@ -1191,3 +1191,184 @@ fn tags_property_key_and_values_autocomplete() {
     assert_eq!(core.property_values("tags", "rust", 10).unwrap(), ["rust-tool"]);
     assert_eq!(core.property_values("tags", "loc", 10).unwrap(), ["local-tag"]);
 }
+
+#[test]
+fn checklists_propagate_reset_and_stay_out_of_tasks() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "pages/Party.md",
+        "- Посиделки\n  checklist:: true\n  - Лазанья\n    - Бешамель\n      - Молоко\n      - Мука\n    - Листы\n- TODO Купить еду\n  checklist:: true\n  - Сыр\n  - Томаты\n",
+    );
+    let (mut core, _) = Core::open(root).unwrap();
+    let page = core.page("Party").unwrap();
+    let party = page.blocks[0].key;
+    let lasagna = page.blocks[0].children[0].key;
+    let bechamel = page.blocks[0].children[0].children[0].key;
+    let milk = page.blocks[0].children[0].children[0].children[0].key;
+    let flour = page.blocks[0].children[0].children[0].children[1].key;
+    let sheets = page.blocks[0].children[0].children[1].key;
+    let buy = page.blocks[1].key;
+    let cheese = page.blocks[1].children[0].key;
+    let tomatoes = page.blocks[1].children[1].key;
+    let text = |core: &Core, k| core.graph().block(k).unwrap().content.clone();
+
+    // Checklist items do NOT show up in `tasks()`; only `TODO Купить еду` does.
+    let ntpd_api::QueryResult::Items { items } = core.run_query("tasks()", None) else {
+        panic!("expected items");
+    };
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].block, Some(buy));
+    assert_eq!(items[0].progress, Some((0, 2)));
+
+    // Checking all ingredients of Бешамель auto-checks Бешамель; checking Листы auto-checks Лазанья;
+    // the plain root container Посиделки stays unchecked (it shows the badge instead).
+    core.run(EditCmd::SetContent {
+        block: milk,
+        content: "[x] Молоко".into(),
+    })
+    .unwrap();
+    assert_eq!(text(&core, bechamel), "Бешамель");
+    core.run(EditCmd::SetContent {
+        block: flour,
+        content: "[x] Мука".into(),
+    })
+    .unwrap();
+    assert_eq!(text(&core, bechamel), "[x] Бешамель");
+    assert_eq!(text(&core, lasagna), "Лазанья");
+    core.run(EditCmd::SetContent {
+        block: sheets,
+        content: "[x] Листы".into(),
+    })
+    .unwrap();
+    assert_eq!(text(&core, lasagna), "[x] Лазанья");
+    assert_eq!(text(&core, party), "Посиделки");
+
+    // Single Undo reverts Листы and Лазанья together.
+    core.undo().unwrap();
+    assert_eq!(text(&core, sheets), "Листы");
+    assert_eq!(text(&core, lasagna), "Лазанья");
+    core.redo().unwrap();
+    assert_eq!(text(&core, lasagna), "[x] Лазанья");
+
+    // ResetChecklist clears every nested `[x]` in one undo step.
+    core.run(EditCmd::ResetChecklist { block: party }).unwrap();
+    assert_eq!(text(&core, milk), "Молоко");
+    assert_eq!(text(&core, flour), "Мука");
+    assert_eq!(text(&core, bechamel), "Бешамель");
+    assert_eq!(text(&core, lasagna), "Лазанья");
+    core.undo().unwrap();
+    assert_eq!(text(&core, lasagna), "[x] Лазанья");
+
+    // A TODO container with `checklist:: true` updates its task status from its checklist items.
+    core.run(EditCmd::SetContent {
+        block: cheese,
+        content: "[x] Сыр".into(),
+    })
+    .unwrap();
+    assert_eq!(text(&core, buy), "DOING Купить еду");
+    core.run(EditCmd::SetContent {
+        block: tomatoes,
+        content: "[x] Томаты".into(),
+    })
+    .unwrap();
+    assert_eq!(text(&core, buy), "DONE Купить еду");
+
+    // Enabling checklist on a childless block creates and focuses its first item.
+    core.run(EditCmd::Append {
+        page: "Party".into(),
+        content: "Сборы".into(),
+    })
+    .unwrap();
+    let packing = core.page("Party").unwrap().blocks.last().unwrap().key;
+    let out = core
+        .run(EditCmd::SetChecklist {
+            block: packing,
+            enabled: true,
+        })
+        .unwrap();
+    let updated = core.page("Party").unwrap().blocks.pop().unwrap();
+    assert_eq!(updated.children.len(), 1);
+    assert_eq!(out.focus.map(|f| f.block), Some(updated.children[0].key));
+}
+
+#[test]
+fn templates_list_and_insert_clean_checklists() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "pages/Templates.md",
+        "- Лазанья\n  template:: Лазанья\n  checklist:: true\n  - [x] Листы\n  - [x] Сыр\n- \n  template:: Daily\n  - План\n  - Итоги\n",
+    );
+    write(
+        root,
+        "pages/Trip.md",
+        "---\ntags:\n- Template\nchecklist: true\n---\n- [x] Паспорт\n- Зарядка\n",
+    );
+    write(root, "pages/Today.md", "- \n- Посиделки\n");
+    let (mut core, _) = Core::open(root).unwrap();
+
+    // Discovery finds block templates and `#Template` pages.
+    let all = core.find_templates("", 10);
+    assert_eq!(all.len(), 3);
+    let las = all.iter().find(|t| t.name == "Лазанья").unwrap();
+    assert!(las.checklist);
+    assert_eq!(las.source, "Templates");
+    let trip = all.iter().find(|t| t.name == "Trip").unwrap();
+    assert!(trip.checklist);
+
+    // Inserting into an empty block replaces it cleanly (no `template::`, all `[x]` cleared).
+    let page = core.page("Today").unwrap();
+    let empty_block = page.blocks[0].key;
+    let heading = page.blocks[1].key;
+    core.run(EditCmd::InsertTemplate {
+        block: empty_block,
+        name: "Лазанья".into(),
+    })
+    .unwrap();
+    let p = core.page("Today").unwrap();
+    let inserted = &p.blocks[0];
+    assert_eq!(inserted.content, "Лазанья");
+    assert!(inserted.properties.iter().any(|(k, v)| k == "checklist" && v == "true"));
+    assert!(!inserted.properties.iter().any(|(k, _)| k == "template"));
+    assert_eq!(inserted.children[0].content, "Листы");
+    assert_eq!(inserted.children[1].content, "Сыр");
+
+    // Inserting into a non-empty block nests the clean template under it as a child.
+    core.run(EditCmd::InsertTemplate {
+        block: heading,
+        name: "Trip".into(),
+    })
+    .unwrap();
+    let p = core.page("Today").unwrap();
+    let child = &p.blocks[1].children[0];
+    assert_eq!(child.content, "Trip");
+    assert!(child.properties.iter().any(|(k, v)| k == "checklist" && v == "true"));
+    assert_eq!(child.children[0].content, "Паспорт");
+    assert_eq!(child.children[1].content, "Зарядка");
+
+    // Single Undo removes the inserted template cleanly.
+    core.undo().unwrap();
+    assert!(core.page("Today").unwrap().blocks[1].children.is_empty());
+
+    // Pasting a copied checklist into an empty block preserves `checklist:: true`.
+    core.run(EditCmd::Append {
+        page: "Today".into(),
+        content: "".into(),
+    })
+    .unwrap();
+    let paste_target = core.page("Today").unwrap().blocks.last().unwrap().key;
+    core.run(EditCmd::Paste {
+        block: paste_target,
+        at: 0,
+        end: None,
+        text: "- Копия\n  checklist:: true\n  - Пункт 1\n  - Пункт 2\n".into(),
+    })
+    .unwrap();
+    let pasted = core.page("Today").unwrap().blocks.pop().unwrap();
+    assert_eq!(pasted.content, "Копия");
+    assert!(pasted.properties.iter().any(|(k, v)| k == "checklist" && v == "true"));
+    assert_eq!(pasted.children.len(), 2);
+}

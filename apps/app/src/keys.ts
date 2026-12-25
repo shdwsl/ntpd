@@ -2,7 +2,7 @@
 // edited (keys in commands.ts). Vim-like, with Logseq equivalents where they exist.
 
 import { createSignal } from "solid-js";
-import { cycleMarker } from "./markdown";
+import { cycleMarker, toggleCheckedText } from "./markdown";
 import { type Command, registerCommands, resetSequence } from "./commands";
 import { tr } from "./i18n";
 import {
@@ -148,6 +148,15 @@ async function cutSelection() {
 
 const cycleTasks = () =>
   forSelection((block) => ({ cmd: "set_content", block, content: cycleMarker(contentOf.get(block) ?? "") }));
+
+const toggleChecklists = () =>
+  forSelection((block) => {
+    const row = document.querySelector<HTMLElement>(`.row[data-block="${block}"]`);
+    if (row?.dataset.checklistItem) {
+      return { cmd: "set_content", block, content: toggleCheckedText(contentOf.get(block) ?? "") };
+    }
+    return { cmd: "set_checklist", block, enabled: !row?.dataset.checklist };
+  });
 
 function setCollapsedSel(value: boolean | "toggle") {
   for (const k of selectedRoots()) {
@@ -307,6 +316,7 @@ registerCommands([
   sel({ id: "block.menu", title: () => tr("Block menu", "Меню блока"), enabled: has, run: openBlockMenu }),
   sel({ id: "block.open", title: () => tr("Open block", "Открыть блок"), enabled: has, run: () => bullet()?.click() }),
   sel({ id: "task.cycle", title: () => tr("Task: TODO → DOING → DONE", "Задача: TODO → DOING → DONE"), enabled: has, run: cycleTasks }),
+  sel({ id: "checklist.toggle", title: () => tr("Checklist / Check item", "Чеклист / Отметить пункт"), enabled: has, run: toggleChecklists }),
   sel({ id: "edit.undo", title: () => tr("Undo", "Отменить"), run: () => void exec("undo", null) }),
   sel({ id: "edit.redo", title: () => tr("Redo", "Повторить"), run: () => void exec("redo", null) }),
   sel({ id: "page.find", title: () => tr("Find in page", "Поиск по странице"), enabled: () => route().kind !== "board", run: openPageFind }),
