@@ -305,6 +305,7 @@ export type EditCmd =
   | { cmd: "create_page"; name: string }
   | { cmd: "delete_page"; name: string }
   | { cmd: "append"; page: string; content: string }
+  | { cmd: "add_text"; page: string; under?: BlockKey | null; text: string }
   | { cmd: "insert_after"; block: BlockKey; content: string }
   | { cmd: "insert_before"; block: BlockKey; content: string }
   | { cmd: "paste"; block: BlockKey; at: number; end?: number; text: string }
@@ -414,6 +415,56 @@ export interface UnusedAsset {
   bytes: number;
 }
 
+export type CaptureSource = "mic" | "system" | "mic+system";
+
+export interface VoiceCapabilities {
+  native_mic: boolean;
+  native_system: boolean;
+  transcribe_backend: string | null;
+  tag: string;
+}
+
+export interface RecordedVoice {
+  path: string;
+  duration_secs: number;
+  bytes: number;
+  source: string;
+}
+
+export interface TranscribeResult {
+  text: string;
+  backend: string;
+}
+
+export interface VoiceMemoItem {
+  id: string;
+  title: string;
+  date: string;
+  time: string;
+  timestamp: number;
+  duration_secs: number | null;
+  bytes: number;
+  file_path: string;
+  imported: boolean;
+}
+
+export interface VoiceMemosScan {
+  directory: string | null;
+  items: VoiceMemoItem[];
+  permission_denied: boolean;
+  message: string | null;
+}
+
+export interface ImportedVoiceMemo {
+  id: string;
+  title: string;
+  page: string;
+  asset_path: string | null;
+  original_bytes: number;
+  saved_bytes: number;
+  skipped_duplicate: boolean;
+}
+
 export interface SyncConfig {
   mode: "auto" | "manual";
   interval: number;
@@ -472,10 +523,12 @@ export const api = {
   /** A stroke held still at its end: `[shape, its points]` if it looks like one. */
   recognizeShape: (points: InkPoint[]) => invoke<[string, InkPoint[]] | null>("recognize_shape", { points }),
   journalName: (date: string | null = null) => invoke<string>("journal_name", { date }),
-  /** A pasted image into the graph's `assets/`; the path to link it by. */
-  saveAsset: async (file: Blob, ext: string) =>
-    invoke<string>("save_asset", new Uint8Array(await file.arrayBuffer()), { headers: { ext } }),
-  /** Copies a local image file (or `file://` URI) into the graph's `assets/`. */
+  /** A pasted image or recorded voice note into the graph's `assets/`; the path to link it by. */
+  saveAsset: async (file: Blob, ext: string, prefix?: string) =>
+    invoke<string>("save_asset", new Uint8Array(await file.arrayBuffer()), {
+      headers: prefix ? { ext, prefix } : { ext },
+    }),
+  /** Copies a local image or audio file (or `file://` URI) into the graph's `assets/`. */
   saveAssetFromPath: (path: string) => invoke<string>("save_asset_from_path", { path }),
   /** Reads copied image files or raw image data directly from the native clipboard (Linux/Wayland fallback). */
   saveClipboardImages: () => invoke<string[]>("save_clipboard_images"),
@@ -485,6 +538,27 @@ export const api = {
   unusedAssets: () => invoke<UnusedAsset[]>("unused_assets"),
   /** Deletes the given `assets/<name>` files. */
   deleteAssets: (paths: string[]) => invoke<number>("delete_assets", { paths }),
+  /** Native voice recording and transcription capabilities on this platform. */
+  voiceCapabilities: () => invoke<VoiceCapabilities>("voice_capabilities"),
+  /** Starts native desktop audio recording (`mic`, `system`, or `mic+system`). */
+  voiceStart: (source: CaptureSource) => invoke<void>("voice_start", { source }),
+  /** Pauses or resumes native desktop audio recording. */
+  voicePause: (paused: boolean) => invoke<void>("voice_pause", { paused }),
+  /** Stops native recording, compresses to speech bitrate, and saves into `assets/`. */
+  voiceStop: () => invoke<RecordedVoice>("voice_stop"),
+  /** Cancels native recording and discards temp buffers. */
+  voiceCancel: () => invoke<void>("voice_cancel"),
+  /** Transcribes an audio asset via the configured local CLI or STT API. */
+  transcribeVoice: (assetPath: string, language?: string) =>
+    invoke<TranscribeResult>("transcribe_voice", { assetPath, language: language ?? null }),
+  /** Scans iPhone / macOS iCloud Voice Memos recordings (or a custom folder). */
+  voiceMemosList: (dir?: string | null) =>
+    invoke<VoiceMemosScan>("voice_memos_list", { dir: dir ?? null }),
+  /** Imports selected iPhone Voice Memos into `assets/voice-*` and journal/page `#voice` blocks. */
+  voiceMemosImport: (items: VoiceMemoItem[], targetPage: string | null, compress: boolean) =>
+    invoke<ImportedVoiceMemo[]>("voice_memos_import", { items, targetPage, compress }),
+  /** On iOS, imports any audio files shared into `Documents/Inbox` from Apple Voice Memos. */
+  voiceInboxImport: () => invoke<ImportedVoiceMemo[]>("voice_inbox_import"),
   schema: () => invoke<Schema>("schema"),
   previewTransform: (block: BlockKey) => invoke<TransformPreview>("preview_transform", { block }),
   applyTransform: (block: BlockKey, token: string) => invoke<Outcome>("apply_transform", { block, token }),

@@ -260,6 +260,10 @@ pub const TASK: &str = "Task";
 /// The built-in type of tickets, extending [`TASK`].
 pub const TICKET: &str = "Ticket";
 
+/// The built-in type of voice notes (`#voice`). Does not extend `Task`: voice notes are plain
+/// notes unless the user explicitly adds a task marker (`TODO`, …).
+pub const VOICE: &str = "voice";
+
 /// The built-in `Ticket` type's properties (used by the intake bot). A `Ticket` page may
 /// redefine or add to them.
 fn builtin_ticket_props(properties: &BTreeMap<String, PropSpec>) -> Vec<PropSpec> {
@@ -278,6 +282,29 @@ fn builtin_ticket_props(properties: &BTreeMap<String, PropSpec>) -> Vec<PropSpec
         spec("project", PropType::Ref, Some("Project"), Show::Filled),
         spec("author", PropType::Text, None, Show::Filled),
         spec("intake_id", PropType::Text, None, Show::Hidden),
+    ]
+}
+
+/// The built-in `voice` type's properties, hidden by default so voice note blocks stay
+/// uncluttered. A `voice` type page or property page may override any of them.
+fn builtin_voice_props(properties: &BTreeMap<String, PropSpec>) -> Vec<PropSpec> {
+    let spec = |key: &str, ty| {
+        properties.get(key).cloned().unwrap_or(PropSpec {
+            key: key.to_owned(),
+            ty,
+            source: VOICE.to_owned(),
+            builtin: true,
+            show: Show::Hidden,
+            ..PropSpec::default()
+        })
+    };
+    vec![
+        spec("duration", PropType::Text),
+        spec("source", PropType::Text),
+        spec("participants", PropType::Text),
+        spec("recorded", PropType::Text),
+        spec("voicememo_id", PropType::Text),
+        spec("audio", PropType::Text),
     ]
 }
 
@@ -377,6 +404,17 @@ impl Schema {
                 views: BTreeMap::new(),
             }),
         }
+        // `voice` is a built-in type with voice metadata hidden by default (not a `Task`).
+        if !raw.iter().any(|t| t.name.eq_ignore_ascii_case(VOICE)) {
+            raw.push(RawType {
+                name: VOICE.to_owned(),
+                extends: vec![],
+                icon: None,
+                props: vec![],
+                card: None,
+                views: BTreeMap::new(),
+            });
+        }
         // Own properties first, then inheritance.
         let mut own: HashMap<String, Vec<PropSpec>> = HashMap::new();
         for t in &raw {
@@ -393,6 +431,12 @@ impl Schema {
                 }
             } else if t.name.eq_ignore_ascii_case(TICKET) {
                 for p in builtin_ticket_props(&s.properties) {
+                    if !specs.iter().any(|q| q.key == p.key) {
+                        specs.push(p);
+                    }
+                }
+            } else if t.name.eq_ignore_ascii_case(VOICE) {
+                for p in builtin_voice_props(&s.properties) {
                     if !specs.iter().any(|q| q.key == p.key) {
                         specs.push(p);
                     }

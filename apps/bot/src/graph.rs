@@ -201,6 +201,8 @@ pub struct Attachment {
     pub ext: String,
     pub data: Vec<u8>,
     pub is_image: bool,
+    pub is_audio: bool,
+    pub duration_secs: Option<u64>,
     pub label: Option<String>,
 }
 
@@ -691,17 +693,53 @@ fn capture_blocking(dir: &Path, req: CaptureRequest) -> Result<CaptureOutcome> {
 
     let mut content = req.text.trim().to_owned();
     if let Some(att) = req.attachment {
-        let rel_path = core.save_asset(&att.ext, &att.data)?;
-        let link = if att.is_image {
-            format!("![]({rel_path})")
+        if att.is_audio {
+            let rel_path = core.save_asset_named("voice", &att.ext, &att.data)?;
+            let tag = core.voice_config().tag;
+            let tag_token = format!("#{tag}");
+            let (first_line, rest_lines) = match content.split_once('\n') {
+                Some((a, b)) => (a.trim().to_owned(), Some(b.trim().to_owned())),
+                None => (content.trim().to_owned(), None),
+            };
+            let base_title = if !first_line.is_empty() {
+                first_line
+            } else if let Some(lbl) = att.label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                lbl.to_owned()
+            } else {
+                "Голосовая заметка".to_owned()
+            };
+            let mut heading = base_title;
+            if !heading.to_lowercase().contains(&tag_token.to_lowercase()) {
+                heading.push(' ');
+                heading.push_str(&tag_token);
+            }
+            let mut outline = vec![format!("- {heading}")];
+            if let Some(secs) = att.duration_secs
+                && secs > 0
+            {
+                outline.push(format!("  duration:: {}", ntpd_api::format_duration(secs)));
+            }
+            outline.push("  source:: telegram".to_owned());
+            if let Some(rest) = rest_lines.filter(|r| !r.is_empty()) {
+                for line in rest.lines() {
+                    outline.push(format!("  {line}"));
+                }
+            }
+            outline.push(format!("  ![]({rel_path})"));
+            content = format!("{}\n", outline.join("\n"));
         } else {
-            let label = att.label.unwrap_or_else(|| rel_path.clone());
-            format!("[{label}]({rel_path})")
-        };
-        if content.is_empty() {
-            content = link;
-        } else {
-            content = format!("{content}\n{link}");
+            let rel_path = core.save_asset(&att.ext, &att.data)?;
+            let link = if att.is_image {
+                format!("![]({rel_path})")
+            } else {
+                let label = att.label.unwrap_or_else(|| rel_path.clone());
+                format!("[{label}]({rel_path})")
+            };
+            if content.is_empty() {
+                content = link;
+            } else {
+                content = format!("{content}\n{link}");
+            }
         }
     }
 
@@ -870,8 +908,12 @@ fn publish_ticket_blocking(dir: &Path, req: PublishTicketRequest) -> Result<Publ
             })?;
         }
         if let Some(att) = req.attachment {
-            let rel_path = core.save_asset(&att.ext, &att.data)?;
-            let link = if att.is_image {
+            let rel_path = if att.is_audio {
+                core.save_asset_named("voice", &att.ext, &att.data)?
+            } else {
+                core.save_asset(&att.ext, &att.data)?
+            };
+            let link = if att.is_image || att.is_audio {
                 format!("![]({rel_path})")
             } else {
                 let label = att.label.unwrap_or_else(|| rel_path.clone());
@@ -1128,6 +1170,8 @@ mod tests {
                     ext: "png".into(),
                     data: vec![1, 2, 3, 4],
                     is_image: true,
+                    is_audio: false,
+                    duration_secs: None,
                     label: None,
                 }),
             },
@@ -1234,6 +1278,8 @@ mod tests {
                     ext: "png".into(),
                     data: vec![1, 2, 3, 4],
                     is_image: true,
+                    is_audio: false,
+                    duration_secs: None,
                     label: None,
                 }),
             },
@@ -1294,5 +1340,44 @@ mod tests {
         // Ticket in journal creates a backlink on the project page.
         let backlinks = core.backlinks("Alpha").unwrap();
         assert!(backlinks.iter().any(|g| g.page == "2026-12-14"));
+    }
+
+    #[test]
+    fn capture_voice_note_formats_for_mcp() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("graph");
+        std::fs::create_dir_all(&dir).unwrap();
+        Repo::init(&dir).unwrap();
+
+        let out = capture_blocking(
+            &dir,
+            CaptureRequest {
+                page: "2026-12-27".into(),
+                text: "Обсуждение релиза".into(),
+                reply_to_block_id: None,
+                attachment: Some(Attachment {
+                    ext: "ogg".into(),
+                    data: b"OggS-fake-opus".to_vec(),
+                    is_image: false,
+                    is_audio: true,
+                    duration_secs: Some(125),
+                    label: None,
+                }),
+            },
+        )
+        .unwrap();
+        assert_eq!(out.page, "2026-12-27");
+        assert!(out.block_id.is_some());
+
+        let (core, _) = Core::open(&dir).unwrap();
+        let page = core.page("2026-12-27").unwrap();
+        assert_eq!(page.blocks.len(), 1);
+        let b = &page.blocks[0];
+        assert!(b.content.contains("Обсуждение релиза #voice"));
+        assert!(!b.content.starts_with("TODO "));
+        assert!(b.content.contains("![](assets/voice-"));
+        assert!(b.content.contains(".ogg)"));
+        assert!(b.properties.iter().any(|(k, v)| k == "duration" && v == "02:05"));
+        assert!(b.properties.iter().any(|(k, v)| k == "source" && v == "telegram"));
     }
 }

@@ -114,6 +114,30 @@ export const IconBoard = () => (
   </Svg>
 );
 
+export const IconMic = () => (
+  <Svg>
+    <path d="M9 2m0 3a3 3 0 0 1 3 -3h0a3 3 0 0 1 3 3v5a3 3 0 0 1 -3 3h0a3 3 0 0 1 -3 -3z" />
+    <path d="M5 10a7 7 0 0 0 14 0" />
+    <path d="M8 21l8 0" />
+    <path d="M12 17l0 4" />
+  </Svg>
+);
+
+export const IconUpload = () => (
+  <Svg size={16}>
+    <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2" />
+    <path d="M7 9l5 -5l5 5" />
+    <path d="M12 4l0 12" />
+  </Svg>
+);
+
+export const IconFlag = () => (
+  <Svg size={15}>
+    <path d="M5 5a5 5 0 0 1 7 0a5 5 0 0 0 7 0v9a5 5 0 0 1 -7 0a5 5 0 0 0 -7 0v-9z" />
+    <path d="M5 21v-7" />
+  </Svg>
+);
+
 /** Board tools, keyed by tool name. */
 export const TOOL_ICONS: Record<string, () => any> = {
   select: () => (

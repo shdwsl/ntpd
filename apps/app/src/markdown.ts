@@ -6,10 +6,27 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { Marked, type Tokens } from "marked";
 import type { BlockView, PropSpec } from "./api";
 import { tr } from "./i18n";
+import { isAudioPath } from "./media";
 import { graphRoot, typeIcon, typesInText, workflowFor } from "./state";
 
 const esc = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+function renderAudioEmbed(href: string, label: string): string {
+  const src = convertFileSrc(`${graphRoot()}/${decodeURI(href)}`);
+  const name = label.trim() || decodeURI(href.slice("assets/".length));
+  const transcribeLabel = tr("Transcribe", "Транскрипт");
+  const transcribeTitle = tr("Transcribe via configured Whisper / STT", "Транскрибировать через настроенный Whisper / STT");
+  return (
+    `<span class="audio-embed" data-asset="${esc(href)}">` +
+    `<audio controls preload="metadata" src="${esc(src)}"></audio>` +
+    `<span class="audio-bar">` +
+    `<span class="audio-name" title="${esc(href)}">${esc(name)}</span>` +
+    `<button type="button" class="audio-btn" data-audio-action="transcribe" title="${esc(transcribeTitle)}">${esc(transcribeLabel)}</button>` +
+    `</span>` +
+    `</span>`
+  );
+}
 
 /** Same rules as crates/syntax inline refs. */
 const TAG_BODY = /^#([^\s,;!?"'()[\]{}<>`]+)/;
@@ -100,6 +117,8 @@ const marked = new Marked({
     html: ({ text }: Tokens.HTML | Tokens.Tag) => esc(text),
     link({ href, title, tokens }: Tokens.Link) {
       const text = this.parser.parseInline(tokens);
+      const localAudio = /^assets\/[^/\\]+$/.test(href) && !href.includes("..") && isAudioPath(href);
+      if (localAudio) return renderAudioEmbed(href, text.replace(/<[^>]+>/g, ""));
       if (!/^(https?:|mailto:)/i.test(href)) return text;
       const t = title ? ` title="${esc(title)}"` : "";
       return `<a class="ext" href="${esc(href)}"${t}>${text}</a>`;
@@ -112,6 +131,7 @@ const marked = new Marked({
     image({ href, text }: Tokens.Image) {
       // Remote images over https, or files in the graph's `assets/` (paths from the graph root).
       const local = /^assets\/[^/\\]+$/.test(href) && !href.includes("..");
+      if (local && isAudioPath(href)) return renderAudioEmbed(href, text);
       if (!local && !/^https:/i.test(href)) return esc(text);
       const src = local ? convertFileSrc(`${graphRoot()}/${decodeURI(href)}`) : href;
       return `<img src="${esc(src)}" alt="${esc(text)}">`;

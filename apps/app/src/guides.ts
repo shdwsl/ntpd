@@ -1242,16 +1242,479 @@ gets a wavy underline with the reason on hover. The file is still saved as writt
 reloads automatically after every page edit — no restart needed.
 `;
 
+const VOICE_RU = `
+Голосовые заметки предназначены для записи групповых разговоров, созвонов и быстрых идей с
+дальнейшей обработкой через ИИ в MCP — резюмированием в заметке или сразу на доске.
+
+## Как устроены записи в графе
+
+- Аудиофайлы сохраняются в \`assets/voice-YYYYMMDD-HHMMSS.<ext>\` (сжатый голосовой битрейт
+  ~32 кбит/с — около 14 МБ/час, дедупликация по SHA-256).
+- Блок создаётся как обычная заметка с тегом \`#voice\` (без принудительного \`TODO\` — при желании
+  можно вручную сделать её задачей по \`Cmd+Enter\`):
+
+\`\`\`markdown
+- Созвон команды #voice
+  duration:: 12:34
+  source:: mic+system
+  participants:: Аня, Борис
+  ![](assets/voice-20261227-190512.m4a)
+  - 02:15 Обсудили релиз
+  - 08:40 Решили перенести дедлайн
+\`\`\`
+
+- Встроенный тип \`voice\` **не является задачей** (не попадает в \`Task\` / \`tasks()\`), а служебные
+  свойства (\`duration\`, \`source\`, \`participants\`, \`recorded\`, \`voicememo_id\`, \`audio\`)
+  **скрыты по умолчанию** под кнопкой «N скрытых свойств» (раскрываются кликом или при редактировании;
+  поведение можно переопределить своей страницей типа \`voice\`).
+- Во время записи плавающую панель можно свернуть в компактную капсулу и параллельно листать
+  страницы, делать пометки на доске и добавлять **живые таймкод-метки** — они сохранятся
+  дочерними блоками.
+
+Голосовые заметки в этом графе:
+
+\`\`\`query
+return objects("voice")
+\`\`\`
+
+## Работа на досках vs в заметках
+
+- Если начать запись находясь на доске, появляется галочка **«Сохранить карточкой на текущую доску»**
+  (также работает drag-and-drop аудио прямо на холст). Создаётся локальная Markdown-карточка со
+  встроенным плеером.
+- Кнопка **«Транскрипт»** на странице вставляет расшифровку дочерними блоками, а на карточке доски
+  копирует готовый текст в буфер обмена.
+- Инструмент \`voice_notes\` в MCP ищет записи в страницах и журналах. Если хочется, чтобы
+  аудио-карточка с доски попала в граф и в \`voice_notes\`, используйте у карточки кнопку
+  **«Сохранить в граф»** (на доске останется живая ссылка). Для резюмирования разговора на доске
+  удобнее хранить саму запись в журнале/заметке, а итоги выкладывать на доску через \`create_board\` /
+  \`add_board_elements\`.
+
+## Запись звука: платформы, права и зависимости
+
+### macOS
+
+- **Микрофон** работает нативно через \`AudioToolbox\`. При первой записи выдайте разрешение:
+  *Системные настройки → Конфиденциальность и безопасность → Микрофон → ntpd*.
+- **Микрофон + Система / Система** (для онлайн-созвонов в Zoom, Meet, Telegram, Discord) работает
+  нативно на **macOS 14.2+** через CoreAudio Process Tap — виртуальные драйверы вроде BlackHole
+  не нужны. Выдайте разрешение: *Системные настройки → Конфиденциальность и безопасность →
+  Запись экрана и системного аудио* (раздел «Только системное аудио»).
+- **Сжатие** в 32 кбит/с AAC (\`.m4a\`) выполняется встроенным \`/usr/bin/afconvert\` — ничего
+  дополнительно устанавливать не требуется.
+
+### Linux (PipeWire / PulseAudio)
+
+Для нативной записи микрофона (\`@DEFAULT_SOURCE@\`) и системного звука (\`@DEFAULT_MONITOR@\`)
+нужен \`parecord\`, а для сжатия в 32 кбит/с Opus (\`.ogg\`) — \`ffmpeg\` (или \`opusenc\` из \`opus-tools\`).
+Без \`ffmpeg\`/\`opusenc\` запись сохранится в несжатом \`.wav\`.
+
+\`\`\`sh
+# Arch Linux / CachyOS
+sudo pacman -S pipewire-pulse ffmpeg
+
+# Ubuntu / Debian
+sudo apt install pipewire-pulse ffmpeg
+\`\`\`
+
+### iPhone / iPad и Telegram-бот
+
+- На **iPhone / iPad** запись с микрофона идёт через WebView (\`MediaRecorder\`, \`.m4a\`).
+- Голосовые и аудиосообщения, отправленные в \`ntpd-bot\`, автоматически сохраняются в
+  \`assets/voice-*.ogg\` с \`#voice\`, \`duration::\` и \`source:: telegram\`.
+- В приложении также работают перетаскивание аудиофайлов (drag-and-drop на страницу или доску),
+  импорт файла (\`/Импорт аудио\`) и кнопка микрофона в шапке.
+
+## Импорт из «Диктофона» iPhone (Voice Memos)
+
+Открывается кнопкой **«Диктофон iPhone»** в панели записи, через палитру команд или \`/Диктофон iPhone\`.
+
+- **На macOS**: включите синхронизацию «Диктофона» в iCloud на iPhone и Mac — записи лежат в
+  \`~/Library/Group Containers/group.com.apple.VoiceMemos.shared/Recordings/\`. \`ntpd\` читает
+  названия, даты и длительности из \`CloudRecordings.db\` строго в режиме только чтения (пропуская
+  «Недавно удалённые»), кладёт каждую запись в журнал дня записи (\`YYYY-MM-DD\`) и защищает от
+  дубликатов по \`voicememo_id::\`.
+- **Если macOS блокирует папку Диктофона**: нажмите *«Выбрать папку Recordings…»* в окне импорта
+  (в диалоге выбора нажмите \`⌘⇧G\` и вставьте путь
+  \`~/Library/Group Containers/group.com.apple.VoiceMemos.shared/Recordings\`), либо выдайте \`ntpd\`
+  *Доступ к диску* в *Системные настройки → Конфиденциальность и безопасность*. Так же можно
+  указать любую папку, куда записи перенесены через AirDrop или «Файлы».
+- **Сжатие Lossless**: если на iPhone включена запись без потерь (ALAC), галочка сжатия автоматически
+  пережмёт большие файлы до ~32 кбит/с перед сохранением в \`assets/\`.
+- **На iPhone / iPad**: в приложении «Диктофон» нажмите \`⋯ → Поделиться → ntpd\`. Переданная
+  запись попадёт в \`Documents/Inbox/\` и автоматически импортируется при открытии \`ntpd\`.
+- **Из терминала (CLI)**:
+
+\`\`\`sh
+ntpd import voice-memos
+ntpd import voice-memos ~/Downloads/Recordings --json
+\`\`\`
+
+## Настройка транскрибации (Whisper / STT API)
+
+Транскрибация опциональна: если ваш ИИ-клиент мультимодальный, он может читать аудиофайл напрямую
+по пути \`abs_path\` из MCP. Для текстовых моделей и кнопки **«Транскрипт»** на плеере можно
+настроить локальный Whisper или внешний STT API.
+
+Приоритет настроек: \`.ntpd/config.toml\` (секция \`[voice]\`, синхронизируется через git) →
+\`~/.config/ntpd/voice.toml\` (**локальный файл на этой машине — рекомендуется для путей к моделям
+и CLI**) → переменные окружения (\`NTPD_STT_URL\`, \`NTPD_STT_MODEL\`, \`NTPD_STT_API_KEY_ENV\`,
+\`NTPD_VOICE_LANG\`).
+
+> **Важно для macOS (.app):** GUI-приложения на macOS запускаются с минимальным \`PATH\` (без
+> \`/opt/homebrew/bin\` и \`~/.local/bin\`). Чтобы кнопка «Транскрипт» работала прямо из \`ntpd.app\`,
+> указывайте в \`transcribe_cmd\` **полный путь к бинарнику** (проверить можно через \`which mlx_whisper\`
+> или \`which whisper-cli\`).
+
+### Вариант 1: локально на Mac Apple Silicon (\`mlx-whisper\`)
+
+Быстрый вариант на GPU Apple Silicon с отличным качеством русского языка:
+
+\`\`\`sh
+brew install ffmpeg
+uv tool install mlx-whisper    # или: pipx install mlx-whisper
+which mlx_whisper              # подставьте этот путь ниже
+\`\`\`
+
+Создайте \`~/.config/ntpd/voice.toml\`:
+
+\`\`\`toml
+language = "ru"
+transcribe_cmd = [
+  "/Users/YOU/.local/bin/mlx_whisper",
+  "--model", "mlx-community/whisper-large-v3-turbo",
+  "--output-format", "txt",
+  "--output-dir", "{dir}",
+  "--language", "{lang}",
+  "{file}"
+]
+\`\`\`
+
+### Вариант 2: локально на Linux / CPU / NVIDIA (\`whisper.cpp\`)
+
+\`\`\`sh
+# macOS
+brew install whisper-cpp
+
+# Arch Linux (AUR)
+yay -S whisper.cpp
+\`\`\`
+
+Скачайте модель (например \`ggml-large-v3-turbo-q5_0.bin\` или \`ggml-medium.bin\`) и пропишите
+в \`~/.config/ntpd/voice.toml\`:
+
+\`\`\`toml
+language = "ru"
+transcribe_cmd = [
+  "/opt/homebrew/bin/whisper-cli",
+  "-m", "/Users/YOU/models/ggml-large-v3-turbo-q5_0.bin",
+  "--no-timestamps",
+  "-l", "{lang}",
+  "-f", "{file}"
+]
+\`\`\`
+
+Доступные плейсхолдеры в \`transcribe_cmd\`:
+- \`{file}\` — полный путь к аудиофайлу;
+- \`{dir}\` — временная папка (если утилита пишет \`<stem>.txt\`, \`ntpd\` прочтёт его сам; иначе возьмёт \`stdout\`);
+- \`{stem}\` — имя файла без расширения;
+- \`{lang}\` — код языка из \`language\` или параметра вызова.
+
+### Вариант 3: облачный STT API (OpenAI / Groq / локальный сервер)
+
+**Никогда не пишите API-ключ в \`.ntpd/config.toml\`** (он коммитится в git и блокируется сканером
+секретов). В конфиге указывается только имя переменной окружения, а сам ключ передаётся через \`env\`:
+
+\`\`\`toml
+# ~/.config/ntpd/voice.toml
+language = "ru"
+stt_url = "https://api.openai.com/v1/audio/transcriptions"
+stt_model = "whisper-1"           # или "gpt-4o-transcribe" / для Groq: "whisper-large-v3-turbo"
+stt_api_key_env = "OPENAI_API_KEY"
+\`\`\`
+
+Для вызова HTTP API используется системный \`curl\` (предустановлен в macOS и Linux).
+
+## Как прокинуть MCP и обрабатывать записи через ИИ
+
+Добавьте \`ntpd mcp\` в конфиг вашего ИИ-клиента (Claude Desktop, Cursor, Antigravity и т.д.):
+
+\`\`\`json
+{
+  "mcpServers": {
+    "ntpd": {
+      "command": "ntpd",
+      "args": ["mcp"],
+      "env": {
+        "OPENAI_API_KEY": "sk-..."
+      }
+    }
+  }
+}
+\`\`\`
+
+- Если нужный граф не совпадает с последним открытым в приложении, передайте путь явно:
+  \`"args": ["--graph", "/путь/к/графу", "mcp"]\`.
+- Блок \`env\` нужен только при использовании облачного STT API или переменной \`WHISPER_MODEL\`.
+- Убедитесь, что бинарник \`ntpd\` доступен в \`PATH\` (или укажите полный путь, например
+  \`/opt/homebrew/bin/ntpd\` на macOS).
+
+### Инструменты MCP для голоса и досок
+
+| Инструмент | Что делает |
+|---|---|
+| \`voice_notes\` | Список голосовых заметок (по умолчанию \`all\`, плюс фильтр \`open\` / \`closed\`), живые таймкод-метки, метаданные и \`abs_path\` к аудиофайлу |
+| \`transcribe_voice\` | Запускает локальный Whisper / STT API и сохраняет расшифровку дочерними блоками (\`save: true\`) |
+| \`delete_voice_audio\` | Удаляет исходный аудиофайл из \`assets/\`, оставляя заметку, транскрипт и ссылку на итоги (опционально \`mark_done: true\`) |
+| \`list_boards\` / \`get_board\` | Список досок и чтение элементов доски |
+| \`create_board\` / \`add_board_elements\` | Создание доски и добавление фреймов, карточек, стикеров, ссылок и стрелок (временные \`id\` в \`from\`/\`to\` связываются автоматически) |
+| \`update_board_elements\` / \`remove_board_elements\` | Правка и удаление элементов на доске |
+
+### Типичный сценарий с ИИ
+
+1. Запишите групповой разговор (или импортируйте его из Диктофона iPhone / Telegram), при желании
+   накидывая короткие таймкод-метки во время встречи.
+2. Попросите агента в MCP: *«Разбери открытые голосовые заметки: сделай резюме и задачи на отдельной
+   странице и разложи ключевые темы со связями на новой доске»*.
+3. После проверки итогов попросите: *«Удали исходное аудио этой записи, чтобы не занимало место в git»* —
+   агент вызовет \`delete_voice_audio\`, оставив текст, транскрипт и ссылку на доску.
+`;
+
+const VOICE_EN = `
+Voice notes are built for recording group conversations, online calls, and quick ideas so an AI
+agent can process them over MCP and summarize them into a note or directly onto a board.
+
+## How voice notes live in the graph
+
+- Audio files are saved to \`assets/voice-YYYYMMDD-HHMMSS.<ext>\` (speech-tuned ~32 kbps — roughly
+  14 MB/hour, SHA-256 deduplicated).
+- Each recording creates a plain \`#voice\` block (without forcing \`TODO\` — you can still add a
+  task marker manually whenever you want):
+
+\`\`\`markdown
+- Team sync #voice
+  duration:: 12:34
+  source:: mic+system
+  participants:: Alice, Bob
+  ![](assets/voice-20261227-190512.m4a)
+  - 02:15 Discussed release scope
+  - 08:40 Agreed to ship Friday
+\`\`\`
+
+- The built-in \`voice\` type is **not a Task** (it stays out of \`tasks()\`), and its metadata
+  properties (\`duration\`, \`source\`, \`participants\`, \`recorded\`, \`voicememo_id\`, \`audio\`) are
+  **hidden by default** behind the "N hidden properties" pill (click to reveal, or override via your
+  own \`voice\` type page).
+- While recording, minimize the floating panel into a compact pill so you can browse notes, draw on
+  a board, and drop **live timestamp markers** — saved as child blocks.
+
+Voice notes in this graph:
+
+\`\`\`query
+return objects("voice")
+\`\`\`
+
+## Boards vs. notes
+
+- Starting a recording on a board enables **"Save as card on current board"** (dragging audio files
+  onto a board also creates a playable card).
+- Clicking **Transcribe** on a page inserts the transcript as child blocks; on a board card, it
+  copies the transcript to the clipboard.
+- MCP's \`voice_notes\` scans pages and journals. Use **"Save to graph"** on a board card if you want
+  it tracked in pages and \`voice_notes\`, or record into a journal and let AI summarize onto a board
+  with \`create_board\` / \`add_board_elements\`.
+
+## Audio capture: platforms, permissions & dependencies
+
+### macOS
+
+- **Microphone** uses native \`AudioToolbox\`. Grant permission in
+  *System Settings → Privacy & Security → Microphone → ntpd*.
+- **Mic + System / System** (for Zoom, Meet, Discord, Slack calls) uses native CoreAudio Process
+  Tap on **macOS 14.2+** — no virtual audio drivers like BlackHole required. Grant permission in
+  *System Settings → Privacy & Security → Screen & System Audio Recording* ("System Audio Recording Only").
+- **Compression** to 32 kbps AAC (\`.m4a\`) uses macOS's built-in \`/usr/bin/afconvert\` — zero extra installs.
+
+### Linux (PipeWire / PulseAudio)
+
+Native mic (\`@DEFAULT_SOURCE@\`) and system audio (\`@DEFAULT_MONITOR@\`) capture requires \`parecord\`,
+and 32 kbps Opus (\`.ogg\`) compression uses \`ffmpeg\` (or \`opusenc\` from \`opus-tools\`). Without an
+encoder, recordings fall back to uncompressed \`.wav\`.
+
+\`\`\`sh
+# Arch Linux / CachyOS
+sudo pacman -S pipewire-pulse ffmpeg
+
+# Ubuntu / Debian
+sudo apt install pipewire-pulse ffmpeg
+\`\`\`
+
+### iPhone / iPad & Telegram bot
+
+- On **iPhone / iPad**, microphone recording uses WebView \`MediaRecorder\` (\`.m4a\`).
+- Voice messages and audio files sent to \`ntpd-bot\` are saved to \`assets/voice-*.ogg\` as
+  \`#voice\` blocks with \`duration::\` and \`source:: telegram\`.
+- Drag-and-drop onto pages or boards, \`/Import audio\`, and the header mic button all work out of the box.
+
+## Importing from iPhone Voice Memos
+
+Open via **Voice Memos** in the recorder panel, the command palette, or \`/iPhone Voice Memos\`.
+
+- **On macOS**: enable iCloud sync for Voice Memos on iPhone and Mac — recordings sync into
+  \`~/Library/Group Containers/group.com.apple.VoiceMemos.shared/Recordings/\`. \`ntpd\` reads titles,
+  dates, and durations strictly read-only from \`CloudRecordings.db\` (skipping Recently Deleted),
+  places each recording into its recording date's journal (\`YYYY-MM-DD\`), and deduplicates via
+  \`voicememo_id::\`.
+- **If macOS blocks container access**: click *Choose Recordings folder…* (press \`⌘⇧G\` in the file
+  dialog and paste \`~/Library/Group Containers/group.com.apple.VoiceMemos.shared/Recordings\`), or
+  grant \`ntpd\` *Full Disk Access* in *System Settings → Privacy & Security*. Any folder of AirDrop
+  or exported recordings works the same way.
+- **Lossless compression**: when enabled, large ALAC/high-bitrate recordings are re-encoded to
+  ~32 kbps speech audio before saving to \`assets/\`.
+- **On iPhone / iPad**: in Apple Voice Memos, tap \`⋯ → Share → ntpd\`. Shared files land in
+  \`Documents/Inbox/\` and are imported automatically when \`ntpd\` opens.
+- **From the CLI**:
+
+\`\`\`sh
+ntpd import voice-memos
+ntpd import voice-memos ~/Downloads/Recordings --json
+\`\`\`
+
+## Configuring transcription (Whisper / STT API)
+
+Transcription is optional: multimodal AI clients can inspect the audio file directly via \`abs_path\`
+returned by MCP. For text-only models and the inline **Transcribe** button on the audio player,
+configure a local Whisper CLI or an OpenAI-compatible STT API.
+
+Config precedence: \`.ntpd/config.toml\` (\`[voice]\` section, tracked in git) →
+\`~/.config/ntpd/voice.toml\` (**machine-local, recommended for CLI/model paths**) → environment
+variables (\`NTPD_STT_URL\`, \`NTPD_STT_MODEL\`, \`NTPD_STT_API_KEY_ENV\`, \`NTPD_VOICE_LANG\`).
+
+> **macOS \`.app\` tip:** GUI apps on macOS launch with a minimal \`PATH\` (without \`/opt/homebrew/bin\`
+> or \`~/.local/bin\`). Use the **absolute binary path** in \`transcribe_cmd\` (find it with
+> \`which mlx_whisper\` or \`which whisper-cli\`) so the in-app Transcribe button always finds it.
+
+### Option 1: local on Apple Silicon (\`mlx-whisper\`)
+
+\`\`\`sh
+brew install ffmpeg
+uv tool install mlx-whisper    # or: pipx install mlx-whisper
+which mlx_whisper              # paste this path below
+\`\`\`
+
+Create \`~/.config/ntpd/voice.toml\`:
+
+\`\`\`toml
+language = "en"
+transcribe_cmd = [
+  "/Users/YOU/.local/bin/mlx_whisper",
+  "--model", "mlx-community/whisper-large-v3-turbo",
+  "--output-format", "txt",
+  "--output-dir", "{dir}",
+  "--language", "{lang}",
+  "{file}"
+]
+\`\`\`
+
+### Option 2: local on Linux / CPU / NVIDIA (\`whisper.cpp\`)
+
+\`\`\`sh
+# macOS
+brew install whisper-cpp
+
+# Arch Linux (AUR)
+yay -S whisper.cpp
+\`\`\`
+
+Download a model (e.g. \`ggml-large-v3-turbo-q5_0.bin\`) and add to \`~/.config/ntpd/voice.toml\`:
+
+\`\`\`toml
+language = "en"
+transcribe_cmd = [
+  "/opt/homebrew/bin/whisper-cli",
+  "-m", "/Users/YOU/models/ggml-large-v3-turbo-q5_0.bin",
+  "--no-timestamps",
+  "-l", "{lang}",
+  "-f", "{file}"
+]
+\`\`\`
+
+Supported placeholders in \`transcribe_cmd\`:
+- \`{file}\` — absolute path to the audio file;
+- \`{dir}\` — temporary output directory (if a \`<stem>.txt\` file is written there, \`ntpd\` reads it; otherwise \`stdout\` is used);
+- \`{stem}\` — filename without extension;
+- \`{lang}\` — language code.
+
+### Option 3: cloud OpenAI-compatible STT API (OpenAI / Groq / self-hosted)
+
+**Never store API keys in \`.ntpd/config.toml\`** (it is tracked in git and flagged by the secret
+scanner). Store only the environment variable name and pass the secret via \`env\`:
+
+\`\`\`toml
+# ~/.config/ntpd/voice.toml
+language = "en"
+stt_url = "https://api.openai.com/v1/audio/transcriptions"
+stt_model = "whisper-1"           # or "gpt-4o-transcribe" / Groq: "whisper-large-v3-turbo"
+stt_api_key_env = "OPENAI_API_KEY"
+\`\`\`
+
+HTTP requests use the system \`curl\` binary.
+
+## Connecting MCP & processing with AI
+
+Add \`ntpd mcp\` to your AI client's MCP config (Claude Desktop, Cursor, Antigravity, etc.):
+
+\`\`\`json
+{
+  "mcpServers": {
+    "ntpd": {
+      "command": "ntpd",
+      "args": ["mcp"],
+      "env": {
+        "OPENAI_API_KEY": "sk-..."
+      }
+    }
+  }
+}
+\`\`\`
+
+- To pin a specific graph instead of following the last opened one, pass \`"args": ["--graph", "/path/to/graph", "mcp"]\`.
+- \`env\` is only needed for cloud STT API keys or \`WHISPER_MODEL\`.
+- Ensure \`ntpd\` is on \`PATH\` or provide its full path (e.g. \`/opt/homebrew/bin/ntpd\` on macOS).
+
+### Voice & Board MCP tools
+
+| Tool | Purpose |
+|---|---|
+| \`voice_notes\` | Lists voice notes (defaults to \`all\`, optional \`open\` / \`closed\` filter), live timestamp markers, metadata, and audio \`abs_path\` |
+| \`transcribe_voice\` | Runs local Whisper / STT API and optionally saves the transcript as child blocks (\`save: true\`) |
+| \`delete_voice_audio\` | Deletes the audio binary from \`assets/\` while keeping the note, transcript, and summary links (optional \`mark_done: true\`) |
+| \`list_boards\` / \`get_board\` | Lists boards and reads board elements |
+| \`create_board\` / \`add_board_elements\` | Creates a board and adds frames, cards, stickies, refs, and arrows (temporary \`id\`s in \`from\`/\`to\` are remapped automatically) |
+| \`update_board_elements\` / \`remove_board_elements\` | Updates or removes elements on a board |
+
+### Typical AI workflow
+
+1. Record a group conversation (or import it from iPhone Voice Memos / Telegram), adding quick
+   timestamp markers during the discussion if helpful.
+2. Ask your MCP agent: *"Review open voice notes, summarize decisions and TODO action items on a
+   new page, and lay out the key topics and connections on a board."*
+3. Once verified, ask: *"Delete the raw audio for this voice note"* — the agent calls
+   \`delete_voice_audio\`, keeping the note, transcript, and board link while freeing git space.
+`;
+
 const GUIDES_RU: Guide[] = [
   { id: "types", title: "Типы и свойства", summary: "Frontmatter, kind, страницы типов и свойств, наследование через extends, статусы", md: TYPES_RU },
   { id: "queries", title: "Запросы", summary: "Блоки ```query: источники, where, даты, сортировка, группы, трансформации", md: QUERIES_RU },
   { id: "views", title: "Представления", summary: "Карточки типов, переключатель видов, свои виды на Lua: элементы, обработчики, CSS", md: VIEWS_RU },
+  { id: "voice", title: "Голосовые заметки и MCP", summary: "Запись разговоров и системного звука, Диктофон iPhone, Whisper/STT и резюмирование через ИИ", md: VOICE_RU },
 ];
 
 const GUIDES_EN: Guide[] = [
   { id: "types", title: "Types & Properties", summary: "Frontmatter, kind, type and property pages, inheritance with extends, workflows", md: TYPES_EN },
   { id: "queries", title: "Queries", summary: "```query blocks: sources, where, dates, sorting, grouping, transforms", md: QUERIES_EN },
   { id: "views", title: "Views", summary: "Type cards, view switcher, custom Lua views: elements, handlers, CSS", md: VIEWS_EN },
+  { id: "voice", title: "Voice Notes & MCP", summary: "Recording calls & system audio, iPhone Voice Memos, Whisper/STT setup, and AI board summaries", md: VOICE_EN },
 ];
 
 export const GUIDES: Guide[] = GUIDES_RU;

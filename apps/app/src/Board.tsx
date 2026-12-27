@@ -21,7 +21,7 @@ import { BoardItem, isTextual } from "./BoardItem";
 import { clickLink } from "./html";
 import { DryInk } from "./inkTiles";
 import { TOOL_ICONS } from "./icons";
-import { extractClipboardImages, imageExt, isPlainImageLabel, saveImagePaths } from "./media";
+import { extractClipboardImages, imageExt, isAudioPath, isPlainImageLabel, saveImagePaths } from "./media";
 import {
   INK,
   loadSettings,
@@ -51,11 +51,19 @@ const ZOOM_IN = 1.1;
 const ZOOM_OUT = 1 / ZOOM_IN;
 
 let activeBoardDrop: ((paths: string[], x: number, y: number) => Promise<void>) | null = null;
+let activeBoardVoice: ((md: string) => Promise<void>) | null = null;
 
 /** Inserts already-saved asset paths onto the active board at `(clientX, clientY)`. */
 export async function dropAssetsOnBoard(paths: string[], clientX: number, clientY: number): Promise<boolean> {
   if (!activeBoardDrop) return false;
   await activeBoardDrop(paths, clientX, clientY);
+  return true;
+}
+
+/** Inserts a Markdown voice card at the center of the active board. */
+export async function insertVoiceCardOnBoard(md: string): Promise<boolean> {
+  if (!activeBoardVoice) return false;
+  await activeBoardVoice(md);
   return true;
 }
 
@@ -1050,6 +1058,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
   function onPointerDown(e: PointerEvent) {
     const target = e.target as HTMLElement;
     if (target.closest(".board-ui")) return;
+    if (target.closest("audio, .audio-btn")) return;
     if (toolMenu()) setToolMenu(null);
     if (editingId() && target.closest(".board-editing")) return;
     if (editingId()) setEditingId(null);
@@ -1596,6 +1605,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
   onCleanup(() => {
     disposed = true;
     if (activeBoardDrop === onBoardDrop) activeBoardDrop = null;
+    if (activeBoardVoice === onBoardVoice) activeBoardVoice = null;
   });
 
   function imageSizeFromUrl(url: string): Promise<[number, number]> {
@@ -1624,6 +1634,11 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     const maxHeight = Math.max(20, Math.min(480, r.height * 0.75 / cam().z));
     try {
       const cards = await Promise.all(paths.map(async (path, i) => {
+        if (isAudioPath(path)) {
+          const w = 340;
+          const h = 132;
+          return { ...newElement("card", { x: centre.x - w / 2 + i * 24, y: centre.y - h / 2 + i * 24, w, h }), text: `![](${path})` };
+        }
         const [iw, ih] = await imageSizeFromUrl(convertFileSrc(`${root}/${decodeURI(path)}`));
         const scale = Math.min(1, maxWidth / iw, maxHeight / ih);
         const w = Math.max(20, Math.round(iw * scale));
@@ -1632,12 +1647,25 @@ export function BoardScreen(props: { name: string; focus?: string }) {
       }));
       if (!disposed && board() === name && graphRoot() === root) await add(cards);
     } catch (err) {
-      if (!disposed) setError(tr(`Failed to insert image: ${err}`, `Не удалось вставить изображение: ${err}`));
+      if (!disposed) setError(tr(`Failed to insert media: ${err}`, `Не удалось вставить файл: ${err}`));
     }
   }
 
   const onBoardDrop = (paths: string[], x: number, y: number) => insertAssetPaths(paths, { x, y });
   activeBoardDrop = onBoardDrop;
+
+  const onBoardVoice = async (md: string) => {
+    const name = board();
+    const root = graphRoot();
+    const r = container.getBoundingClientRect();
+    const centre = toWorld(r.left + r.width / 2, r.top + r.height / 2);
+    const w = 360;
+    const h = 180;
+    if (!disposed && board() === name && graphRoot() === root) {
+      await add([{ ...newElement("card", { x: centre.x - w / 2, y: centre.y - h / 2, w, h }), text: md }]);
+    }
+  };
+  activeBoardVoice = onBoardVoice;
 
   async function pasteImages(images: Blob[]) {
     const name = board();

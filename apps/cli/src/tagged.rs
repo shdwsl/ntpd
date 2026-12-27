@@ -115,7 +115,7 @@ pub fn set_status(
     Ok(())
 }
 
-/// A page's blocks in order, each with its address and own text (no children).
+/// A page's blocks in order, each with its address, own text, properties, and checklist state.
 pub fn blocks(core: &Core, page: &str) -> Res<Vec<Listed>> {
     let g = core.graph();
     let key = g
@@ -125,9 +125,15 @@ pub fn blocks(core: &Core, page: &str) -> Res<Vec<Listed>> {
         .map_err(|e| e.to_string())?
         .into_iter()
         .map(|k| {
+            let b = g.block(k).ok_or("block is gone")?;
+            let checklist = is_checklist_props(&b.properties);
+            let checked = in_checklist(core, k).then(|| strip_checked_prefix(&b.content).is_some());
             Ok(Listed {
                 at: address(core, k)?,
-                text: g.block(k).ok_or("block is gone")?.content.clone(),
+                text: b.content.clone(),
+                properties: b.properties.clone(),
+                checklist,
+                checked,
             })
         })
         .collect()
@@ -138,6 +144,208 @@ pub struct Listed {
     #[serde(flatten)]
     pub at: Address,
     pub text: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub properties: Vec<(String, String)>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub checklist: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checked: Option<bool>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ChecklistItem {
+    #[serde(flatten)]
+    pub at: Address,
+    pub depth: usize,
+    pub checked: bool,
+    pub text: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ChecklistView {
+    #[serde(flatten)]
+    pub at: Address,
+    pub title: String,
+    pub done: usize,
+    pub total: usize,
+    pub items: Vec<ChecklistItem>,
+}
+
+fn is_truthy(v: &str) -> bool {
+    matches!(
+        v.trim().to_lowercase().as_str(),
+        "true" | "yes" | "1" | "да"
+    )
+}
+
+pub(crate) fn is_checklist_props(props: &[(String, String)]) -> bool {
+    props
+        .iter()
+        .any(|(k, v)| k.eq_ignore_ascii_case("checklist") && is_truthy(v))
+}
+
+fn in_checklist(core: &Core, key: BlockKey) -> bool {
+    ancestors(core, key).any(|a| {
+        core.graph()
+            .block(a)
+            .is_some_and(|b| is_checklist_props(&b.properties))
+    })
+}
+
+fn strip_checked_prefix(content: &str) -> Option<&str> {
+    let rest = content
+        .strip_prefix("[x]")
+        .or_else(|| content.strip_prefix("[X]"))?;
+    if rest.is_empty() || rest.starts_with('\n') {
+        Some(rest)
+    } else {
+        rest.strip_prefix(' ')
+    }
+}
+
+fn with_checked(content: &str, checked: bool) -> String {
+    match (checked, strip_checked_prefix(content)) {
+        (true, Some(_)) => content.to_owned(),
+        (true, None) => {
+            if content.is_empty() {
+                "[x]".to_owned()
+            } else if content.starts_with('\n') {
+                format!("[x]{content}")
+            } else {
+                format!("[x] {content}")
+            }
+        }
+        (false, Some(rest)) => rest.to_owned(),
+        (false, None) => content.to_owned(),
+    }
+}
+
+fn collect_checklist_items(
+    core: &Core,
+    page: ntpd_model::PageKey,
+    parent: BlockKey,
+    depth: usize,
+    out: &mut Vec<ChecklistItem>,
+) -> Res {
+    let kids: Vec<BlockKey> = core
+        .graph()
+        .children(page, Some(parent))
+        .map_err(|e| e.to_string())?
+        .to_vec();
+    for k in kids {
+        let b = core.graph().block(k).ok_or("block is gone")?;
+        let text = b.content.clone();
+        let has_children = !b.children.is_empty();
+        if !text.trim().is_empty() || has_children {
+            let checked = strip_checked_prefix(&text).is_some();
+            out.push(ChecklistItem {
+                at: address(core, k)?,
+                depth,
+                checked,
+                text,
+            });
+        }
+        collect_checklist_items(core, page, k, depth + 1, out)?;
+    }
+    Ok(())
+}
+
+/// Lists all checklist containers (`checklist:: true`) on `page` (or across the whole graph),
+/// with direct-child progress (`done` / `total`) and all items with their addresses and checked state.
+pub fn list_checklists(core: &Core, page: Option<&str>) -> Res<Vec<ChecklistView>> {
+    let g = core.graph();
+    let page_keys: Vec<ntpd_model::PageKey> = match page {
+        Some(name) => vec![
+            g.page_by_name(name)
+                .ok_or_else(|| format!("no page {name:?}"))?,
+        ],
+        None => {
+            let mut names: Vec<String> = core.pages().into_iter().map(|p| p.name).collect();
+            names.sort();
+            names
+                .into_iter()
+                .filter_map(|n| g.page_by_name(&n))
+                .collect()
+        }
+    };
+
+    let mut out = Vec::new();
+    for pk in page_keys {
+        for bk in g.blocks_in_order(pk).map_err(|e| e.to_string())? {
+            let Some(b) = g.block(bk) else { continue };
+            if !is_checklist_props(&b.properties) || in_checklist(core, bk) {
+                continue;
+            }
+            let title = b.content.clone();
+            let mut items = Vec::new();
+            collect_checklist_items(core, pk, bk, 1, &mut items)?;
+            let direct: Vec<&ChecklistItem> = items.iter().filter(|i| i.depth == 1).collect();
+            let done = direct.iter().filter(|i| i.checked).count();
+            let total = direct.len();
+            out.push(ChecklistView {
+                at: address(core, bk)?,
+                title,
+                done,
+                total,
+                items,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// Enables or disables `checklist:: true` on a block (when enabling, converts descendant
+/// TODO/DONE tasks into checklist items automatically via the core).
+pub fn set_checklist(core: &mut Core, at: &Address, enabled: bool) -> Res<Address> {
+    let block = resolve(core, at)?;
+    core.run(EditCmd::SetChecklist { block, enabled })
+        .map_err(err)?;
+    core.save().map_err(err)?;
+    address(core, block)
+}
+
+/// Checks or unchecks a checklist item (`[x] ` prefix), optionally setting a `note::` property
+/// on the item (avoiding a child block, since children inside a checklist are themselves
+/// checkable sub-items). Parent checklist / TODO container progress updates automatically.
+pub fn set_checklist_item(
+    core: &mut Core,
+    at: &Address,
+    checked: bool,
+    note: Option<&str>,
+) -> Res<Address> {
+    let block = resolve(core, at)?;
+    let content = core
+        .graph()
+        .block(block)
+        .ok_or("block is gone")?
+        .content
+        .clone();
+    let new_content = with_checked(&content, checked);
+    if new_content != content {
+        core.run(EditCmd::SetContent {
+            block,
+            content: new_content,
+        })
+        .map_err(err)?;
+    }
+    if let Some(note) = note.map(str::trim).filter(|n| !n.is_empty()) {
+        core.run(EditCmd::SetProperty {
+            block,
+            key: "note".to_owned(),
+            value: Some(note.to_owned()),
+        })
+        .map_err(err)?;
+    }
+    core.save().map_err(err)?;
+    address(core, block)
+}
+
+/// Unchecks every `[x]` item inside a checklist container in one step.
+pub fn reset_checklist(core: &mut Core, at: &Address) -> Res {
+    let block = resolve(core, at)?;
+    core.run(EditCmd::ResetChecklist { block }).map_err(err)?;
+    core.save().map_err(err)?;
+    Ok(())
 }
 
 /// Markdown or an outline as blocks: under the block at `under`, or at the end of `page`
@@ -239,7 +447,7 @@ fn files(core: &Core, keys: &[BlockKey]) -> Res<Vec<String>> {
     Ok(out)
 }
 
-fn add_child(core: &mut Core, parent: BlockKey, text: &str) -> Res {
+pub(crate) fn add_child(core: &mut Core, parent: BlockKey, text: &str) -> Res {
     let g = core.graph();
     let page = g.block(parent).ok_or("block is gone")?.page;
     let last = g
@@ -276,7 +484,7 @@ fn marker(core: &Core, key: BlockKey) -> Option<String> {
         .map(|m| m.word)
 }
 
-fn status(core: &Core, key: BlockKey) -> (Option<String>, bool) {
+pub(crate) fn status(core: &Core, key: BlockKey) -> (Option<String>, bool) {
     let Some(b) = core.graph().block(key) else {
         return (None, false);
     };
@@ -292,7 +500,7 @@ fn status(core: &Core, key: BlockKey) -> (Option<String>, bool) {
     }
 }
 
-fn address(core: &Core, key: BlockKey) -> Res<Address> {
+pub(crate) fn address(core: &Core, key: BlockKey) -> Res<Address> {
     let g = core.graph();
     let b = g.block(key).ok_or("block is gone")?;
     let page = g.page(b.page).ok_or("page is gone")?.name.clone();

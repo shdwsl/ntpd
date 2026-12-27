@@ -56,7 +56,7 @@ ntpd-bot run
 
 | Command | Action |
 |---|---|
-| Any text / forwarded message / photo / document | Append to journal `YYYY-MM-DD` for the message date in the user's timezone |
+| Any text / forwarded message / voice / audio / photo / document | Append to journal `YYYY-MM-DD` for the message date in the user's timezone (voice/audio saved in `assets/voice-*` with `#voice`, `duration::`, `source:: telegram`) |
 | `[[Page]] text` or `/p Page text` | Append to the specified page |
 | **Reply** to a previously sent note | Add as a child block under the original block |
 | **Edit** a message | Update the corresponding block's text |

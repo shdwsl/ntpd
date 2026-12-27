@@ -441,6 +441,8 @@ pub struct Message {
     pub forward_origin: Option<MessageOrigin>,
     pub photo: Option<Vec<PhotoSize>>,
     pub document: Option<Document>,
+    pub voice: Option<Voice>,
+    pub audio: Option<Audio>,
 }
 
 impl Message {
@@ -491,6 +493,29 @@ pub struct PhotoSize {
 pub struct Document {
     pub file_id: String,
     pub file_name: Option<String>,
+    pub mime_type: Option<String>,
+    pub file_size: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Voice {
+    pub file_id: String,
+    #[serde(default)]
+    pub duration: u64,
+    #[allow(dead_code)]
+    pub mime_type: Option<String>,
+    pub file_size: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Audio {
+    pub file_id: String,
+    #[serde(default)]
+    pub duration: u64,
+    pub file_name: Option<String>,
+    pub title: Option<String>,
+    #[allow(dead_code)]
+    pub performer: Option<String>,
     pub mime_type: Option<String>,
     pub file_size: Option<usize>,
 }

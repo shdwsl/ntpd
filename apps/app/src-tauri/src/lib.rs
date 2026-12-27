@@ -2,6 +2,7 @@
 //! and file watching, and the UI hears about changes through the `graph-changed` event.
 
 mod appearance;
+mod audio;
 mod git;
 mod keymap;
 mod plugins;
@@ -459,8 +460,9 @@ fn local_file_path(raw: &str) -> Option<PathBuf> {
     p.is_absolute().then_some(p)
 }
 
-/// A pasted image into the graph's `assets/`: the bytes as the body, the extension in the
-/// `ext` header. Returns the path to link it by.
+/// A pasted/recorded file into the graph's `assets/`: the bytes as the body, the extension in
+/// the `ext` header, and optional `prefix` (`image` by default, `voice` for audio). Returns
+/// the path to link it by.
 #[tauri::command]
 async fn save_asset(state: State<'_, App>, request: tauri::ipc::Request<'_>) -> Res<String> {
     let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
@@ -471,20 +473,33 @@ async fn save_asset(state: State<'_, App>, request: tauri::ipc::Request<'_>) -> 
         .get("ext")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    state.with(|c| c.save_asset(ext, data))
+    let prefix = request
+        .headers()
+        .get("prefix")
+        .and_then(|v| v.to_str().ok())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| if ntpd_api::is_audio_ext(ext) { "voice" } else { "image" });
+    state.with(|c| c.save_asset_named(prefix, ext, data))
 }
 
-/// Copies a local image file (from drag-and-drop or a pasted file URI/path) into `assets/`.
+/// Copies a local image or audio file (from drag-and-drop, file picker, or a pasted file
+/// URI/path) into `assets/`.
 #[tauri::command]
 async fn save_asset_from_path(state: State<'_, App>, path: String) -> Res<String> {
-    let p = local_file_path(&path).ok_or_else(|| "invalid image path".to_owned())?;
-    let ext = image_ext(&p).ok_or_else(|| "unsupported image format".to_owned())?;
+    let p = local_file_path(&path).ok_or_else(|| "invalid file path".to_owned())?;
+    let (prefix, ext) = if let Some(ext) = image_ext(&p) {
+        ("image", ext)
+    } else if let Some(ext) = ntpd_api::audio_ext_from_path(&p) {
+        ("voice", ext)
+    } else {
+        return Err("unsupported media format".to_owned());
+    };
     let meta = std::fs::metadata(&p).map_err(|e| e.to_string())?;
     if !meta.is_file() {
         return Err("not a regular file".to_owned());
     }
     let data = std::fs::read(&p).map_err(|e| e.to_string())?;
-    state.with(|c| c.save_asset(ext, &data))
+    state.with(|c| c.save_asset_named(prefix, ext, &data))
 }
 
 /// Reads image files (`text/uri-list`) or raw image data directly from the system clipboard.
@@ -676,6 +691,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_ink::init())
         .manage(App::default())
+        .manage(audio::RecorderState::default())
         .setup(|app| {
             let handle = app.handle().clone();
             appearance::watch(move |a| {
@@ -750,6 +766,15 @@ pub fn run() {
             assets,
             unused_assets,
             delete_assets,
+            audio::voice_capabilities,
+            audio::voice_start,
+            audio::voice_pause,
+            audio::voice_stop,
+            audio::voice_cancel,
+            audio::transcribe_voice,
+            audio::voice_memos_list,
+            audio::voice_memos_import,
+            audio::voice_inbox_import,
             backlinks,
             schema,
             query,
@@ -773,7 +798,10 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app, event| match event {
             // Cmd+Q on macOS comes here without a CloseRequested.
-            tauri::RunEvent::Exit => save_all(app),
+            tauri::RunEvent::Exit => {
+                app.state::<audio::RecorderState>().stop_if_active();
+                save_all(app);
+            }
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Reopen { .. } => {
                 if let Some(window) = app.get_webview_window("main") {

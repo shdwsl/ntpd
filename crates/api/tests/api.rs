@@ -1400,3 +1400,125 @@ fn templates_list_and_insert_clean_checklists() {
     assert!(pasted.properties.iter().any(|(k, v)| k == "checklist" && v == "true"));
     assert_eq!(pasted.children.len(), 2);
 }
+
+#[test]
+fn voice_assets_config_and_transcription() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        ".ntpd/config.toml",
+        r#"
+[voice]
+tag = "meeting-voice"
+language = "ru"
+transcribe_cmd = ["printf", "Транскрипт для %s", "{stem}"]
+"#,
+    );
+    let (core, _) = Core::open(root).unwrap();
+
+    // Named voice asset saving + deduplication.
+    let path1 = core.save_asset_named("voice", "m4a", b"fake-audio-1").unwrap();
+    assert!(path1.starts_with("assets/voice-"));
+    assert!(path1.ends_with(".m4a"));
+    let path2 = core.save_asset_named("voice", "m4a", b"fake-audio-1").unwrap();
+    assert_eq!(path1, path2);
+
+    // Audio reference extraction ignores images and keeps audio files.
+    let refs = ntpd_api::collect_audio_asset_refs(&format!(
+        "See ![](assets/image-1.png) and ![]({path1}) and [rec](assets/call%201.ogg)"
+    ));
+    assert_eq!(refs, vec![path1.clone(), "assets/call 1.ogg".to_owned()]);
+
+    // Voice config + custom CLI transcription.
+    let cfg = core.voice_config();
+    assert_eq!(cfg.tag, "meeting-voice");
+    assert_eq!(cfg.language.as_deref(), Some("ru"));
+    let res = core.transcribe_asset(&path1, None).unwrap();
+    assert!(res.text.starts_with("Транскрипт для voice-"));
+    assert_eq!(ntpd_api::format_duration(75), "01:15");
+    assert_eq!(ntpd_api::format_duration(3665), "1:01:05");
+}
+
+#[test]
+fn iphone_voice_memos_scan_import_and_dedup() {
+    let dir = tempfile::tempdir().unwrap();
+    let graph_dir = dir.path().join("graph");
+    let memos_dir = dir.path().join("Recordings");
+    std::fs::create_dir_all(&graph_dir).unwrap();
+    std::fs::create_dir_all(&memos_dir).unwrap();
+
+    // Create two .m4a files and one soft-deleted file.
+    std::fs::write(memos_dir.join("20261226 141500-AAA.m4a"), b"m4a-data-1").unwrap();
+    std::fs::write(memos_dir.join("20261227 093000-BBB.m4a"), b"m4a-data-2").unwrap();
+    std::fs::write(memos_dir.join("20261225 100000-DEL.m4a"), b"m4a-deleted").unwrap();
+
+    // Seed a CloudRecordings.db using sqlite3 if available.
+    let db = memos_dir.join("CloudRecordings.db");
+    let sqlite_ok = std::process::Command::new(if Path::new("/usr/bin/sqlite3").is_file() {
+        "/usr/bin/sqlite3"
+    } else {
+        "sqlite3"
+    })
+    .arg(&db)
+    .arg(
+        "CREATE TABLE ZCLOUDRECORDING (\
+            ZUNIQUEID TEXT, ZCUSTOMLABEL TEXT, ZPATH TEXT, ZDATE REAL, ZDURATION REAL, ZEVICTIONDATE REAL\
+        );\
+        INSERT INTO ZCLOUDRECORDING VALUES ('uuid-1', 'Планёрка по дизайну', '20261226 141500-AAA.m4a', 819987300.0, 312.4, NULL);\
+        INSERT INTO ZCLOUDRECORDING VALUES ('uuid-del', 'Удалённая запись', '20261225 100000-DEL.m4a', 819880000.0, 45.0, 819900000.0);",
+    )
+    .status()
+    .is_ok_and(|s| s.success());
+
+    let (mut core, _) = Core::open(&graph_dir).unwrap();
+    let scan = core.scan_voice_memos(Some(&memos_dir));
+    assert!(!scan.permission_denied);
+    assert!(scan.items.len() >= 2);
+
+    // Find the DB-backed memo (if sqlite3 was present) or filename-parsed memo.
+    let target = if sqlite_ok {
+        assert!(!scan.items.iter().any(|i| i.file_path.contains("DEL")));
+        assert_eq!(scan.items.len(), 2);
+        let item = scan.items.iter().find(|i| i.id == "uuid-1").unwrap();
+        assert_eq!(item.title, "Планёрка по дизайну");
+        assert_eq!(item.duration_secs, Some(312));
+        assert!(!item.imported);
+        item.clone()
+    } else {
+        scan.items[0].clone()
+    };
+
+    // Import into the recording's journal date.
+    let imported = core.import_voice_memo(&target, None, false).unwrap();
+    assert!(!imported.skipped_duplicate);
+    assert_eq!(imported.page, target.date);
+    let asset = imported.asset_path.unwrap();
+    assert!(asset.starts_with("assets/voice-"));
+    assert!(graph_dir.join(&asset).is_file());
+
+    // Re-scanning marks it as imported; re-importing skips duplicate.
+    let scan2 = core.scan_voice_memos(Some(&memos_dir));
+    assert!(scan2.items.iter().find(|i| i.id == target.id).unwrap().imported);
+    let dup = core.import_voice_memo(&target, None, false).unwrap();
+    assert!(dup.skipped_duplicate);
+
+    // Verify block metadata in the journal.
+    let page = core.page(&target.date).unwrap();
+    let block = &page.blocks[0];
+    assert!(block.content.contains(&format!("{} #voice", target.title)));
+    assert!(!block.content.starts_with("TODO "));
+    assert!(block.content.contains(&format!("![]({asset})")));
+    assert!(
+        block
+            .properties
+            .iter()
+            .any(|(k, v)| k == "source" && v == "iphone-voice-memos")
+    );
+    assert!(
+        block
+            .properties
+            .iter()
+            .any(|(k, v)| k == "voicememo_id" && v == &target.id)
+    );
+}

@@ -298,3 +298,25 @@ fn ticket_is_builtin_subtype_of_task() {
     assert_eq!(s.objects(&g, "Ticket", false).len(), 1);
     assert_eq!(s.objects(&g, "Task", false).len(), 1);
 }
+
+#[test]
+fn voice_is_builtin_type_with_hidden_props_not_task() {
+    let (_d, g) = graph(&[(
+        "journals/2026-12-27.md",
+        "- Team sync #voice\n  duration:: 05:12\n  source:: mic+system\n  participants:: Alice, Bob\n  recorded:: [[2026-12-27]] 19:00\n  voicememo_id:: vm-1\n  ![](assets/voice-1.m4a)\n",
+    )]);
+    let s = Schema::build(&g);
+    assert!(s.warnings.is_empty(), "{:?}", s.warnings);
+    assert!(!s.is_a("voice", "Task"));
+
+    let voice = s.get("voice").unwrap();
+    for key in ["duration", "source", "participants", "recorded", "voicememo_id", "audio"] {
+        let prop = voice.properties.iter().find(|p| p.key == key).expect(key);
+        assert_eq!(prop.show, ntpd_schema::Show::Hidden, "{key} should be hidden by default");
+    }
+    assert_eq!(s.block_types("Team sync #voice", &[]), ["voice"]);
+    assert_eq!(s.objects(&g, "voice", false).len(), 1);
+    assert_eq!(s.objects(&g, "Task", false).len(), 0);
+    // Explicitly adding a marker makes it a Task too, without losing `#voice`.
+    assert_eq!(s.block_types("TODO Team sync #voice", &[]), ["voice", "Task"]);
+}

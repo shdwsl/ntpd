@@ -779,11 +779,14 @@ impl IntakeApp {
             .unwrap_or(if att.is_photo { "jpg" } else { "bin" })
             .to_owned();
         let is_image = att.is_photo || is_image_ext(&ext);
+        let is_audio = ntpd_api::is_audio_ext(&ext);
 
         Ok(Attachment {
             ext,
             data,
             is_image,
+            is_audio,
+            duration_secs: None,
             label: (!is_image).then(|| att.name.clone()),
         })
     }

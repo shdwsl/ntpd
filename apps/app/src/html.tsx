@@ -8,7 +8,7 @@ import { tr } from "./i18n";
 import { splitMarker } from "./markdown";
 import { copyText } from "./Menu";
 import { openImageViewer, openMermaidViewer } from "./MermaidViewer";
-import { navigate, openInSidebar, openPage, setError, setNotice } from "./state";
+import { exec, navigate, openInSidebar, openPage, rowKey, setError, setNotice } from "./state";
 import { dark } from "./theme";
 
 const COPY_SVG =
@@ -156,6 +156,55 @@ function drawDiagrams(el: HTMLElement, dark: boolean) {
 export function clickLink(e: MouseEvent): boolean {
   const t = e.target instanceof Element ? e.target : (e.target as Node | null)?.parentElement;
   if (!t) return false;
+  const audioBtn = t.closest<HTMLButtonElement>("button.audio-btn[data-audio-action='transcribe']");
+  if (audioBtn) {
+    e.preventDefault();
+    e.stopPropagation();
+    const asset = audioBtn.closest<HTMLElement>(".audio-embed[data-asset]")?.dataset.asset;
+    if (asset && !audioBtn.disabled) {
+      const row = audioBtn.closest<HTMLElement>("[data-block]");
+      const blockKey = row ? rowKey(row) : null;
+      const pageName = row?.dataset.page ?? null;
+      audioBtn.disabled = true;
+      const prev = audioBtn.textContent;
+      audioBtn.textContent = tr("Transcribing…", "Транскрипция…");
+      void api
+        .transcribeVoice(asset)
+        .then(async (res) => {
+          const paragraphs = res.text
+            .split(/\n{2,}/)
+            .map((p) => p.trim())
+            .filter(Boolean);
+          const outline =
+            `- ${tr("Transcript", "Транскрипт")}\n` +
+            (paragraphs.length
+              ? paragraphs
+                  .map((p) => {
+                    const [first, ...rest] = p.split("\n");
+                    return [`  - ${first}`, ...rest.map((l) => `    ${l}`)].join("\n");
+                  })
+                  .join("\n")
+              : `  - ${res.text.trim()}`);
+          if (blockKey && blockKey > 0 && pageName) {
+            await exec({ cmd: "add_text", page: pageName, under: blockKey, text: outline });
+            setNotice(tr(`Transcribed (${res.backend})`, `Транскрипт добавлен (${res.backend})`), 3000);
+          } else {
+            await copyText(res.text);
+            setNotice(tr(`Transcript copied to clipboard (${res.backend})`, `Транскрипт скопирован в буфер (${res.backend})`), 3500);
+          }
+        })
+        .catch((err) => setError(String(err)))
+        .finally(() => {
+          audioBtn.disabled = false;
+          audioBtn.textContent = prev;
+        });
+    }
+    return true;
+  }
+  if (t.closest(".audio-embed, audio")) {
+    e.stopPropagation();
+    return true;
+  }
   const mermaidBtn = t.closest<HTMLButtonElement>("button.mermaid-zoom");
   if (mermaidBtn) {
     e.preventDefault();

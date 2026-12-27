@@ -16,6 +16,8 @@ mod tasks;
 mod templates;
 pub mod typedef;
 mod views;
+pub mod voice;
+pub mod voicememos;
 mod watch;
 
 pub use board::{BoardHit, BoardSummary, BoardView, OnBoard};
@@ -29,6 +31,13 @@ pub use templates::TemplateInfo;
 pub use views::{
     BlockView, ChangeView, FileReport, Focus, ItemView, Outcome, PageSummary, PageView,
     QueryResult, QueryView, RefGroup, SearchResult, TransformPreview, UiCard, UiView,
+};
+pub use voice::{
+    AUDIO_EXTS, TranscribeResult, VoiceConfig, audio_ext_from_path, collect_audio_asset_refs,
+    detect_transcribe_backend, format_duration, is_audio_asset_path, is_audio_ext,
+};
+pub use voicememos::{
+    ImportedVoiceMemo, VoiceMemoItem, VoiceMemosScan, default_voice_memos_dirs,
 };
 pub use watch::{Watcher, watch};
 
@@ -1158,7 +1167,24 @@ impl Core {
     /// given if it is a plain extension. Deduplicates identical bytes against existing files
     /// in `assets/` via SHA-256. Returns its path from the graph root: `assets/image-....png`.
     pub fn save_asset(&self, ext: &str, data: &[u8]) -> Result<String> {
+        self.save_asset_named("image", ext, data)
+    }
+
+    /// Saves a file into the graph's `assets/` as `<prefix>-YYYYMMDD-HHMMSS.<ext>` (e.g.
+    /// `voice-20261227-190512.m4a`), deduplicating identical bytes against existing files in
+    /// `assets/` via SHA-256.
+    pub fn save_asset_named(&self, prefix: &str, ext: &str, data: &[u8]) -> Result<String> {
         use sha2::Digest;
+        let prefix = if !prefix.is_empty()
+            && prefix.len() <= 16
+            && prefix
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            prefix.to_ascii_lowercase()
+        } else {
+            "asset".to_owned()
+        };
         let ext = if !ext.is_empty()
             && ext.len() <= 8
             && ext.bytes().all(|b| b.is_ascii_alphanumeric())
@@ -1198,7 +1224,7 @@ impl Core {
             }
         }
 
-        let stem = format!("image-{}", jiff::Zoned::now().strftime("%Y%m%d-%H%M%S"));
+        let stem = format!("{prefix}-{}", jiff::Zoned::now().strftime("%Y%m%d-%H%M%S"));
         for n in 1.. {
             let name = match n {
                 1 => format!("{stem}.{ext}"),

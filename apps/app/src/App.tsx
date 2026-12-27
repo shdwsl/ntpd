@@ -19,12 +19,14 @@ import { asking, loadPlugins, setAsking } from "./plugins";
 import { PluginsDialog } from "./PluginsDialog";
 import { isMac, narrow, shortcut } from "./platform";
 import { isIOS } from "./viewport";
-import { IconBack, IconBoard, IconCalendar, IconFolder, IconGit, IconHand, IconHelp, IconPages, IconSearch, IconSidebar, IconSidebarRight, IconSync } from "./icons";
+import { IconBack, IconBoard, IconCalendar, IconFolder, IconGit, IconHand, IconHelp, IconMic, IconPages, IconSearch, IconSidebar, IconSidebarRight, IconSync } from "./icons";
 import { AllPages, BlockScreen, Journals, PageScreen, RightSidebar } from "./Page";
 import { GuideScreen } from "./Guide";
 import { BoardList, BoardScreen, dropAssetsOnBoard } from "./Board";
-import { extractClipboardImages, extractImageFiles, isPlainImageLabel, saveImageBlobs, saveImagePaths } from "./media";
+import { extractClipboardImages, extractDroppedMediaPaths, extractMediaFiles, formatDuration, isAudioPath, isPlainImageLabel, saveImageBlobs, saveImagePaths, saveMediaBlobs, saveMediaPaths } from "./media";
 import { Search } from "./Search";
+import { importAudioDialog, openVoiceRecorder, saveVoiceNoteToGraph, voiceElapsed, voiceRecording, VoiceRecorder } from "./VoiceRecorder";
+import { openVoiceMemos, voiceMemosOpen, VoiceMemosDialog } from "./VoiceMemosDialog";
 import {
   back,
   contentOf,
@@ -85,13 +87,19 @@ export default function App() {
   const [graphDialog, setGraphDialog] = createSignal<GraphDialogMode | null>(null);
   const [fileDragging, setFileDragging] = createSignal(false);
 
-  /** Inserts saved `assets/...` image paths at `(clientX, clientY)` (board, dropped block, editing block, selection, or current page). */
+  /** Inserts saved `assets/...` image or audio paths at `(clientX, clientY)` (board, dropped block, editing block, selection, or current page). */
   const insertAssets = async (assetPaths: string[], clientX?: number, clientY?: number) => {
     if (!assetPaths.length || !graph()) return;
     if (route().kind === "board" && clientX !== undefined && clientY !== undefined) {
       if (await dropAssetsOnBoard(assetPaths, clientX, clientY)) return;
     }
-    const md = assetPaths.map((p) => `![](${p})`).join(" ");
+    const audioPaths = assetPaths.filter(isAudioPath);
+    const imagePaths = assetPaths.filter((p) => !isAudioPath(p));
+    for (const p of audioPaths) {
+      await saveVoiceNoteToGraph({ assetPath: p, source: "import" });
+    }
+    if (!imagePaths.length) return;
+    const md = imagePaths.map((p) => `![](${p})`).join(" ");
     const row =
       clientX !== undefined && clientY !== undefined
         ? document.elementFromPoint(clientX, clientY)?.closest<HTMLElement>("[data-block]")
@@ -168,6 +176,21 @@ export default function App() {
       if (info?.warnings.length) setError(`${tr("Warnings while loading", "Предупреждения при загрузке")}:\n${info.warnings.join("\n")}`);
       navigate({ kind: "journals" });
       refresh();
+      if (info && isIOS) {
+        void api.voiceInboxImport().then((imported) => {
+          if (imported.length) {
+            refresh();
+            void loadGitStatus();
+            setNotice(
+              tr(
+                `Imported ${imported.length} recording(s) from Voice Memos`,
+                `Импортировано записей из Диктофона: ${imported.length}`,
+              ),
+              3500,
+            );
+          }
+        }).catch(() => {});
+      }
     } catch (e) {
       setError(String(e));
     } finally {
@@ -221,12 +244,12 @@ export default function App() {
           const dpr = window.devicePixelRatio || 1;
           const x = p.position.x / dpr;
           const y = p.position.y / dpr;
-          void saveImagePaths(p.paths).then(
+          void saveMediaPaths(p.paths).then(
             (saved) => {
               if (saved.length) void insertAssets(saved, x, y);
-              else if (p.paths.length) setNotice(tr("Only images are supported (PNG, JPG, GIF, WebP, SVG)", "Поддерживаются только изображения (PNG, JPG, GIF, WebP, SVG)"), 2500);
+              else if (p.paths.length) setNotice(tr("Only images and audio files are supported", "Поддерживаются изображения и аудиофайлы"), 2500);
             },
-            (err) => setError(tr(`Failed to insert image: ${err}`, `Не удалось вставить изображение: ${err}`)),
+            (err) => setError(tr(`Failed to insert file: ${err}`, `Не удалось вставить файл: ${err}`)),
           );
         }
       });
@@ -257,21 +280,21 @@ export default function App() {
       e.preventDefault();
       dragDepth = 0;
       setFileDragging(false);
-      const files = extractImageFiles(e.dataTransfer);
+      const files = extractMediaFiles(e.dataTransfer);
       if (files.length) {
-        void saveImageBlobs(files).then(
+        void saveMediaBlobs(files).then(
           (saved) => void insertAssets(saved, e.clientX, e.clientY),
-          (err) => setError(tr(`Failed to insert image: ${err}`, `Не удалось вставить изображение: ${err}`)),
+          (err) => setError(tr(`Failed to insert file: ${err}`, `Не удалось вставить файл: ${err}`)),
         );
         return;
       }
-      const paths = extractClipboardImages(e.dataTransfer).paths;
+      const paths = extractDroppedMediaPaths(e.dataTransfer);
       if (paths.length) {
-        void saveImagePaths(paths).then(
+        void saveMediaPaths(paths).then(
           (saved) => {
             if (saved.length) void insertAssets(saved, e.clientX, e.clientY);
           },
-          (err) => setError(tr(`Failed to insert image: ${err}`, `Не удалось вставить изображение: ${err}`)),
+          (err) => setError(tr(`Failed to insert file: ${err}`, `Не удалось вставить файл: ${err}`)),
         );
       }
     };
@@ -375,6 +398,9 @@ export default function App() {
           { id: "nav.forward", title: () => tr("Forward", "Вперёд"), run: forward },
           { id: "keymap.reload", title: () => tr("Reload keymap", "Перечитать раскладку клавиш"), run: () => void loadKeymap() },
           { id: "graph.save", title: () => tr("Save (and sync if automatic)", "Сохранить (и синхронизировать, если она автоматическая)"), enabled: () => !!graph(), run: () => void saveNow() },
+          { id: "voice.record", title: () => tr("Record voice note", "Записать голосовую заметку"), enabled: () => !!graph(), run: openVoiceRecorder },
+          { id: "voice.import", title: () => tr("Import audio file…", "Импортировать аудиофайл…"), enabled: () => !!graph(), run: () => void importAudioDialog() },
+          { id: "voice.import_ios", title: () => tr("Import from iPhone Voice Memos…", "Импорт из Диктофона iPhone…"), enabled: () => !!graph(), run: openVoiceMemos },
           {
             id: "assets.prune",
             title: () => tr("Prune unused files in assets/", "Очистить неиспользуемые файлы в assets/"),
@@ -414,7 +440,7 @@ export default function App() {
     requestAnimationFrame(() => requestAnimationFrame(() => c.run()));
   };
   const onKey = (e: KeyboardEvent) => {
-    if (e.isComposing || e.defaultPrevented || searching() || palette() || menuOpen() || mermaidViewerOpen()) return;
+    if (e.isComposing || e.defaultPrevented || searching() || palette() || menuOpen() || mermaidViewerOpen() || voiceMemosOpen()) return;
     // In a text field, only global chords with a modifier: letters are typing.
     if ((e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) {
       if (/^(mod|ctrl|alt)\+/.test(chordOf(e) ?? "") && dispatch(e, ["global"])) e.preventDefault();
@@ -458,9 +484,11 @@ export default function App() {
     <Gestures />
     <ContextMenu />
     <MermaidViewer />
+    <VoiceRecorder />
+    <VoiceMemosDialog />
     <Show when={fileDragging()}>
       <div class="file-drop-overlay" aria-hidden="true">
-        <div class="file-drop-badge">{tr("Drop to insert image", "Отпустите, чтобы вставить изображение")}</div>
+        <div class="file-drop-badge">{tr("Drop to insert image or audio", "Отпустите, чтобы вставить изображение или аудио")}</div>
       </div>
     </Show>
     <Show when={graphDialog()}>{(m) => <GraphDialog mode={m()} onOpen={(p) => void openGraph(p)} onClose={() => setGraphDialog(null)} />}</Show>
@@ -565,6 +593,17 @@ export default function App() {
               </button>
               <button class="icon-button" title={`${tr("Search", "Поиск")} (${shortcut("K")})`} onClick={() => setSearching(true)}>
                 <IconSearch />
+              </button>
+              <button
+                class="icon-button voice-header-btn"
+                classList={{ "mic-recording": voiceRecording() }}
+                title={voiceRecording() ? tr("Recording voice note…", "Идёт запись голосовой заметки…") : tr("Record voice note", "Записать голосовую заметку")}
+                onClick={openVoiceRecorder}
+              >
+                <IconMic />
+                <Show when={voiceRecording()}>
+                  <span class="voice-header-time">{formatDuration(voiceElapsed())}</span>
+                </Show>
               </button>
               <span class="spacer" />
               <Show when={syncState() !== "off"}>

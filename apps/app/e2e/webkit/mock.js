@@ -104,6 +104,43 @@
         pg.blocks.push({ key, id: null, content: c.content, properties: [], children: [], types: [] });
         return out({ focus: { block: key, offset: c.content.length }, changed: [c.page] });
       }
+      case "add_text": {
+        const pg = (pages[c.page] ??= { name: c.page, kind: "journal", exists: true, types: [], properties: [], blocks: [] });
+        const lines = String(c.text ?? "").split("\n");
+        const firstLine = (lines[0] ?? "").replace(/^\s*-\s*/, "");
+        const props = [];
+        const bodyLines = [firstLine];
+        const children = [];
+        for (const raw of lines.slice(1)) {
+          const trimmed = raw.trim();
+          if (!trimmed) continue;
+          const propM = /^([a-zA-Z_][\w-]*)::\s*(.*)$/.exec(trimmed);
+          if (propM && !trimmed.startsWith("- ")) {
+            props.push([propM[1], propM[2]]);
+          } else if (raw.startsWith("  - ")) {
+            children.push({ key: 100 + ++n, id: null, content: raw.slice(4), properties: [], children: [], types: [] });
+          } else {
+            bodyLines.push(trimmed);
+          }
+        }
+        const newBlock = { key: 100 + ++n, id: null, content: bodyLines.join("\n"), properties: props, children, types: [] };
+        if (c.under) {
+          const findBlock = (arr) => {
+            for (const b of arr) {
+              if (b.key === c.under) return b;
+              const hit = findBlock(b.children);
+              if (hit) return hit;
+            }
+            return null;
+          };
+          const parent = findBlock(pg.blocks);
+          if (parent) parent.children.push(newBlock);
+          else pg.blocks.push(newBlock);
+        } else {
+          pg.blocks.push(newBlock);
+        }
+        return out({ focus: { block: newBlock.key, offset: 0 }, changed: [c.page] });
+      }
       case "set_content":
         for (const pg of Object.values(pages)) for (const bl of pg.blocks) if (bl.key === c.block) bl.content = c.content;
         return out({ changed: Object.keys(pages) });
@@ -203,6 +240,32 @@
       ),
     undo: () => (log.push("undo"), restore(past, future)),
     redo: () => (log.push("redo"), restore(future, past)),
+    voice_capabilities: () => window.__mockVoiceCaps ?? { native_mic: true, native_system: true, transcribe_backend: "local:mlx_whisper", tag: "voice" },
+    voice_start: (a) => (log.push({ cmd: "voice_start", ...a }), null),
+    voice_pause: (a) => (log.push({ cmd: "voice_pause", ...a }), null),
+    voice_cancel: () => (log.push({ cmd: "voice_cancel" }), null),
+    voice_stop: () => {
+      log.push({ cmd: "voice_stop" });
+      return { path: "assets/voice-20261227-190000.m4a", duration_secs: 75, bytes: 300000, source: "mic+system" };
+    },
+    transcribe_voice: (a) => {
+      log.push({ cmd: "transcribe_voice", ...a });
+      return { text: "Алиса: Обсуждаем релиз.\n\nБорис: Готово к пятнице.", backend: "local:mlx_whisper" };
+    },
+    voice_memos_list: () => ({
+      directory: "/Users/me/Library/Group Containers/group.com.apple.VoiceMemos.shared/Recordings",
+      permission_denied: false,
+      message: null,
+      items: [
+        { id: "vm-1", title: "Встреча с командой", date: "2026-10-31", time: "14:20", timestamp: 1793456400, duration_secs: 312, bytes: 1450000, file_path: "/tmp/vm1.m4a", imported: false },
+        { id: "vm-2", title: "Старая запись", date: "2026-10-30", time: "10:00", timestamp: 1793354400, duration_secs: 60, bytes: 300000, file_path: "/tmp/vm2.m4a", imported: true },
+      ],
+    }),
+    voice_memos_import: ({ items, targetPage }) => {
+      log.push({ cmd: "voice_memos_import", count: items.length, targetPage });
+      return items.map((i) => ({ id: i.id, title: i.title, page: targetPage ?? i.date, asset_path: "assets/voice-imported.m4a", original_bytes: i.bytes, saved_bytes: 200000, skipped_duplicate: false }));
+    },
+    voice_inbox_import: () => [],
     "plugin:event|listen": () => 1,
     // The iPad Pencil layer (plugins/ink), when a test asks for it.
     ...(window.__mockNativeInk

@@ -842,7 +842,7 @@ impl App {
                 .tg
                 .send_message(
                     chat_id,
-                    "Пока поддерживаются текстовые сообщения, пересланные сообщения, фото и документы.",
+                    "Пока поддерживаются текстовые сообщения, пересланные сообщения, голосовые, аудио, фото и документы.",
                     Some(msg.message_id),
                     false,
                 )
@@ -953,7 +953,98 @@ impl App {
                 ext,
                 data,
                 is_image: true,
+                is_audio: false,
+                duration_secs: None,
                 label: None,
+            }));
+        }
+
+        if let Some(voice) = msg.voice.as_ref() {
+            if let Some(sz) = voice.file_size
+                && sz > max_bytes
+            {
+                return Err(format!("файл больше лимита ({max_bytes} байт)"));
+            }
+            let file = self
+                .tg
+                .get_file(&voice.file_id)
+                .await
+                .map_err(|e| e.to_string())?;
+            if let Some(sz) = file.file_size
+                && sz > max_bytes
+            {
+                return Err(format!("файл больше лимита ({max_bytes} байт)"));
+            }
+            let path = file.file_path.ok_or("Telegram не вернул путь к файлу")?;
+            let ext = ext_from_path(&path)
+                .map(|e| if e == "oga" { "ogg" } else { e })
+                .unwrap_or("ogg")
+                .to_owned();
+            let data = self
+                .tg
+                .download_file(&path, max_bytes)
+                .await
+                .map_err(|e| e.to_string())?;
+            return Ok(Some(Attachment {
+                ext,
+                data,
+                is_image: false,
+                is_audio: true,
+                duration_secs: (voice.duration > 0).then_some(voice.duration),
+                label: None,
+            }));
+        }
+
+        if let Some(audio) = msg.audio.as_ref() {
+            if let Some(sz) = audio.file_size
+                && sz > max_bytes
+            {
+                return Err(format!("файл больше лимита ({max_bytes} байт)"));
+            }
+            let file = self
+                .tg
+                .get_file(&audio.file_id)
+                .await
+                .map_err(|e| e.to_string())?;
+            if let Some(sz) = file.file_size
+                && sz > max_bytes
+            {
+                return Err(format!("файл больше лимита ({max_bytes} байт)"));
+            }
+            let path = file.file_path.ok_or("Telegram не вернул путь к файлу")?;
+            let ext = audio
+                .file_name
+                .as_deref()
+                .and_then(ext_from_path)
+                .or_else(|| ext_from_path(&path))
+                .or_else(|| {
+                    audio.mime_type.as_deref().and_then(|m| match m {
+                        "audio/mpeg" => Some("mp3"),
+                        "audio/mp4" | "audio/x-m4a" => Some("m4a"),
+                        "audio/ogg" => Some("ogg"),
+                        "audio/wav" | "audio/x-wav" => Some("wav"),
+                        "audio/flac" => Some("flac"),
+                        _ => None,
+                    })
+                })
+                .unwrap_or("mp3")
+                .to_owned();
+            let data = self
+                .tg
+                .download_file(&path, max_bytes)
+                .await
+                .map_err(|e| e.to_string())?;
+            let label = audio
+                .title
+                .clone()
+                .or_else(|| audio.file_name.clone());
+            return Ok(Some(Attachment {
+                ext,
+                data,
+                is_image: false,
+                is_audio: true,
+                duration_secs: (audio.duration > 0).then_some(audio.duration),
+                label,
             }));
         }
 
@@ -985,6 +1076,11 @@ impl App {
                 .mime_type
                 .as_deref()
                 .is_some_and(|m| m.starts_with("image/"));
+            let is_audio = doc
+                .mime_type
+                .as_deref()
+                .is_some_and(|m| m.starts_with("audio/"))
+                || ntpd_api::is_audio_ext(&ext);
             let data = self
                 .tg
                 .download_file(&path, max_bytes)
@@ -994,6 +1090,8 @@ impl App {
                 ext,
                 data,
                 is_image,
+                is_audio,
+                duration_secs: None,
                 label: doc.file_name.clone(),
             }));
         }
