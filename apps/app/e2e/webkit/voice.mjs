@@ -7,8 +7,9 @@ import path from "node:path";
 import { chromium } from "playwright";
 
 const mock = fs.readFileSync(path.join(import.meta.dirname, "mock.js"), "utf8");
-const browser = await chromium.launch();
+const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
 const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+await page.addInitScript(() => { window.isTauri = true; });
 await page.addInitScript(mock);
 await page.goto("http://localhost:1420/");
 await page.waitForSelector(".voice-header-btn");
@@ -48,12 +49,19 @@ assert.ok(audioSrc?.includes("assets/voice-20261227-190000.m4a"), `unexpected au
 await page.click(".audio-embed audio");
 assert.equal(await page.locator("textarea.editing").count(), 0);
 
-// 6. Click inline Transcribe button -> appends transcript child block.
-await page.click(".audio-btn[data-audio-action='transcribe']");
-await page.waitForFunction(() =>
-  window.__cmds.some((c) => c.cmd === "transcribe_voice") &&
-  window.__cmds.some((c) => c.cmd === "add_text" && String(c.text).includes("Транскрипт"))
-);
+// 6. Even when folded, the recording gets a transcript next to its existing markers.
+const voiceRow = page.locator(".row[data-block]").filter({ has: page.locator(".audio-embed") });
+const voiceKey = Number(await voiceRow.getAttribute("data-block"));
+await voiceRow.locator(".fold").click();
+await voiceRow.locator(".audio-btn[data-audio-action='transcribe']").click();
+const children = page.locator(`.block[data-key="${voiceKey}"] > .children > .block`);
+await children.nth(1).waitFor();
+assert.match(await children.first().innerText(), /Решили выпустить v2/);
+assert.match(await children.nth(1).innerText(), /Транскрипт[\s\S]*Алиса: Обсуждаем релиз\.[\s\S]*Борис: Готово к пятнице\./);
+const inserts = await page.evaluate(() => window.__cmds.filter((c) => c.cmd === "add_text"));
+assert.equal(inserts.length, 2);
+assert.equal(inserts[1].under, voiceKey);
+assert.equal(inserts[1].page, inserts[0].page);
 
 // 7. Open iPhone Voice Memos dialog, select new recordings, and import.
 await page.click(".voice-header-btn");

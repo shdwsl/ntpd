@@ -8,7 +8,7 @@ import { tr } from "./i18n";
 import { splitMarker } from "./markdown";
 import { copyText } from "./Menu";
 import { openImageViewer, openMermaidViewer } from "./MermaidViewer";
-import { exec, navigate, openInSidebar, openPage, rowKey, setError, setNotice } from "./state";
+import { exec, graphRoot, navigate, openInSidebar, openPage, setCollapsedFor, setError, setNotice } from "./state";
 import { dark } from "./theme";
 
 const COPY_SVG =
@@ -162,16 +162,28 @@ export function clickLink(e: MouseEvent): boolean {
     e.stopPropagation();
     const asset = audioBtn.closest<HTMLElement>(".audio-embed[data-asset]")?.dataset.asset;
     if (asset && !audioBtn.disabled) {
-      const row = audioBtn.closest<HTMLElement>("[data-block]");
-      const blockKey = row ? rowKey(row) : null;
-      const pageName = row?.dataset.page ?? null;
+      // Capture the owner before STT starts: the view can change while the request runs.
+      const owner = audioBtn.closest<HTMLElement>("[data-key][data-block-page]");
+      const blockKey = Number(owner?.dataset.key);
+      const pageName = owner?.dataset.blockPage;
+      if (!pageName || !Number.isSafeInteger(blockKey) || blockKey <= 0) {
+        setNotice(
+          audioBtn.closest(".board-el")
+            ? tr("Save the card as a journal block first", "Сначала сохраните карточку блоком в журнал")
+            : tr("Open the original audio block to transcribe it", "Для расшифровки откройте исходный блок с аудио"),
+        );
+        return true;
+      }
+      const root = graphRoot();
       audioBtn.disabled = true;
       const prev = audioBtn.textContent;
       audioBtn.textContent = tr("Transcribing…", "Транскрипция…");
       void api
         .transcribeVoice(asset)
         .then(async (res) => {
+          if (graphRoot() !== root) return;
           const paragraphs = res.text
+            .replace(/\r\n?/g, "\n")
             .split(/\n{2,}/)
             .map((p) => p.trim())
             .filter(Boolean);
@@ -185,12 +197,9 @@ export function clickLink(e: MouseEvent): boolean {
                   })
                   .join("\n")
               : `  - ${res.text.trim()}`);
-          if (blockKey && blockKey > 0 && pageName) {
-            await exec({ cmd: "add_text", page: pageName, under: blockKey, text: outline });
+          if (await exec({ cmd: "add_text", page: pageName, under: blockKey, text: outline })) {
+            setCollapsedFor(blockKey, false);
             setNotice(tr(`Transcribed (${res.backend})`, `Транскрипт добавлен (${res.backend})`), 3000);
-          } else {
-            await copyText(res.text);
-            setNotice(tr(`Transcript copied to clipboard (${res.backend})`, `Транскрипт скопирован в буфер (${res.backend})`), 3500);
           }
         })
         .catch((err) => setError(String(err)))

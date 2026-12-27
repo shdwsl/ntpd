@@ -85,7 +85,7 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
     return m ? { group: Number(m[1]), side: m[2] } : null;
   };
   return (
-    <div class="block" data-key={key()} data-children={hasChildren()}>
+    <div class="block" data-key={key()} data-block-page={props.page} data-children={hasChildren()}>
       <div
         class="row"
         classList={{

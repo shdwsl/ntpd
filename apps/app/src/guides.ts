@@ -1282,8 +1282,8 @@ return objects("voice")
 - Если начать запись находясь на доске, появляется галочка **«Сохранить карточкой на текущую доску»**
   (также работает drag-and-drop аудио прямо на холст). Создаётся локальная Markdown-карточка со
   встроенным плеером.
-- Кнопка **«Транскрипт»** на странице вставляет расшифровку дочерними блоками, а на карточке доски
-  копирует готовый текст в буфер обмена.
+- Кнопка **«Транскрипт»** добавляет дочерний блок с расшифровкой под записью и раскрывает её.
+  Если запись находится на отдельной карточке доски, сначала сохраните её **блоком в журнал**.
 - Инструмент \`voice_notes\` в MCP ищет записи в страницах и журналах. Если хочется, чтобы
   аудио-карточка с доски попала в граф и в \`voice_notes\`, используйте у карточки кнопку
   **«Сохранить в граф»** (на доске останется живая ссылка). Для резюмирования разговора на доске
@@ -1537,8 +1537,8 @@ return objects("voice")
 
 - Starting a recording on a board enables **"Save as card on current board"** (dragging audio files
   onto a board also creates a playable card).
-- Clicking **Transcribe** on a page inserts the transcript as child blocks; on a board card, it
-  copies the transcript to the clipboard.
+- **Transcribe** adds a child block below the recording and expands the voice note.
+  For a standalone board card, save it **as journal block** first.
 - MCP's \`voice_notes\` scans pages and journals. Use **"Save to graph"** on a board card if you want
   it tracked in pages and \`voice_notes\`, or record into a journal and let AI summarize onto a board
   with \`create_board\` / \`add_board_elements\`.

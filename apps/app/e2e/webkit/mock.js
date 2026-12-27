@@ -139,7 +139,7 @@
         } else {
           pg.blocks.push(newBlock);
         }
-        return out({ focus: { block: newBlock.key, offset: 0 }, changed: [c.page] });
+        return out({ changed: [c.page] }); // add_text, unlike append, does not focus the editor.
       }
       case "set_content":
         for (const pg of Object.values(pages)) for (const bl of pg.blocks) if (bl.key === c.block) bl.content = c.content;
@@ -159,7 +159,8 @@
     pages: () => [],
     schema: () => ({ types: {}, properties: {}, task, warnings: [] }),
     journal_name: () => "2026-10-31",
-    page: ({ name }) => pages[name] ?? { name, kind: "page", exists: false, blocks: [], types: [], properties: [] },
+    // Like Tauri IPC, return a snapshot so edits don't mutate Solid's previous view in place.
+    page: ({ name }) => structuredClone(pages[name] ?? { name, kind: "page", exists: false, blocks: [], types: [], properties: [] }),
     backlinks: () => [],
     recent_graphs: () => [],
     keymap: () => window.__keymap ?? { layers: [], errors: [] },

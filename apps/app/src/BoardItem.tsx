@@ -4,13 +4,18 @@ import { createEffect, createMemo, createSignal, For, Match, onCleanup, onMount,
 import { Portal } from "solid-js/web";
 import type { BlockView, BoardElement, BoardView } from "./api";
 import { colorVar, n } from "./Board";
-import { Html } from "./html";
+import { clickLink, Html } from "./html";
 import { tr } from "./i18n";
 import { Collection } from "./Query";
 import { render } from "./markdown";
 import { shortcut } from "./platform";
 import { completeLink, type LinkSuggestion } from "./linkComplete";
 import { exec, setError } from "./state";
+
+// Board pointer capture handles links, but deliberately skips native audio controls.
+function audioClick(e: MouseEvent) {
+  if (e.target instanceof Element && e.target.closest(".audio-btn")) clickLink(e);
+}
 
 /** Kinds whose `text` is edited on the board. */
 export const isTextual = (e: BoardElement) => ["card", "sticky", "text", "shape", "frame", "query"].includes(e.type);
@@ -57,7 +62,7 @@ export function BoardItem(props: {
         <Match when={e().type === "card" || e().type === "sticky" || e().type === "text"}>
           <Show when={e().text} fallback={<span class="board-empty">{e().type === "text" ? tr("Text", "Текст") : ""}</span>}>
             <div class="board-md-wrap">
-              <Html class="board-md" html={html()} onClick={() => {}} />
+              <Html class="board-md" html={html()} onClick={audioClick} />
             </div>
           </Show>
         </Match>
@@ -288,12 +293,12 @@ function Ref(props: { el: BoardElement; view: BoardView | undefined }) {
       <div class="board-ref-body">
         <Show when={props.el.page}>
           <Show when={page()?.exists} fallback={<span class="board-empty">{tr("Page doesn't exist yet — first block will create it", "Страницы ещё нет — первый блок создаст её")}</span>}>
-            <Blocks blocks={page()!.blocks} depth={0} />
+            <Blocks blocks={page()!.blocks} page={page()!.name} depth={0} />
           </Show>
         </Show>
         <Show when={props.el.block}>
           <Show when={block()} fallback={<span class="board-empty">{tr(`Block ((​${props.el.block})) not found`, `Блок ((​${props.el.block})) не найден`)}</span>}>
-            <Blocks blocks={[block()![1]]} depth={0} />
+            <Blocks blocks={[block()![1]]} page={block()![0]} depth={0} />
           </Show>
         </Show>
       </div>
@@ -301,15 +306,15 @@ function Ref(props: { el: BoardElement; view: BoardView | undefined }) {
   );
 }
 
-function Blocks(props: { blocks: BlockView[]; depth: number }) {
+function Blocks(props: { blocks: BlockView[]; page: string; depth: number }) {
   return (
     <ul class="board-blocks">
       <For each={props.blocks.slice(0, 40)}>
         {(b) => (
-          <li>
-            <Html class="board-md" html={render(b.content)} onClick={() => {}} />
+          <li data-key={b.key} data-block-page={props.page}>
+            <Html class="board-md" html={render(b.content)} onClick={audioClick} />
             <Show when={b.children.length && props.depth < 3}>
-              <Blocks blocks={b.children} depth={props.depth + 1} />
+              <Blocks blocks={b.children} page={props.page} depth={props.depth + 1} />
             </Show>
           </li>
         )}
