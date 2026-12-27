@@ -1423,7 +1423,7 @@ transcribe_cmd = [
 ### Вариант 3: облачный STT API (OpenAI / Groq / локальный сервер)
 
 **Никогда не пишите API-ключ в \`.ntpd/config.toml\`** (он коммитится в git и блокируется сканером
-секретов). В конфиге указывается только имя переменной окружения, а сам ключ передаётся через \`env\`:
+секретов). Ключ можно передать через \`env\` или сохранить в локальном файле, как в варианте 4:
 
 \`\`\`toml
 # ~/.config/ntpd/voice.toml
@@ -1434,6 +1434,25 @@ stt_api_key_env = "OPENAI_API_KEY"
 \`\`\`
 
 Для вызова HTTP API используется системный \`curl\` (предустановлен в macOS и Linux).
+
+### Вариант 4: OpenRouter
+
+Вместо настроек из варианта 3 можно вставить ссылку на страницу STT-модели.
+Ключ \`stt_api_key\` читается только из локального файла и только для указанного в нём \`stt_url\`.
+Он хранится открытым текстом: ограничьте доступ командой \`chmod 600 ~/.config/ntpd/voice.toml\`.
+Если оставить поле пустым, ntpd проверит переменную окружения \`OPENROUTER_API_KEY\`.
+
+\`\`\`toml
+# ~/.config/ntpd/voice.toml
+[voice]
+stt_url = "https://openrouter.ai/microsoft/mai-transcribe-2.5"
+stt_api_key = ""  # вставьте ключ между кавычками
+\`\`\`
+
+Также подойдут \`https://openrouter.ai/api/v1\` и \`https://openrouter.ai/api/v1/audio/transcriptions\`.
+Для них модель по умолчанию — \`openai/whisper-1\`. Явный \`stt_model\` (например, \`deepgram/nova-3\`)
+важнее модели из ссылки. Если задан \`transcribe_cmd\`, уберите его: локальная команда имеет приоритет.
+Лимит OpenRouter для загрузки через multipart — 25 МБ.
 
 ## Как прокинуть MCP и обрабатывать записи через ИИ
 
@@ -1648,7 +1667,7 @@ Supported placeholders in \`transcribe_cmd\`:
 ### Option 3: cloud OpenAI-compatible STT API (OpenAI / Groq / self-hosted)
 
 **Never store API keys in \`.ntpd/config.toml\`** (it is tracked in git and flagged by the secret
-scanner). Store only the environment variable name and pass the secret via \`env\`:
+scanner). Pass the key via \`env\` or use a local file as in option 4:
 
 \`\`\`toml
 # ~/.config/ntpd/voice.toml
@@ -1659,6 +1678,25 @@ stt_api_key_env = "OPENAI_API_KEY"
 \`\`\`
 
 HTTP requests use the system \`curl\` binary.
+
+### Option 4: OpenRouter
+
+Instead of the settings in option 3, paste an STT model page URL. The app reads \`stt_api_key\`
+only from the local file and only for the \`stt_url\` in that file. The key is stored in plain text:
+restrict access with \`chmod 600 ~/.config/ntpd/voice.toml\`. Leave the field empty to use the
+\`OPENROUTER_API_KEY\` environment variable instead.
+
+\`\`\`toml
+# ~/.config/ntpd/voice.toml
+[voice]
+stt_url = "https://openrouter.ai/microsoft/mai-transcribe-2.5"
+stt_api_key = ""  # paste the key between the quotes
+\`\`\`
+
+You can also use \`https://openrouter.ai/api/v1\` or \`https://openrouter.ai/api/v1/audio/transcriptions\`.
+Both default to \`openai/whisper-1\`. An explicit \`stt_model\` (e.g. \`deepgram/nova-3\`) overrides
+the model in the URL. Remove any \`transcribe_cmd\` as local commands take precedence.
+OpenRouter limits multipart uploads to 25 MB.
 
 ## Connecting MCP & processing with AI
 
