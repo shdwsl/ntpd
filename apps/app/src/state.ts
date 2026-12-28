@@ -143,7 +143,9 @@ export const cardViewPages = () => {
  *  not set, the built-in ones. Read with the schema, so a sync brings it too. */
 const [graphViews, setGraphViewsSignal] = createSignal<string[] | null>(null);
 export { graphViews };
+let lastGraphViewsJson = "";
 export async function setGraphViews(views: string[] | null) {
+  lastGraphViewsJson = JSON.stringify(views);
   setGraphViewsSignal(views);
   await api.setViewSwitcher(views).catch((e) => setError(String(e)));
 }
@@ -155,13 +157,22 @@ export const collectionViewPages = () => {
     .sort();
 };
 let schemaRequest = 0;
+let lastSchemaJson = "";
 async function loadSchema() {
   const req = ++schemaRequest;
   try {
     const [s, views] = await Promise.all([api.schema(), api.viewSwitcher().catch(() => null)]);
     if (req === schemaRequest) {
-      setSchema(s);
-      setGraphViewsSignal(views);
+      const sJson = JSON.stringify(s);
+      if (sJson !== lastSchemaJson) {
+        lastSchemaJson = sJson;
+        setSchema(s);
+      }
+      const vJson = JSON.stringify(views);
+      if (vJson !== lastGraphViewsJson) {
+        lastGraphViewsJson = vJson;
+        setGraphViewsSignal(views);
+      }
     }
   } catch {
     // No graph yet.

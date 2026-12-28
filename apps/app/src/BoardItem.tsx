@@ -307,17 +307,27 @@ function Ref(props: { el: BoardElement; view: BoardView | undefined }) {
 }
 
 function Blocks(props: { blocks: BlockView[]; page: string; depth: number }) {
+  const shown = createMemo(() => props.blocks.slice(0, 40));
+  const keys = createMemo(() => shown().map((b) => b.key));
+  const byKey = createMemo(() => new Map(shown().map((b) => [b.key, b])));
   return (
     <ul class="board-blocks">
-      <For each={props.blocks.slice(0, 40)}>
-        {(b) => (
-          <li data-key={b.key} data-block-page={props.page}>
-            <Html class="board-md" html={render(b.content)} onClick={audioClick} />
-            <Show when={b.children.length && props.depth < 3}>
-              <Blocks blocks={b.children} page={props.page} depth={props.depth + 1} />
-            </Show>
-          </li>
-        )}
+      <For each={keys()}>
+        {(k) => {
+          const b = () => byKey().get(k);
+          const html = createMemo(() => {
+            const blk = b();
+            return blk ? render(blk.content) : "";
+          });
+          return (
+            <li data-key={k} data-block-page={props.page}>
+              <Html class="board-md" html={html()} onClick={audioClick} />
+              <Show when={(b()?.children.length ?? 0) > 0 && props.depth < 3}>
+                <Blocks blocks={b()?.children ?? []} page={props.page} depth={props.depth + 1} />
+              </Show>
+            </li>
+          );
+        }}
       </For>
     </ul>
   );

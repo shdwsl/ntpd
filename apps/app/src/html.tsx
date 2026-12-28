@@ -1,7 +1,7 @@
 // Rendered Markdown in blocks and properties: block refs filled in, links followed safely,
 // code blocks get a copy button and inline code copies on click.
 
-import { createEffect } from "solid-js";
+import { createEffect, createMemo, on } from "solid-js";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type BlockView } from "./api";
 import { tr } from "./i18n";
@@ -32,12 +32,24 @@ const EXPAND_SVG =
 
 export function Html(props: { html: string; class: string; onClick: (e: MouseEvent) => void }) {
   let el!: HTMLDivElement;
-  createEffect(() => {
-    el.innerHTML = props.html;
-    fillBlockRefs(el);
-    enhanceCode(el);
-    if (el.querySelector(".mermaid")) drawDiagrams(el, dark());
-  });
+  const html = createMemo(() => props.html);
+  createEffect(
+    on(html, (h) => {
+      el.innerHTML = h;
+      fillBlockRefs(el);
+      enhanceCode(el);
+      if (el.querySelector(".mermaid")) drawDiagrams(el, dark());
+    }),
+  );
+  createEffect(
+    on(
+      dark,
+      (isDark) => {
+        if (el.querySelector(".mermaid")) drawDiagrams(el, isDark);
+      },
+      { defer: true },
+    ),
+  );
   return <div ref={el} class={props.class} onClick={props.onClick} />;
 }
 
@@ -141,6 +153,7 @@ function drawDiagrams(el: HTMLElement, dark: boolean) {
         btn.setAttribute("aria-label", tr("Expand diagram", "Увеличить диаграмму"));
         btn.innerHTML = EXPAND_SVG;
         div.append(btn);
+        div.classList.remove("failed");
         div.classList.add("drawn");
       },
       (e) => {

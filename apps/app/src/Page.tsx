@@ -1,6 +1,6 @@
 import { createEffect, createResource, createSignal, For, on, Show, useContext } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
-import { api, type BlockKey, type BlockView, type EditCmd, type PageView } from "./api";
+import { api, type BlockKey, type BlockView, type EditCmd, type PageView, type RefGroup } from "./api";
 import { Block } from "./Block";
 import { locale, tr } from "./i18n";
 import { PropsBox } from "./Props";
@@ -51,17 +51,20 @@ function order(blocks: BlockView[], out: BlockKey[] = []): BlockKey[] {
 function usePage(name: () => string) {
   const [store, setStore] = createStore<{ page: PageView | null }>({ page: null });
   let restored: string | null = null;
+  let req = 0;
   createEffect(
     on([name, version], async ([n]) => {
+      const id = ++req;
       try {
         const page = await api.page(n);
+        if (id !== req) return;
         if (restored !== n) {
           restoreCollapsed(n, order(page.blocks));
           restored = n;
         }
         setStore("page", reconcile(page, { key: "key" }));
       } catch (e) {
-        setError(String(e));
+        if (id === req) setError(String(e));
       }
     }),
   );
@@ -238,13 +241,31 @@ function ViewPageInfo(props: { name: string }) {
 }
 
 export function Backlinks(props: { name: string }) {
-  const [groups] = createResource(() => [props.name, version()] as const, ([name]) => api.backlinks(name));
-  const count = () => (groups() ?? []).reduce((n, g) => n + g.blocks.length, 0);
+  const [store, setStore] = createStore<{ groups: (RefGroup & { key: string })[] }>({ groups: [] });
+  let prevName: string | null = null;
+  let req = 0;
+  createEffect(
+    on([() => props.name, version], async ([name]) => {
+      const id = ++req;
+      if (prevName !== name) {
+        prevName = name;
+        setStore("groups", []);
+      }
+      try {
+        const next = await api.backlinks(name);
+        if (id !== req) return;
+        setStore("groups", reconcile(next.map((g) => ({ ...g, key: g.page })), { key: "key" }));
+      } catch (e) {
+        if (id === req) setError(String(e));
+      }
+    }),
+  );
+  const count = () => store.groups.reduce((n, g) => n + g.blocks.length, 0);
   return (
     <Show when={count() > 0}>
       <section class="backlinks">
         <h3>{tr("Linked references", "Ссылки на страницу")} · {count()}</h3>
-        <For each={groups()}>
+        <For each={store.groups}>
           {(g) => (
             <div class="ref-group">
               <a class="ref-page" onClick={() => openPage(g.page)}>

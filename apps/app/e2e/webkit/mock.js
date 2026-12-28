@@ -141,9 +141,16 @@
         }
         return out({ changed: [c.page] }); // add_text, unlike append, does not focus the editor.
       }
-      case "set_content":
-        for (const pg of Object.values(pages)) for (const bl of pg.blocks) if (bl.key === c.block) bl.content = c.content;
+      case "set_content": {
+        const visit = (arr) => {
+          for (const bl of arr) {
+            if (bl.key === c.block) bl.content = c.content;
+            if (bl.children?.length) visit(bl.children);
+          }
+        };
+        for (const pg of Object.values(pages)) visit(pg.blocks);
         return out({ changed: Object.keys(pages) });
+      }
       case "remove_elements": {
         const gone = new Set(c.ids);
         b.elements = b.elements.filter((e) => !gone.has(e.id) && !gone.has(e.from) && !gone.has(e.to));

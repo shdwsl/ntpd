@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, useContext } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, useContext } from "solid-js";
 import { api, type BlockKey, type BlockView } from "./api";
 import { dragging, drop, startDrag, takeSuppressedClick } from "./dnd";
 import { codeNewlineIndent, fenceForEnter, fenceForIndent, hasCodeFence, highlightBlockCode, indentLines } from "./highlight";
@@ -376,7 +376,7 @@ function Rendered(props: { block: BlockView; readonly?: boolean; inChecklist?: b
   const checked = () => isCheckItem() && isCheckedText(props.block.content);
   const displayText = () => (isCheckItem() ? (stripCheckedPrefix(props.block.content) ?? props.block.content) : parts()[1]);
   const progress = () => subtaskProgress(props.block, !!props.inChecklist);
-  const renderedHtml = () => render(displayText(), props.block.types, progress());
+  const renderedHtml = createMemo(() => render(displayText(), props.block.types, progress()));
   const isSpecial = () =>
     isQuery(props.block.content) ||
     isTransform(props.block.content) ||
