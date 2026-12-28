@@ -113,8 +113,8 @@ enum Cmd {
     Import {
         #[arg(value_enum)]
         from: Source,
-        /// Logseq: graph folder or db.sqlite; VoiceMemos: optional Recordings folder (defaults to macOS iCloud Voice Memos)
-        path: Option<PathBuf>,
+        /// Logseq: the graph folder (~/logseq/graphs/<name>) or its db.sqlite
+        path: PathBuf,
     },
     /// Interactive shell over the graph
     Repl,
@@ -131,8 +131,6 @@ enum Cmd {
 enum Source {
     /// Logseq DB graph
     Logseq,
-    /// Apple Voice Memos (iPhone / macOS iCloud Recordings)
-    VoiceMemos,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -169,22 +167,11 @@ fn run(cli: Cli) -> Res<ExitCode> {
             from: Source::Logseq,
             path,
         } => {
-            let path = path.ok_or("path to Logseq graph folder or db.sqlite is required")?;
             let dir = match cli.graph {
                 Some(d) => d,
                 None => find_graph(None)?,
             };
             return import_logseq(&path, &dir, json).map(|_| ExitCode::SUCCESS);
-        }
-        Cmd::Import {
-            from: Source::VoiceMemos,
-            path,
-        } => {
-            let dir = match cli.graph {
-                Some(d) => d,
-                None => find_graph(None)?,
-            };
-            return import_voice_memos(path.as_deref(), &dir, json).map(|_| ExitCode::SUCCESS);
         }
         Cmd::Mcp => {
             mcp::serve(cli.graph);
@@ -603,49 +590,6 @@ fn import_logseq(path: &Path, dir: &Path, json: bool) -> Res {
         }
         for w in &r.warnings {
             eprintln!("warning: {w}");
-        }
-    }
-    Ok(())
-}
-
-fn import_voice_memos(from: Option<&Path>, dir: &Path, json: bool) -> Res {
-    let (mut core, _) = Core::open(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let scan = core.scan_voice_memos(from);
-    if let Some(msg) = &scan.message
-        && scan.items.is_empty()
-    {
-        return Err(msg.clone());
-    }
-    let mut imported = Vec::new();
-    let mut skipped = 0usize;
-    for item in &scan.items {
-        if item.imported {
-            skipped += 1;
-            continue;
-        }
-        let res = core
-            .import_voice_memo(item, None, true)
-            .map_err(|e| format!("failed to import {:?}: {e}", item.title))?;
-        if res.skipped_duplicate {
-            skipped += 1;
-        } else {
-            imported.push(res);
-        }
-    }
-    if json {
-        print_json(&serde_json::json!({
-            "directory": scan.directory,
-            "imported": imported,
-            "skipped": skipped,
-        }));
-    } else {
-        eprintln!(
-            "imported {} voice memos ({skipped} already imported) into {}",
-            imported.len(),
-            dir.display()
-        );
-        for r in &imported {
-            eprintln!("  {} -> {} ({})", r.title, r.page, r.asset_path.as_deref().unwrap_or(""));
         }
     }
     Ok(())

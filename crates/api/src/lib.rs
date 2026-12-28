@@ -17,7 +17,6 @@ mod templates;
 pub mod typedef;
 mod views;
 pub mod voice;
-pub mod voicememos;
 mod watch;
 
 pub use board::{BoardHit, BoardSummary, BoardView, OnBoard};
@@ -35,9 +34,6 @@ pub use views::{
 pub use voice::{
     AUDIO_EXTS, TranscribeResult, VoiceConfig, audio_ext_from_path, collect_audio_asset_refs,
     detect_transcribe_backend, format_duration, is_audio_asset_path, is_audio_ext,
-};
-pub use voicememos::{
-    ImportedVoiceMemo, VoiceMemoItem, VoiceMemosScan, default_voice_memos_dirs,
 };
 pub use watch::{Watcher, watch};
 

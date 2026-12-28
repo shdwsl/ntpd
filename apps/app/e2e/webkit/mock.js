@@ -253,20 +253,6 @@
       log.push({ cmd: "transcribe_voice", ...a });
       return { text: "Алиса: Обсуждаем релиз.\n\nБорис: Готово к пятнице.", backend: "local:mlx_whisper" };
     },
-    voice_memos_list: () => ({
-      directory: "/Users/me/Library/Group Containers/group.com.apple.VoiceMemos.shared/Recordings",
-      permission_denied: false,
-      message: null,
-      items: [
-        { id: "vm-1", title: "Встреча с командой", date: "2026-10-31", time: "14:20", timestamp: 1793456400, duration_secs: 312, bytes: 1450000, file_path: "/tmp/vm1.m4a", imported: false },
-        { id: "vm-2", title: "Старая запись", date: "2026-10-30", time: "10:00", timestamp: 1793354400, duration_secs: 60, bytes: 300000, file_path: "/tmp/vm2.m4a", imported: true },
-      ],
-    }),
-    voice_memos_import: ({ items, targetPage }) => {
-      log.push({ cmd: "voice_memos_import", count: items.length, targetPage });
-      return items.map((i) => ({ id: i.id, title: i.title, page: targetPage ?? i.date, asset_path: "assets/voice-imported.m4a", original_bytes: i.bytes, saved_bytes: 200000, skipped_duplicate: false }));
-    },
-    voice_inbox_import: () => [],
     "plugin:event|listen": () => 1,
     // The iPad Pencil layer (plugins/ink), when a test asks for it.
     ...(window.__mockNativeInk

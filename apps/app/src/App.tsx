@@ -26,7 +26,6 @@ import { BoardList, BoardScreen, dropAssetsOnBoard } from "./Board";
 import { extractClipboardImages, extractDroppedMediaPaths, extractMediaFiles, formatDuration, isAudioPath, isPlainImageLabel, saveImageBlobs, saveImagePaths, saveMediaBlobs, saveMediaPaths } from "./media";
 import { Search } from "./Search";
 import { importAudioDialog, openVoiceRecorder, saveVoiceNoteToGraph, voiceElapsed, voiceRecording, VoiceRecorder } from "./VoiceRecorder";
-import { openVoiceMemos, voiceMemosOpen, VoiceMemosDialog } from "./VoiceMemosDialog";
 import {
   back,
   contentOf,
@@ -176,21 +175,6 @@ export default function App() {
       if (info?.warnings.length) setError(`${tr("Warnings while loading", "Предупреждения при загрузке")}:\n${info.warnings.join("\n")}`);
       navigate({ kind: "journals" });
       refresh();
-      if (info && isIOS) {
-        void api.voiceInboxImport().then((imported) => {
-          if (imported.length) {
-            refresh();
-            void loadGitStatus();
-            setNotice(
-              tr(
-                `Imported ${imported.length} recording(s) from Voice Memos`,
-                `Импортировано записей из Диктофона: ${imported.length}`,
-              ),
-              3500,
-            );
-          }
-        }).catch(() => {});
-      }
     } catch (e) {
       setError(String(e));
     } finally {
@@ -400,7 +384,6 @@ export default function App() {
           { id: "graph.save", title: () => tr("Save (and sync if automatic)", "Сохранить (и синхронизировать, если она автоматическая)"), enabled: () => !!graph(), run: () => void saveNow() },
           { id: "voice.record", title: () => tr("Record voice note", "Записать голосовую заметку"), enabled: () => !!graph(), run: openVoiceRecorder },
           { id: "voice.import", title: () => tr("Import audio file…", "Импортировать аудиофайл…"), enabled: () => !!graph(), run: () => void importAudioDialog() },
-          { id: "voice.import_ios", title: () => tr("Import from iPhone Voice Memos…", "Импорт из Диктофона iPhone…"), enabled: () => !!graph(), run: openVoiceMemos },
           {
             id: "assets.prune",
             title: () => tr("Prune unused files in assets/", "Очистить неиспользуемые файлы в assets/"),
@@ -440,7 +423,7 @@ export default function App() {
     requestAnimationFrame(() => requestAnimationFrame(() => c.run()));
   };
   const onKey = (e: KeyboardEvent) => {
-    if (e.isComposing || e.defaultPrevented || searching() || palette() || menuOpen() || mermaidViewerOpen() || voiceMemosOpen()) return;
+    if (e.isComposing || e.defaultPrevented || searching() || palette() || menuOpen() || mermaidViewerOpen()) return;
     // In a text field, only global chords with a modifier: letters are typing.
     if ((e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) {
       if (/^(mod|ctrl|alt)\+/.test(chordOf(e) ?? "") && dispatch(e, ["global"])) e.preventDefault();
@@ -485,7 +468,6 @@ export default function App() {
     <ContextMenu />
     <MermaidViewer />
     <VoiceRecorder />
-    <VoiceMemosDialog />
     <Show when={fileDragging()}>
       <div class="file-drop-overlay" aria-hidden="true">
         <div class="file-drop-badge">{tr("Drop to insert image or audio", "Отпустите, чтобы вставить изображение или аудио")}</div>

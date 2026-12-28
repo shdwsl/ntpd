@@ -25,8 +25,8 @@ export interface SlashCommand {
   property?: [string, string];
   /** Turn the block into a checklist container (and focus its first item if childless). */
   checklist?: boolean;
-  /** Opens the floating voice recorder, audio file importer, or iPhone Voice Memos dialog. */
-  voice?: "record" | "import" | "voicememos";
+  /** Opens the floating voice recorder or audio file importer. */
+  voice?: "record" | "import";
 }
 
 const insert = (text: string, at: number, s: string, caretOffset = s.length, selLen = 0): TextEdit => ({
@@ -121,7 +121,6 @@ export function commands(): SlashCommand[] {
     { label: tr("Image", "Картинка"), hint: "![](url)", keywords: tr("image picture картинка изображение", "image picture изображение"), apply: (t, a) => insert(t, a, "![](https://)", 4, 8) },
     { label: tr("Voice note", "Голосовая заметка"), hint: "#voice", keywords: tr("voice audio record mic meeting разговор запись микрофон аудио диктофон", "voice audio record mic meeting запись аудио диктофон"), apply: (t, a) => ({ text: t, caret: a }), voice: "record" },
     { label: tr("Import audio", "Импорт аудио"), hint: "assets/voice", keywords: tr("import audio voice file mp3 m4a ogg wav импорт аудио файл запись", "import audio voice file mp3 m4a ogg wav аудио файл"), apply: (t, a) => ({ text: t, caret: a }), voice: "import" },
-    { label: tr("iPhone Voice Memos", "Диктофон iPhone"), hint: "iCloud", keywords: tr("iphone ios apple voice memos диктофон айфон импорт icloud", "iphone ios apple voice memos диктофон айфон icloud"), apply: (t, a) => ({ text: t, caret: a }), voice: "voicememos" },
     {
       label: tr("Property", "Свойство"),
       hint: "::",

@@ -303,14 +303,14 @@ fn ticket_is_builtin_subtype_of_task() {
 fn voice_is_builtin_type_with_hidden_props_not_task() {
     let (_d, g) = graph(&[(
         "journals/2026-12-27.md",
-        "- Team sync #voice\n  duration:: 05:12\n  source:: mic+system\n  participants:: Alice, Bob\n  recorded:: [[2026-12-27]] 19:00\n  voicememo_id:: vm-1\n  ![](assets/voice-1.m4a)\n",
+        "- Team sync #voice\n  duration:: 05:12\n  source:: mic+system\n  participants:: Alice, Bob\n  recorded:: [[2026-12-27]] 19:00\n  ![](assets/voice-1.m4a)\n",
     )]);
     let s = Schema::build(&g);
     assert!(s.warnings.is_empty(), "{:?}", s.warnings);
     assert!(!s.is_a("voice", "Task"));
 
     let voice = s.get("voice").unwrap();
-    for key in ["duration", "source", "participants", "recorded", "voicememo_id", "audio"] {
+    for key in ["duration", "source", "participants", "recorded", "audio"] {
         let prop = voice.properties.iter().find(|p| p.key == key).expect(key);
         assert_eq!(prop.show, ntpd_schema::Show::Hidden, "{key} should be hidden by default");
     }

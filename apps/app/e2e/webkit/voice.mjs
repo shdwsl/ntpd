@@ -63,15 +63,5 @@ assert.equal(inserts.length, 2);
 assert.equal(inserts[1].under, voiceKey);
 assert.equal(inserts[1].page, inserts[0].page);
 
-// 7. Open iPhone Voice Memos dialog, select new recordings, and import.
-await page.click(".voice-header-btn");
-await page.waitForSelector(".voice-recorder");
-await page.click('.voice-recorder button:has-text("Диктофон iPhone")');
-await page.waitForSelector(".voice-memos-modal");
-assert.equal(await page.locator(".vm-row").count(), 2);
-await page.click('.vm-toolbar button:has-text("Новые")');
-await page.click('.vm-footer .voice-primary');
-await page.waitForFunction(() => window.__cmds.some((c) => c.cmd === "voice_memos_import" && c.count === 1));
-
 await browser.close();
 console.log("voice.mjs: ok");

@@ -303,7 +303,6 @@ fn builtin_voice_props(properties: &BTreeMap<String, PropSpec>) -> Vec<PropSpec>
         spec("source", PropType::Text),
         spec("participants", PropType::Text),
         spec("recorded", PropType::Text),
-        spec("voicememo_id", PropType::Text),
         spec("audio", PropType::Text),
     ]
 }

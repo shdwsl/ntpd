@@ -12,24 +12,5 @@
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>ntpd uses the microphone to record voice notes and group conversations into your graph.</string>
-	<!-- Allows "Voice Memos → Share → Open in ntpd" on iPhone/iPad (files land in Documents/Inbox). -->
-	<key>CFBundleDocumentTypes</key>
-	<array>
-		<dict>
-			<key>CFBundleTypeName</key>
-			<string>Audio Recording</string>
-			<key>LSHandlerRank</key>
-			<string>Alternate</string>
-			<key>LSItemContentTypes</key>
-			<array>
-				<string>public.mpeg-4-audio</string>
-				<string>com.apple.m4a-audio</string>
-				<string>public.audio</string>
-				<string>public.mp3</string>
-				<string>com.microsoft.waveform-audio</string>
-				<string>org.xiph.ogg-audio</string>
-			</array>
-		</dict>
-	</array>
 </dict>
 </plist>

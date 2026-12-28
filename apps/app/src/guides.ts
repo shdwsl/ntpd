@@ -1264,7 +1264,7 @@ const VOICE_RU = `
 \`\`\`
 
 - Встроенный тип \`voice\` **не является задачей** (не попадает в \`Task\` / \`tasks()\`), а служебные
-  свойства (\`duration\`, \`source\`, \`participants\`, \`recorded\`, \`voicememo_id\`, \`audio\`)
+  свойства (\`duration\`, \`source\`, \`participants\`, \`recorded\`, \`audio\`)
   **скрыты по умолчанию** под кнопкой «N скрытых свойств» (раскрываются кликом или при редактировании;
   поведение можно переопределить своей страницей типа \`voice\`).
 - Во время записи плавающую панель можно свернуть в компактную капсулу и параллельно листать
@@ -1324,31 +1324,6 @@ sudo apt install pipewire-pulse ffmpeg
   \`assets/voice-*.ogg\` с \`#voice\`, \`duration::\` и \`source:: telegram\`.
 - В приложении также работают перетаскивание аудиофайлов (drag-and-drop на страницу или доску),
   импорт файла (\`/Импорт аудио\`) и кнопка микрофона в шапке.
-
-## Импорт из «Диктофона» iPhone (Voice Memos)
-
-Открывается кнопкой **«Диктофон iPhone»** в панели записи, через палитру команд или \`/Диктофон iPhone\`.
-
-- **На macOS**: включите синхронизацию «Диктофона» в iCloud на iPhone и Mac — записи лежат в
-  \`~/Library/Group Containers/group.com.apple.VoiceMemos.shared/Recordings/\`. \`ntpd\` читает
-  названия, даты и длительности из \`CloudRecordings.db\` строго в режиме только чтения (пропуская
-  «Недавно удалённые»), кладёт каждую запись в журнал дня записи (\`YYYY-MM-DD\`) и защищает от
-  дубликатов по \`voicememo_id::\`.
-- **Если macOS блокирует папку Диктофона**: нажмите *«Выбрать папку Recordings…»* в окне импорта
-  (в диалоге выбора нажмите \`⌘⇧G\` и вставьте путь
-  \`~/Library/Group Containers/group.com.apple.VoiceMemos.shared/Recordings\`), либо выдайте \`ntpd\`
-  *Доступ к диску* в *Системные настройки → Конфиденциальность и безопасность*. Так же можно
-  указать любую папку, куда записи перенесены через AirDrop или «Файлы».
-- **Сжатие Lossless**: если на iPhone включена запись без потерь (ALAC), галочка сжатия автоматически
-  пережмёт большие файлы до ~32 кбит/с перед сохранением в \`assets/\`.
-- **На iPhone / iPad**: в приложении «Диктофон» нажмите \`⋯ → Поделиться → ntpd\`. Переданная
-  запись попадёт в \`Documents/Inbox/\` и автоматически импортируется при открытии \`ntpd\`.
-- **Из терминала (CLI)**:
-
-\`\`\`sh
-ntpd import voice-memos
-ntpd import voice-memos ~/Downloads/Recordings --json
-\`\`\`
 
 ## Настройка транскрибации (Whisper / STT API)
 
@@ -1491,7 +1466,7 @@ stt_api_key = ""  # вставьте ключ между кавычками
 
 ### Типичный сценарий с ИИ
 
-1. Запишите групповой разговор (или импортируйте его из Диктофона iPhone / Telegram), при желании
+1. Запишите групповой разговор (или импортируйте аудиофайл / запись из Telegram), при желании
    накидывая короткие таймкод-метки во время встречи.
 2. Попросите агента в MCP: *«Разбери открытые голосовые заметки: сделай резюме и задачи на отдельной
    странице и разложи ключевые темы со связями на новой доске»*.
@@ -1521,7 +1496,7 @@ agent can process them over MCP and summarize them into a note or directly onto 
 \`\`\`
 
 - The built-in \`voice\` type is **not a Task** (it stays out of \`tasks()\`), and its metadata
-  properties (\`duration\`, \`source\`, \`participants\`, \`recorded\`, \`voicememo_id\`, \`audio\`) are
+  properties (\`duration\`, \`source\`, \`participants\`, \`recorded\`, \`audio\`) are
   **hidden by default** behind the "N hidden properties" pill (click to reveal, or override via your
   own \`voice\` type page).
 - While recording, minimize the floating panel into a compact pill so you can browse notes, draw on
@@ -1574,30 +1549,6 @@ sudo apt install pipewire-pulse ffmpeg
 - Voice messages and audio files sent to \`ntpd-bot\` are saved to \`assets/voice-*.ogg\` as
   \`#voice\` blocks with \`duration::\` and \`source:: telegram\`.
 - Drag-and-drop onto pages or boards, \`/Import audio\`, and the header mic button all work out of the box.
-
-## Importing from iPhone Voice Memos
-
-Open via **Voice Memos** in the recorder panel, the command palette, or \`/iPhone Voice Memos\`.
-
-- **On macOS**: enable iCloud sync for Voice Memos on iPhone and Mac — recordings sync into
-  \`~/Library/Group Containers/group.com.apple.VoiceMemos.shared/Recordings/\`. \`ntpd\` reads titles,
-  dates, and durations strictly read-only from \`CloudRecordings.db\` (skipping Recently Deleted),
-  places each recording into its recording date's journal (\`YYYY-MM-DD\`), and deduplicates via
-  \`voicememo_id::\`.
-- **If macOS blocks container access**: click *Choose Recordings folder…* (press \`⌘⇧G\` in the file
-  dialog and paste \`~/Library/Group Containers/group.com.apple.VoiceMemos.shared/Recordings\`), or
-  grant \`ntpd\` *Full Disk Access* in *System Settings → Privacy & Security*. Any folder of AirDrop
-  or exported recordings works the same way.
-- **Lossless compression**: when enabled, large ALAC/high-bitrate recordings are re-encoded to
-  ~32 kbps speech audio before saving to \`assets/\`.
-- **On iPhone / iPad**: in Apple Voice Memos, tap \`⋯ → Share → ntpd\`. Shared files land in
-  \`Documents/Inbox/\` and are imported automatically when \`ntpd\` opens.
-- **From the CLI**:
-
-\`\`\`sh
-ntpd import voice-memos
-ntpd import voice-memos ~/Downloads/Recordings --json
-\`\`\`
 
 ## Configuring transcription (Whisper / STT API)
 
@@ -1733,7 +1684,7 @@ Add \`ntpd mcp\` to your AI client's MCP config (Claude Desktop, Cursor, Antigra
 
 ### Typical AI workflow
 
-1. Record a group conversation (or import it from iPhone Voice Memos / Telegram), adding quick
+1. Record a group conversation (or import an audio file / Telegram recording), adding quick
    timestamp markers during the discussion if helpful.
 2. Ask your MCP agent: *"Review open voice notes, summarize decisions and TODO action items on a
    new page, and lay out the key topics and connections on a board."*
@@ -1745,14 +1696,14 @@ const GUIDES_RU: Guide[] = [
   { id: "types", title: "Типы и свойства", summary: "Frontmatter, kind, страницы типов и свойств, наследование через extends, статусы", md: TYPES_RU },
   { id: "queries", title: "Запросы", summary: "Блоки ```query: источники, where, даты, сортировка, группы, трансформации", md: QUERIES_RU },
   { id: "views", title: "Представления", summary: "Карточки типов, переключатель видов, свои виды на Lua: элементы, обработчики, CSS", md: VIEWS_RU },
-  { id: "voice", title: "Голосовые заметки и MCP", summary: "Запись разговоров и системного звука, Диктофон iPhone, Whisper/STT и резюмирование через ИИ", md: VOICE_RU },
+  { id: "voice", title: "Голосовые заметки и MCP", summary: "Запись разговоров и системного звука, Whisper/STT и резюмирование через ИИ", md: VOICE_RU },
 ];
 
 const GUIDES_EN: Guide[] = [
   { id: "types", title: "Types & Properties", summary: "Frontmatter, kind, type and property pages, inheritance with extends, workflows", md: TYPES_EN },
   { id: "queries", title: "Queries", summary: "```query blocks: sources, where, dates, sorting, grouping, transforms", md: QUERIES_EN },
   { id: "views", title: "Views", summary: "Type cards, view switcher, custom Lua views: elements, handlers, CSS", md: VIEWS_EN },
-  { id: "voice", title: "Voice Notes & MCP", summary: "Recording calls & system audio, iPhone Voice Memos, Whisper/STT setup, and AI board summaries", md: VOICE_EN },
+  { id: "voice", title: "Voice Notes & MCP", summary: "Recording calls & system audio, Whisper/STT setup, and AI board summaries", md: VOICE_EN },
 ];
 
 export const GUIDES: Guide[] = GUIDES_RU;

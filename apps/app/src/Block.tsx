@@ -21,7 +21,6 @@ import { extractClipboardImages, isPlainImageLabel, saveImageBlobs, saveImagePat
 import { dispatch } from "./commands";
 import { findCommands, type SlashCommand } from "./slash";
 import { importAudioDialog, openVoiceRecorder } from "./VoiceRecorder";
-import { openVoiceMemos } from "./VoiceMemosDialog";
 import { clickLink, Html } from "./html";
 import { colorOf, emptyFields, hiddenCount, PROPERTY_LINE, PropsBox, withProperty } from "./Props";
 import { mod as modKey, shortcut } from "./platform";
@@ -761,9 +760,6 @@ function Editor(props: { block: BlockView }) {
       } else if (item.command!.voice === "import") {
         typed(key, r.text);
         void importAudioDialog();
-      } else if (item.command!.voice === "voicememos") {
-        typed(key, r.text);
-        openVoiceMemos();
       }
       return;
     }

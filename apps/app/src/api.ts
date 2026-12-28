@@ -436,35 +436,6 @@ export interface TranscribeResult {
   backend: string;
 }
 
-export interface VoiceMemoItem {
-  id: string;
-  title: string;
-  date: string;
-  time: string;
-  timestamp: number;
-  duration_secs: number | null;
-  bytes: number;
-  file_path: string;
-  imported: boolean;
-}
-
-export interface VoiceMemosScan {
-  directory: string | null;
-  items: VoiceMemoItem[];
-  permission_denied: boolean;
-  message: string | null;
-}
-
-export interface ImportedVoiceMemo {
-  id: string;
-  title: string;
-  page: string;
-  asset_path: string | null;
-  original_bytes: number;
-  saved_bytes: number;
-  skipped_duplicate: boolean;
-}
-
 export interface SyncConfig {
   mode: "auto" | "manual";
   interval: number;
@@ -551,14 +522,6 @@ export const api = {
   /** Transcribes an audio asset via the configured local CLI or STT API. */
   transcribeVoice: (assetPath: string, language?: string) =>
     invoke<TranscribeResult>("transcribe_voice", { assetPath, language: language ?? null }),
-  /** Scans iPhone / macOS iCloud Voice Memos recordings (or a custom folder). */
-  voiceMemosList: (dir?: string | null) =>
-    invoke<VoiceMemosScan>("voice_memos_list", { dir: dir ?? null }),
-  /** Imports selected iPhone Voice Memos into `assets/voice-*` and journal/page `#voice` blocks. */
-  voiceMemosImport: (items: VoiceMemoItem[], targetPage: string | null, compress: boolean) =>
-    invoke<ImportedVoiceMemo[]>("voice_memos_import", { items, targetPage, compress }),
-  /** On iOS, imports any audio files shared into `Documents/Inbox` from Apple Voice Memos. */
-  voiceInboxImport: () => invoke<ImportedVoiceMemo[]>("voice_inbox_import"),
   schema: () => invoke<Schema>("schema"),
   previewTransform: (block: BlockKey) => invoke<TransformPreview>("preview_transform", { block }),
   applyTransform: (block: BlockKey, token: string) => invoke<Outcome>("apply_transform", { block, token }),

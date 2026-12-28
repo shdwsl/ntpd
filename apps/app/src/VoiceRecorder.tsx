@@ -14,7 +14,6 @@ import { tr } from "./i18n";
 import { IconFlag, IconMic, IconUpload } from "./icons";
 import { AUDIO_EXTENSIONS, audioExt, formatDuration } from "./media";
 import { exec, loadGitStatus, route, setError, setNotice } from "./state";
-import { openVoiceMemos } from "./VoiceMemosDialog";
 
 export interface TimestampMarker {
   id: number;
@@ -748,14 +747,6 @@ export function VoiceRecorder() {
               >
                 <IconUpload />
                 <span>{tr("File…", "Файл…")}</span>
-              </button>
-              <button
-                type="button"
-                class="text-button voice-import-btn"
-                title={tr("Import from iPhone Voice Memos (iCloud sync / Share)", "Импортировать из Диктофона iPhone (iCloud / Поделиться)")}
-                onClick={() => openVoiceMemos()}
-              >
-                <span>{tr("Voice Memos", "Диктофон iPhone")}</span>
               </button>
               <span class="spacer" />
               <button type="button" class="voice-primary" onClick={() => void start()}>
