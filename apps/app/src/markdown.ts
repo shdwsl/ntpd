@@ -6,6 +6,7 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { Marked, type Tokens } from "marked";
 import type { BlockView, PropSpec } from "./api";
 import { tr } from "./i18n";
+import { highlightCode } from "./highlight";
 import { isAudioPath } from "./media";
 import { graphRoot, typeIcon, typesInText, workflowFor } from "./state";
 
@@ -126,7 +127,8 @@ const marked = new Marked({
     code({ text, lang }: Tokens.Code) {
       // Diagrams are drawn after rendering (html.tsx); the source shows until then or on error.
       if (lang?.trim() === "mermaid") return `<div class="mermaid" data-src="${esc(text)}"><pre><code>${esc(text)}</code></pre></div>`;
-      return false;
+      const cls = lang?.trim() ? ` class="language-${esc(lang.trim().split(/\s+/)[0])}"` : "";
+      return `<pre><code${cls}>${highlightCode(text, lang)}</code></pre>\n`;
     },
     image({ href, text }: Tokens.Image) {
       // Remote images over https, or files in the graph's `assets/` (paths from the graph root).

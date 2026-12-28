@@ -25,6 +25,15 @@
   --accent-softer: color-mix(in srgb, var(--accent) 7%, transparent);
   --font: Inter, "Inter var", system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif;
   --mono: "JetBrains Mono", "Fira Code", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --tok-kw: #7c3aed;
+  --tok-str: #0f766e;
+  --tok-num: #c2410c;
+  --tok-com: #737373;
+  --tok-lit: #0369a1;
+  --tok-fn: #1d4ed8;
+  --tok-prop: #9a3412;
+  --tok-tag: #be123c;
+  --tok-fence: #737373;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -47,6 +56,15 @@
     --link: color-mix(in oklab, var(--accent) 70%, white);
     --accent-soft: color-mix(in srgb, var(--accent) 22%, transparent);
     --accent-softer: color-mix(in srgb, var(--accent) 11%, transparent);
+    --tok-kw: #c084fc;
+    --tok-str: #5eead4;
+    --tok-num: #fdba74;
+    --tok-com: #858585;
+    --tok-lit: #7dd3fc;
+    --tok-fn: #60a5fa;
+    --tok-prop: #fbbf24;
+    --tok-tag: #fb7185;
+    --tok-fence: #858585;
     color-scheme: dark;
   }
 }
@@ -69,6 +87,15 @@
   --link: color-mix(in oklab, var(--accent) 70%, white);
   --accent-soft: color-mix(in srgb, var(--accent) 22%, transparent);
   --accent-softer: color-mix(in srgb, var(--accent) 11%, transparent);
+  --tok-kw: #c084fc;
+  --tok-str: #5eead4;
+  --tok-num: #fdba74;
+  --tok-com: #858585;
+  --tok-lit: #7dd3fc;
+  --tok-fn: #60a5fa;
+  --tok-prop: #fbbf24;
+  --tok-tag: #fb7185;
+  --tok-fence: #858585;
   color-scheme: dark;
 }
 
@@ -543,7 +570,17 @@ code.inline-code.copied {
   font: 0.85em var(--mono);
   background: none;
   padding: 0;
+  tab-size: 2;
 }
+.tok-kw { color: var(--tok-kw); }
+.tok-str { color: var(--tok-str); }
+.tok-num { color: var(--tok-num); }
+.tok-com { color: var(--tok-com); font-style: italic; }
+.tok-lit { color: var(--tok-lit); }
+.tok-fn { color: var(--tok-fn); }
+.tok-prop { color: var(--tok-prop); }
+.tok-tag { color: var(--tok-tag); }
+.tok-fence { color: var(--tok-fence); }
 .code-block {
   position: relative;
   margin: 4px 0;
@@ -1063,6 +1100,38 @@ table.schema td {
   font: inherit;
   color: inherit;
   line-height: inherit;
+}
+.editor.code-editor {
+  display: grid;
+  background: var(--bg-code);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.editor.code-editor .code-backdrop,
+.editor.code-editor textarea {
+  grid-area: 1 / 1;
+  font: 13px/1.55 var(--mono);
+  padding: 10px 14px;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: break-word;
+  tab-size: 2;
+}
+.editor.code-editor .code-backdrop {
+  pointer-events: none;
+  user-select: none;
+  color: var(--fg);
+  overflow: hidden;
+}
+.editor.code-editor textarea {
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: var(--fg);
+  background: transparent;
+}
+.editor.code-editor textarea::selection {
+  background: var(--accent-soft);
 }
 .popup {
   position: absolute;

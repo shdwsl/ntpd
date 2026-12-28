@@ -1,6 +1,7 @@
 import { createEffect, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, useContext } from "solid-js";
 import { api, type BlockKey, type BlockView } from "./api";
 import { dragging, drop, startDrag, takeSuppressedClick } from "./dnd";
+import { codeNewlineIndent, fenceForEnter, fenceForIndent, hasCodeFence, highlightBlockCode, indentLines } from "./highlight";
 import { lang, tr } from "./i18n";
 import {
   type Category,
@@ -884,6 +885,16 @@ function Editor(props: { block: BlockView }) {
       }
     }
 
+    // Inside a fenced code block: Tab / Shift+Tab indents code instead of the outliner block.
+    if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (fenceForIndent(ta.value, caret)) {
+        e.preventDefault();
+        const r = indentLines(ta.value, ta.selectionStart, ta.selectionEnd, e.shiftKey);
+        change(r.text, r.start, r.end);
+        return;
+      }
+    }
+
     // Indent, move, task, undo… are `editing` commands (keys in commands.ts).
     if (dispatch(e, ["editing"])) {
       e.preventDefault();
@@ -891,6 +902,13 @@ function Editor(props: { block: BlockView }) {
     }
     if (e.key === "Enter" && !e.shiftKey && !e.altKey && !mod) {
       e.preventDefault();
+      const fence = fenceForEnter(ta.value, caret);
+      if (fence) {
+        const indent = codeNewlineIndent(ta.value, caret, fence);
+        const ins = "\n" + indent;
+        change(ta.value.slice(0, caret) + ins + ta.value.slice(ta.selectionEnd), caret + ins.length);
+        return;
+      }
       // On an empty nested block it goes a level up instead, as in Logseq.
       if (!text() && ta.closest(".children")) void exec({ cmd: "outdent", block: key }, editing());
       else if (!lineToProperty(caret)) void exec({ cmd: "split", block: key, at: caret });
@@ -934,6 +952,8 @@ function Editor(props: { block: BlockView }) {
       return;
     }
     if (!t.trim().includes("\n")) return;
+    // Inside a code fence, paste multi-line code into the fence rather than splitting blocks.
+    if (fenceForEnter(ta.value, ta.selectionStart)) return;
     e.preventDefault();
     void exec({ cmd: "paste", block: key, at: ta.selectionStart, end: ta.selectionEnd, text: t });
   };
@@ -977,8 +997,14 @@ function Editor(props: { block: BlockView }) {
     });
   };
 
+  const isCode = () => hasCodeFence(text());
+  createEffect(on(isCode, () => queueMicrotask(resize), { defer: true }));
+
   return (
-    <div class="editor">
+    <div class="editor" classList={{ "code-editor": isCode() }}>
+      <Show when={isCode()}>
+        <pre class="code-backdrop" aria-hidden="true" innerHTML={highlightBlockCode(text()) + "\n"} />
+      </Show>
       <textarea
         ref={ta}
         value={text()}
