@@ -5,7 +5,7 @@ search, the command palette and the title's menu (each undone with Ctrl+Z).
 """
 import datetime, os, sys, tempfile, time, pathlib
 sys.path.insert(0, os.path.dirname(__file__))
-from wd import Session
+from wd import Session, outline
 
 G = pathlib.Path(tempfile.mkdtemp(prefix="ntpd-e2e-"))
 (G / "journals").mkdir(); (G / "pages").mkdir()
@@ -40,7 +40,7 @@ try:
     check("dd on the empty row writes nothing", not today.exists() and first_day_sel() == 1)
     s.keys("i"); s.wait(".journal:first-child textarea")
     s.keys("hello"); s.keys(ESC); time.sleep(1.6)
-    check("i on the empty row starts the day", today.exists() and today.read_text() == "- hello\n", today.exists() and today.read_text())
+    check("i on the empty row starts the day", today.exists() and outline(today) == "- hello\n", today.exists() and today.read_text())
 
     # Back and forward: the mouse's side buttons (DOM 3 and 4) and Alt+← / Alt+→.
     ALT, LEFT, RIGHT = "", "", ""

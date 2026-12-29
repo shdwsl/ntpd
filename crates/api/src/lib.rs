@@ -1937,7 +1937,17 @@ fn tree(g: &Graph, b: ntpd_syntax::Block) -> Tree {
         // Ids could clash with blocks elsewhere; references come later anyway.
         id: None,
         content: b.content,
-        properties: b.properties,
+        // Pasting a raw outline copies user properties, not the original block's dates.
+        properties: b
+            .properties
+            .into_iter()
+            .filter(|(key, _)| {
+                !matches!(
+                    key.as_str(),
+                    ntpd_syntax::CREATED_KEY | ntpd_syntax::UPDATED_KEY
+                )
+            })
+            .collect(),
         children: b.children.into_iter().map(|c| tree(g, c)).collect(),
     }
 }

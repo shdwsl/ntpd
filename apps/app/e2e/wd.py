@@ -11,6 +11,11 @@ import atexit, base64, json, os, shutil, subprocess, sys, tempfile, time, urllib
 PORT = 4445
 APP = os.path.join(os.path.dirname(__file__), "../../../target/debug/ntpd-app")
 
+def outline(path):
+    """User-authored outline for comparisons that don't depend on the wall clock."""
+    return "".join(line for line in path.read_text().splitlines(keepends=True)
+                   if not line.lstrip().startswith(("ntpd-created:: ", "ntpd-updated:: ")))
+
 def req(method, path, body=None):
     data = json.dumps(body).encode() if body is not None else None
     r = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", data=data, method=method,

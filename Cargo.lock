@@ -2814,6 +2814,7 @@ name = "ntpd-model"
 version = "0.27.3"
 dependencies = [
  "fastrand",
+ "jiff",
  "ntpd-board",
  "ntpd-syntax",
  "proptest",

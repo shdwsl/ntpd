@@ -4,7 +4,7 @@
 """
 import datetime, os, sys, tempfile, time, pathlib
 sys.path.insert(0, os.path.dirname(__file__))
-from wd import Session
+from wd import Session, outline
 
 G = pathlib.Path(tempfile.mkdtemp(prefix="ntpd-e2e-"))
 (G / "journals").mkdir(); (G / "pages").mkdir()
@@ -27,9 +27,9 @@ def check(name, cond, detail=""):
 
 def saved(path, needle, timeout=5, present=True):
     end = time.time() + timeout
-    while (needle in path.read_text()) != present and time.time() < end:
+    while (needle in outline(path)) != present and time.time() < end:
         time.sleep(0.2)
-    return (needle in path.read_text()) == present
+    return (needle in outline(path)) == present
 
 def button(scope, label):
     return [b for b in s.find(f"{scope} .view-button") if s.js("return arguments[0].innerText", E(b)).startswith(label)][0]

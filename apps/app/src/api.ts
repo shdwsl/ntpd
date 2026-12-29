@@ -8,6 +8,8 @@ export type PageKind = "page" | "journal";
 
 export interface BlockView {
   key: BlockKey;
+  created?: string | null;
+  updated?: string | null;
   id: string | null;
   content: string;
   properties: [string, string][];
@@ -345,6 +347,8 @@ export type EditCmd =
 
 export interface ItemView {
   kind: "page" | "block";
+  created?: string | null;
+  updated?: string | null;
   page: string;
   block: BlockKey | null;
   name: string;

@@ -118,6 +118,8 @@ const FIELDS: Entry[] = [
   ["types", "types", "типы"],
   ["kind", "page / block", "page / block"],
   ["content", "block text", "текст блока"],
+  ["created", "block creation time", "дата создания блока"],
+  ["updated", "last block edit", "дата изменения блока"],
   ["journal", "is journal page", "страница — журнал"],
   ["id", "block id (^id)", "id блока (^id)"],
 ];

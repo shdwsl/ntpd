@@ -13,6 +13,9 @@ import { colorOf, withProperty } from "./Props";
 import { cardFor, collectionViewPages, exec, graphViews, setGraphViews, navigate, openInSidebar, openPage, specsFor, version, visibleTypes, workflowFor } from "./state";
 import {
   applySettings,
+  CREATED,
+  UPDATED,
+  valuesOf,
   fieldLabel,
   fieldsOf,
   loadSettings,
@@ -457,6 +460,11 @@ function Table(props: { items: ItemView[]; all: ItemView[]; baseType?: string; s
                               )}
                             </For>
                           </span>
+                        </Match>
+                        <Match when={f === CREATED || f === UPDATED}>
+                          <Show when={valuesOf(i, f)[0]}>
+                            {(date) => <time datetime={date()} title={date()}>{date().slice(0, 16).replace("T", " ")} UTC</time>}
+                          </Show>
                         </Match>
                         <Match when={f === PAGE}>
                           <a class="ref" onClick={() => openPage(i.page)}>

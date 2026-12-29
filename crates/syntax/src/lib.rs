@@ -35,6 +35,10 @@ pub use parse::{Parsed, Warning, WarningKind, parse};
 pub use serde_yaml_ng::{Mapping, Value};
 pub use write::serialize;
 
+/// Reserved block properties on disk. The model keeps them separate from editable properties.
+pub const CREATED_KEY: &str = "ntpd-created";
+pub const UPDATED_KEY: &str = "ntpd-updated";
+
 use serde::{Deserialize, Serialize};
 use std::fmt;
 

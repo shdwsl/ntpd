@@ -102,7 +102,13 @@ fn merge_properties(
     }
     let mut out = Vec::new();
     for k in keys {
-        if let Some(v) = pick(&get(base, k), &get(ours, k), &get(theirs, k))? {
+        // Independent edits to a block must not conflict just because their clocks differ.
+        let value = if k == ntpd_syntax::UPDATED_KEY {
+            get(ours, k).max(get(theirs, k))
+        } else {
+            pick(&get(base, k), &get(ours, k), &get(theirs, k))?
+        };
+        if let Some(v) = value {
             out.push((k.to_owned(), v));
         }
     }
@@ -275,6 +281,19 @@ mod tests {
             (text.as_str(), n),
             ("- today\n- from laptop\n- from phone\n", 0)
         );
+    }
+
+    #[test]
+    fn concurrent_edits_keep_the_latest_block_timestamp() {
+        let (text, conflicts) = merged(
+            "- task\n",
+            "- renamed\n  ntpd-updated:: 2026-04-02T10:00:00.000000Z\n",
+            "- task\n  priority:: high\n  ntpd-updated:: 2026-04-02T11:00:00.000000Z\n",
+        );
+        assert_eq!(conflicts, 0);
+        assert!(text.contains("- renamed\n"));
+        assert!(text.contains("priority:: high"));
+        assert!(text.contains("ntpd-updated:: 2026-04-02T11:00:00.000000Z"));
     }
 
     #[test]

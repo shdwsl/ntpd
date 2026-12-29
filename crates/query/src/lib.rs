@@ -585,6 +585,9 @@ pub(crate) fn item(lua: &Lua, env: &Env, r: ItemRef) -> mlua::Result<Table> {
                 .page(b.page)
                 .map(|p| p.name.as_str())
                 .unwrap_or("");
+            // Explicit properties from older graphs still take precedence.
+            t.set("created", b.created.as_deref())?;
+            t.set("updated", b.updated.as_deref())?;
             for (k, v) in &b.properties {
                 t.set(k.as_str(), value(lua, v)?)?;
             }

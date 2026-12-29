@@ -7,7 +7,7 @@ print rules set per-sheet margins and lay out the whole page on white.
 """
 import datetime, os, sys, tempfile, time, pathlib
 sys.path.insert(0, os.path.dirname(__file__))
-from wd import Session
+from wd import Session, outline
 
 G = pathlib.Path(tempfile.mkdtemp(prefix="ntpd-e2e-"))
 (G / "journals").mkdir(); (G / "pages").mkdir()
@@ -37,7 +37,7 @@ try:
     s.wait("textarea")
     s.js(PASTE, MD)
     time.sleep(1.6)
-    check("pasted Markdown is an outline in the file", day.read_text() == WANT, day.read_text())
+    check("pasted Markdown is an outline in the file", outline(day) == WANT, day.read_text())
     s.keys("")
     time.sleep(0.3)
     check("headings and the table render", s.js("return !!document.querySelector('.journal h1') && !!document.querySelector('.journal table')"))

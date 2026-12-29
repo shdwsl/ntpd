@@ -121,6 +121,11 @@ Canonical serialization details (`crates/syntax`):
   on read, `id::` with a valid short id is also accepted (a UUID from Logseq remains a regular property);
 - text lines that would otherwise parse as structure are escaped with `\`: `\- …` (otherwise a child block),
   `\key:: …` immediately after properties, `\^abc123` at the end of the first line. Nothing is escaped inside a code fence;
+- `ntpd-created::` and `ntpd-updated::` are reserved block metadata (UTC ISO 8601, six fractional digits).
+  A missing update time defaults to creation time. The model separates these from editable properties;
+  Lua exposes them as `created` and `updated` unless an explicit property overrides that name.
+  Only new blocks get creation dates; actual text/property edits update the latter timestamp.
+  Imports, reload, undo and redo preserve dates, including unknown dates on older blocks.
 - block text is normalized: no trailing spaces or trailing blank lines, unclosed fences are closed;
 - text outside an outline (e.g., a heading before the first `- `) becomes a top-level block on read with a warning.
 

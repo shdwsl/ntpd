@@ -6,7 +6,7 @@ The app window shows up on screen while it runs. The graph is a fresh temp folde
 """
 import datetime, os, sys, tempfile, time, pathlib
 sys.path.insert(0, os.path.dirname(__file__))
-from wd import Session
+from wd import Session, outline
 
 G = pathlib.Path(tempfile.mkdtemp(prefix="ntpd-e2e-"))
 (G / "journals").mkdir(); (G / "pages").mkdir()
@@ -37,10 +37,10 @@ try:
     check("tab indents the edited block", depth)
     check("caret stays in block after tab", s.js("return document.activeElement.value") == "второй", s.js("return document.activeElement.value"))
     s.keys(ESC); time.sleep(1.6)
-    check("autosave writes the file", day.read_text() == "- Спайк чернил на iPad успешен, остаёмся на **Tauri**\n- первый\n  - второй\n", day.read_text())
+    check("autosave writes the file", outline(day) == "- Спайк чернил на iPad успешен, остаёмся на **Tauri**\n- первый\n  - второй\n", day.read_text())
     # 3. Undo outside editing (indent undone), then save.
     s.chord(CTRL, "z"); time.sleep(1.6)
-    check("ctrl+z undoes the last step", day.read_text().endswith("- первый\n- второй\n"), day.read_text())
+    check("ctrl+z undoes the last step", outline(day).endswith("- первый\n- второй\n"), day.read_text())
     # 4. Backspace at start joins with the previous block.
     rows = s.find(".journal:nth-child(2) .rendered")
     s.click(rows[-1]); s.wait("textarea"); s.js("const t=document.activeElement; t.setSelectionRange(0,0)")

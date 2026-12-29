@@ -371,7 +371,7 @@ impl Graph {
     /// A transaction that mirrors the files: undoable, but nothing to save.
     pub(crate) fn transact_external(&mut self, ops: Vec<Op>) -> crate::Result<()> {
         self.quiet = true;
-        let r = self.transact(ops);
+        let r = self.transact_import(ops);
         self.quiet = false;
         r
     }

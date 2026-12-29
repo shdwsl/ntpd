@@ -5,7 +5,7 @@ a block conflict resolved with «Оставить эту», secret warnings, syn
 """
 import datetime, os, subprocess, sys, tempfile, time, pathlib
 sys.path.insert(0, os.path.dirname(__file__))
-from wd import Session
+from wd import Session, outline
 
 T = pathlib.Path(tempfile.mkdtemp(prefix="ntpd-e2e-git-"))
 G, R, O = T / "laptop", T / "remote.git", T / "phone"
@@ -95,7 +95,7 @@ try:
     check("both versions marked", "с этого устройства" in bars and "с другого устройства" in bars, bars)
     check("conflict property hidden", "conflict" not in text(".props"), text(".props"))
     s.click(s.find(".conflict-bar button")[1])
-    check("their version kept", until(lambda: plan.read_text() == "- общий блок с телефона\n- второй\n"), plan.read_text())
+    check("their version kept", until(lambda: outline(plan) == "- общий блок с телефона\n- второй\n"), plan.read_text())
     s.js("document.querySelectorAll('.nav-item')[1].click()"); time.sleep(0.3); open_git()
     check("no conflicts left", until(lambda: not s.find(".nav-badge")))
 

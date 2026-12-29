@@ -4,6 +4,7 @@ use crate::board::BoardKey;
 use crate::{
     Block, BlockId, BlockKey, Error, Frontmatter, Graph, Page, PageKey, PageKind, Result, name_key,
 };
+use ntpd_syntax::{CREATED_KEY, UPDATED_KEY};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -32,6 +33,11 @@ pub enum Op {
     SetProperties {
         block: BlockKey,
         properties: Vec<(String, String)>,
+    },
+    /// Restores the previous timestamp when replaying an edit.
+    SetUpdated {
+        block: BlockKey,
+        updated: Option<String>,
     },
     SetBlockId {
         block: BlockKey,
@@ -124,6 +130,10 @@ impl Tree {
 
 impl Graph {
     pub(crate) fn apply(&mut self, op: Op) -> Result<Op> {
+        self.apply_at(op, None)
+    }
+
+    pub(crate) fn apply_at(&mut self, op: Op, created: Option<&str>) -> Result<Op> {
         match op {
             Op::CreateBoard { .. }
             | Op::DeleteBoard { .. }
@@ -136,7 +146,7 @@ impl Graph {
                 self.check_slot(at, None)?;
                 self.check_new_trees(std::slice::from_ref(&tree))?;
                 let key = tree.key;
-                self.insert_tree(at.page, at.parent, tree);
+                self.insert_tree(at.page, at.parent, tree, created);
                 self.siblings_mut(at.page, at.parent).insert(at.index, key);
                 self.touch(at.page);
                 Ok(Op::DeleteBlock { block: key })
@@ -186,6 +196,12 @@ impl Graph {
             }
 
             Op::SetProperties { block, properties } => {
+                if let Some((key, _)) = properties
+                    .iter()
+                    .find(|(key, _)| matches!(key.as_str(), CREATED_KEY | UPDATED_KEY))
+                {
+                    return Err(Error::BadPropertyKey(key.clone()));
+                }
                 let properties = clean_properties(properties)?;
                 let b = self.blocks.get_mut(&block).ok_or(Error::NoBlock(block))?;
                 let old = std::mem::replace(&mut b.properties, properties);
@@ -194,6 +210,17 @@ impl Graph {
                 Ok(Op::SetProperties {
                     block,
                     properties: old,
+                })
+            }
+
+            Op::SetUpdated { block, updated } => {
+                let b = self.blocks.get_mut(&block).ok_or(Error::NoBlock(block))?;
+                let old = std::mem::replace(&mut b.updated, updated);
+                let page = b.page;
+                self.touch(page);
+                Ok(Op::SetUpdated {
+                    block,
+                    updated: old,
                 })
             }
 
@@ -253,7 +280,7 @@ impl Graph {
                     },
                 );
                 for t in blocks {
-                    self.insert_tree(page, None, t);
+                    self.insert_tree(page, None, t, created);
                 }
                 self.touch(page);
                 Ok(Op::DeletePage { page })
@@ -362,10 +389,27 @@ impl Graph {
     }
 
     /// Adds the blocks of a checked tree (not the link from its parent).
-    fn insert_tree(&mut self, page: PageKey, parent: Option<BlockKey>, t: Tree) {
+    fn insert_tree(&mut self, page: PageKey, parent: Option<BlockKey>, t: Tree, now: Option<&str>) {
         let children = t.children.iter().map(|c| c.key).collect();
         if let Some(id) = &t.id {
             self.ids.insert(id.clone(), t.key);
+        }
+        let mut properties = clean_properties(t.properties).expect("checked");
+        let mut created = None;
+        let mut updated = None;
+        properties.retain(|(k, v)| {
+            match k.as_str() {
+                CREATED_KEY => created = Some(v.clone()),
+                UPDATED_KEY => updated = Some(v.clone()),
+                _ => return true,
+            }
+            false
+        });
+        // New blocks (including pasted subtrees) get fresh dates. Only file reads
+        // and history replay keep the timestamps from the snapshot.
+        if let Some(now) = now {
+            created = Some(now.to_owned());
+            updated = None;
         }
         self.blocks.insert(
             t.key,
@@ -374,12 +418,14 @@ impl Graph {
                 parent,
                 id: t.id,
                 content: ntpd_syntax::normalize_content(&t.content),
-                properties: clean_properties(t.properties).expect("checked"),
+                properties,
+                updated: updated.or_else(|| created.clone()),
+                created,
                 children,
             },
         );
         for c in t.children {
-            self.insert_tree(page, Some(t.key), c);
+            self.insert_tree(page, Some(t.key), c, now);
         }
     }
 

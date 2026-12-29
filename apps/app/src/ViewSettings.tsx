@@ -13,6 +13,8 @@ export const NAME = "\0name";
 export const STATUS = "\0status";
 export const TAGS = "\0tags";
 export const PAGE = "\0page";
+export const CREATED = "\0created";
+export const UPDATED = "\0updated";
 
 export type Op = "in" | "notin" | "contains" | "notcontains" | "empty" | "notempty";
 export interface Filter {
@@ -55,7 +57,14 @@ export function saveSettings(key: string | undefined, s: Settings) {
 }
 
 export function fieldLabel(f: string): string {
-  return { [NAME]: tr("Name", "Название"), [STATUS]: tr("Status", "Статус"), [TAGS]: tr("Tags", "Теги"), [PAGE]: tr("Page", "Страница") }[f] ?? f;
+  return {
+    [NAME]: tr("Name", "Название"),
+    [STATUS]: tr("Status", "Статус"),
+    [TAGS]: tr("Tags", "Теги"),
+    [PAGE]: tr("Page", "Страница"),
+    [CREATED]: tr("Created", "Дата создания"),
+    [UPDATED]: tr("Updated", "Дата изменения"),
+  }[f] ?? f;
 }
 
 const clean = (v: string) => v.trim().replace(/^#/, "").replace(/^\[\[(.*)\]\]$/, "$1").trim();
@@ -66,6 +75,8 @@ export function valuesOf(item: ItemView, f: string): string[] {
   if (f === STATUS) return item.status ? [item.status] : [];
   if (f === TAGS) return visibleTypes(item);
   if (f === PAGE) return [item.page];
+  if (f === CREATED) return item.created ? [item.created] : [];
+  if (f === UPDATED) return item.updated ? [item.updated] : [];
   const v = item.properties.find(([k]) => k === f)?.[1] ?? "";
   if (!v) return [];
   const spec = specsFor(item.types, [f]).find((s) => s.key === f);
@@ -88,13 +99,14 @@ export function fieldsOf(items: ItemView[], baseType: string | undefined): strin
   for (const p of baseSpecs(baseType)) if (!p.workflow && !out.includes(p.key)) out.push(p.key);
   for (const i of items) for (const [k] of i.properties) if (k !== "tags" && !wfKeys.has(k) && !out.includes(k)) out.push(k);
   if (items.some((i) => visibleTypes(i).length)) out.push(TAGS);
-  if (items.some((i) => i.kind === "block")) out.push(PAGE);
+  if (items.some((i) => i.kind === "block")) out.push(PAGE, CREATED, UPDATED);
   return out;
 }
 
 /** Shown unless toggled: on a type's page only its own properties (as Logseq shows a class's),
  * in a query block everything. */
 export function shownByDefault(f: string, baseType: string | undefined): boolean {
+  if (f === CREATED || f === UPDATED) return false;
   if (!baseType || [NAME, STATUS, TAGS, PAGE].includes(f)) return true;
   return baseSpecs(baseType).some((p) => p.key === f);
 }

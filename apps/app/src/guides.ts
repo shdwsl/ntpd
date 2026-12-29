@@ -55,6 +55,14 @@ return tasks():where{ category = "active" }
 \`canceled\` — не зависит от названий статусов). У страницы — \`journal\`. Плюс все свойства:
 \`priority:: high\` у блока или \`rating: 5\` во frontmatter страницы — это \`priority\` и \`rating\`.
 
+У новых блоков автоматически заполняются \`created\` (время создания) и \`updated\` (последнее
+изменение текста или свойств) в UTC. У старых блоков неизвестные даты отсутствуют и при
+сортировке идут в конец. Явно заданные свойства с теми же именами имеют приоритет в Lua.
+
+\`\`\`query
+return tasks():where{ category = { ne = "done" } }:sort("-created")
+\`\`\`
+
 ## Фильтр: where
 
 Ключи в одной таблице объединяются через И. Значение — равенство (без учёта регистра); таблица —
@@ -668,6 +676,14 @@ Every object has \`name\` (title; for a block, its first line without the marker
 have \`status\` (marker: \`TODO\`, \`DOING\`…) and \`category\` (\`todo\`, \`active\`, \`done\`, \`canceled\` —
 independent of status names). Pages have \`journal\`. Plus all properties: \`priority:: high\` on a
 block or \`rating: 5\` in page frontmatter are accessible as \`priority\` and \`rating\`.
+
+New blocks automatically get \`created\` (creation time) and \`updated\` (last change to text or
+properties), in UTC. Unknown dates on older blocks are absent and sort last. Explicit properties
+with the same names take precedence in Lua.
+
+\`\`\`query
+return tasks():where{ category = { ne = "done" } }:sort("-created")
+\`\`\`
 
 ## Filtering: where
 

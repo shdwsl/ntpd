@@ -9,7 +9,22 @@ fn write(root: &Path, rel: &str, s: &str) {
 }
 
 fn read(root: &Path, rel: &str) -> String {
-    std::fs::read_to_string(root.join(rel)).unwrap()
+    let text = std::fs::read_to_string(root.join(rel)).unwrap();
+    if rel.ends_with(".md") {
+        outline(&text)
+    } else {
+        text
+    }
+}
+
+// Outline fixtures compare the user-authored text; timestamps are checked separately.
+fn outline(text: &str) -> String {
+    text.split_inclusive('\n')
+        .filter(|line| {
+            let line = line.trim_start();
+            !line.starts_with("ntpd-created:: ") && !line.starts_with("ntpd-updated:: ")
+        })
+        .collect()
 }
 
 #[test]
@@ -345,6 +360,113 @@ fn query_blocks() {
         "{:?}",
         bad.result
     );
+}
+
+#[test]
+fn block_times_survive_reload_and_sort_in_lua_views() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "pages/Tasks.md",
+        "- TODO legacy\n- TODO older\n  ntpd-created:: 2020-01-01T12:00:00.000000Z\n",
+    );
+    write(
+        root,
+        "pages/ByDate.md",
+        r#"---
+kind: view
+---
+- ```lua
+  return function(q)
+    local open = q:where{ category = { ne = "done" } }:sort("-created")
+    return ui.stack(open:map(function(t) return ui.text(t.name) end))
+  end
+  ```
+"#,
+    );
+    let (mut core, _) = Core::open(root).unwrap();
+    let old = core.page("Tasks").unwrap().blocks;
+    assert_eq!(old[0].created, None);
+    assert_eq!(old[0].updated, None);
+    assert_eq!(old[1].updated, old[1].created);
+    core.run(EditCmd::AddText {
+        page: "Tasks".into(),
+        under: None,
+        text: "- TODO new\n  - child".into(),
+    })
+    .unwrap();
+    let new = core.page("Tasks").unwrap().blocks.pop().unwrap();
+    let created = new.created.clone().unwrap();
+    assert!(created.parse::<jiff::Timestamp>().is_ok());
+    assert_eq!(new.created, new.updated);
+    assert_eq!(new.children[0].created, new.created);
+    assert!(new.properties.is_empty());
+
+    core.run(EditCmd::SetContent {
+        block: old[0].key,
+        content: "TODO edited".into(),
+    })
+    .unwrap();
+    core.run(EditCmd::SetProperty {
+        block: old[1].key,
+        key: "priority".into(),
+        value: Some("high".into()),
+    })
+    .unwrap();
+    let edited = core.page("Tasks").unwrap().blocks;
+    assert_eq!(edited[0].created, None);
+    assert!(edited[0].updated.is_some());
+    assert_eq!(edited[1].created, old[1].created);
+    assert!(edited[1].updated > old[1].updated);
+    core.undo().unwrap();
+    assert_eq!(
+        core.page("Tasks").unwrap().blocks[1].updated,
+        old[1].updated
+    );
+    core.redo().unwrap();
+    core.save().unwrap();
+    let raw = std::fs::read_to_string(root.join("pages/Tasks.md")).unwrap();
+    assert_eq!(raw.matches("ntpd-created:: ").count(), 3);
+    assert_eq!(raw.matches("ntpd-updated:: ").count(), 2);
+    drop(core);
+
+    let (mut core, _) = Core::open(root).unwrap();
+    let blocks = core.page("Tasks").unwrap().blocks;
+    for (after, before) in blocks.iter().zip(&edited) {
+        assert_eq!(after.created, before.created);
+        assert_eq!(after.updated, before.updated);
+        assert_eq!(after.properties, before.properties);
+    }
+    core.run(EditCmd::SetContent {
+        block: blocks[2].key,
+        content: "TODO new   ".into(),
+    })
+    .unwrap();
+    assert_eq!(core.page("Tasks").unwrap().blocks[2].updated, new.updated);
+    let custom = core
+        .query_source("return tasks()", Some("ByDate".into()))
+        .custom
+        .unwrap();
+    assert_eq!(custom.error, None);
+    let names = custom.nodes[0]["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["props"]["text"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["new", "older", "edited"]);
+    let result = core.run_query(
+        r#"return tasks():where{ created = { after = "2020-01-01" } }:sort("-updated")"#,
+        None,
+    );
+    let ntpd_api::QueryResult::Items { items } = result else {
+        panic!("{result:?}")
+    };
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].created, new.created);
+    assert_eq!(items[0].updated, new.updated);
+    assert!(items[0].properties.is_empty());
 }
 
 #[test]

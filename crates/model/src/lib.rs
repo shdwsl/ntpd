@@ -71,6 +71,9 @@ pub struct Block {
     pub id: Option<BlockId>,
     pub content: String,
     pub properties: Vec<(String, String)>,
+    /// UTC, with fixed precision for lexical sorting. Unknown for pre-existing blocks.
+    pub created: Option<String>,
+    pub updated: Option<String>,
     pub children: Vec<BlockKey>,
 }
 
@@ -206,11 +209,21 @@ impl Graph {
     /// The subtree as data (also the payload of [`Op::InsertBlock`]).
     pub fn tree(&self, key: BlockKey) -> Result<Tree> {
         let b = self.blocks.get(&key).ok_or(Error::NoBlock(key))?;
+        // File serialization and deletion undo use the same lossless snapshot.
+        let mut properties = b.properties.clone();
+        if let Some(created) = &b.created {
+            properties.push((ntpd_syntax::CREATED_KEY.into(), created.clone()));
+        }
+        if let Some(updated) = &b.updated
+            && Some(updated) != b.created.as_ref()
+        {
+            properties.push((ntpd_syntax::UPDATED_KEY.into(), updated.clone()));
+        }
         Ok(Tree {
             key,
             id: b.id.clone(),
             content: b.content.clone(),
-            properties: b.properties.clone(),
+            properties,
             children: b
                 .children
                 .iter()
@@ -306,7 +319,28 @@ impl Graph {
     /// Like [`Graph::transact`], but consecutive transactions with the same `group` make one
     /// undo step. The caller picks groups, e.g. "typing in block X within a few seconds".
     pub fn transact_grouped(&mut self, ops: Vec<Op>, group: Option<u64>) -> Result<()> {
-        let inverse = self.apply_all(ops)?;
+        let now = ops
+            .iter()
+            .any(|op| {
+                matches!(
+                    op,
+                    Op::InsertBlock { .. }
+                        | Op::CreatePage { .. }
+                        | Op::SetContent { .. }
+                        | Op::SetProperties { .. }
+                )
+            })
+            .then(|| format!("{:.6}", jiff::Timestamp::now()));
+        self.record(ops, group, now.as_deref())
+    }
+
+    /// Import historical data without inventing a creation date for every block.
+    pub fn transact_import(&mut self, ops: Vec<Op>) -> Result<()> {
+        self.record(ops, None, None)
+    }
+
+    fn record(&mut self, ops: Vec<Op>, group: Option<u64>, now: Option<&str>) -> Result<()> {
+        let inverse = self.apply_all(ops, now)?;
         if !inverse.is_empty() {
             self.history.record(inverse, group);
         }
@@ -318,7 +352,7 @@ impl Graph {
         let Some(ops) = self.history.take_undo() else {
             return Ok(false);
         };
-        let inverse = self.apply_all(ops)?;
+        let inverse = self.apply_all(ops, None)?;
         self.history.push_redo(inverse);
         Ok(true)
     }
@@ -327,7 +361,7 @@ impl Graph {
         let Some(ops) = self.history.take_redo() else {
             return Ok(false);
         };
-        let inverse = self.apply_all(ops)?;
+        let inverse = self.apply_all(ops, None)?;
         self.history.push_undo(inverse);
         Ok(true)
     }
@@ -341,11 +375,33 @@ impl Graph {
     }
 
     /// Applies ops in order; returns the ops that revert them (in the order to apply).
-    fn apply_all(&mut self, ops: Vec<Op>) -> Result<Vec<Op>> {
+    fn apply_all(&mut self, ops: Vec<Op>, now: Option<&str>) -> Result<Vec<Op>> {
         let mut inverse = Vec::with_capacity(ops.len());
         for op in ops {
-            match self.apply(op) {
-                Ok(inv) => inverse.push(inv),
+            match self.apply_at(op, now) {
+                Ok(inv) => {
+                    // Compare after normalization. Undo/redo and rollback restore the old
+                    // date along with the edit instead of recording a fresh edit.
+                    let changed = match &inv {
+                        Op::SetContent { block, content }
+                            if self.blocks[block].content != *content =>
+                        {
+                            Some(*block)
+                        }
+                        Op::SetProperties { block, properties }
+                            if self.blocks[block].properties != *properties =>
+                        {
+                            Some(*block)
+                        }
+                        _ => None,
+                    };
+                    inverse.push(inv);
+                    if let (Some(block), Some(now)) = (changed, now) {
+                        let b = self.blocks.get_mut(&block).expect("just edited");
+                        let updated = b.updated.replace(now.to_owned());
+                        inverse.push(Op::SetUpdated { block, updated });
+                    }
+                }
                 Err(e) => {
                     for inv in inverse.into_iter().rev() {
                         self.apply(inv).expect("inverse of an applied op applies");

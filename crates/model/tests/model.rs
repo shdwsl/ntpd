@@ -10,12 +10,14 @@ fn snapshot(g: &Graph) -> String {
         let b = g.block(k).unwrap();
         let _ = writeln!(
             out,
-            "{}{:?} {:?} {:?} {:?}",
+            "{}{:?} {:?} {:?} {:?} {:?} {:?}",
             "  ".repeat(depth),
             k,
             b.id,
             b.content,
-            b.properties
+            b.properties,
+            b.created,
+            b.updated
         );
         for &c in &b.children {
             assert_eq!(g.block(c).unwrap().parent, Some(k));
@@ -32,6 +34,16 @@ fn snapshot(g: &Graph) -> String {
         }
     }
     out
+}
+
+// Outline fixtures compare the user-authored text; timestamps are checked separately.
+fn outline(text: &str) -> String {
+    text.split_inclusive('\n')
+        .filter(|line| {
+            let line = line.trim_start();
+            !line.starts_with("ntpd-created:: ") && !line.starts_with("ntpd-updated:: ")
+        })
+        .collect()
 }
 
 fn text(g: &Graph, page: PageKey) -> String {
@@ -95,7 +107,7 @@ fn check(
     let e = e(g).unwrap();
     let before = snapshot(g);
     g.transact(e.ops).unwrap();
-    assert_eq!(text(g, page), expected);
+    assert_eq!(outline(&text(g, page)), expected);
     let after = snapshot(g);
     assert!(g.undo().unwrap());
     assert_eq!(snapshot(g), before);
@@ -292,7 +304,7 @@ fn load_edit_save() {
     assert_eq!(report.written, [Path::new("pages/Dune.md")]);
     let saved = std::fs::read_to_string(root.join("pages/Dune.md")).unwrap();
     assert_eq!(
-        saved,
+        outline(&saved),
         "- Read it ^k3f9x2\n  status:: reading\n- new\n- see [[a/b: c]]\n"
     );
 
@@ -303,7 +315,9 @@ fn load_edit_save() {
         .unwrap();
     g.save().unwrap();
     let file = root.join("pages/Projects/ntpd.md");
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), "- x\n");
+    let original = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(outline(&original), "- x\n");
+    assert!(original.contains("ntpd-created:: "));
 
     g.transact(vec![Op::DeletePage { page }]).unwrap();
     assert!(g.has_unsaved(), "a deleted page's file waits for autosave");
@@ -318,7 +332,7 @@ fn load_edit_save() {
     );
     g.undo().unwrap();
     g.save().unwrap();
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), "- x\n");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
 
     // A page left without blocks has no file.
     let x = g.children(page, None).unwrap()[0];
@@ -358,11 +372,11 @@ fn names_that_files_cant_hold() {
     );
     assert_eq!(g.file_path(q).unwrap(), Path::new("pages/What Why 2.md"));
     assert_eq!(
-        std::fs::read_to_string(root.join("pages/What Why 2.md")).unwrap(),
+        outline(&std::fs::read_to_string(root.join("pages/What Why 2.md")).unwrap()),
         "---\ntitle: What? Why\n---\n- x\n"
     );
     assert_eq!(
-        std::fs::read_to_string(root.join("pages/v1.0.md")).unwrap(),
+        outline(&std::fs::read_to_string(root.join("pages/v1.0.md")).unwrap()),
         "- x\n"
     );
 
@@ -517,7 +531,7 @@ fn external_changes() {
     assert_eq!(g.take_changes().pages, [a]);
     assert_eq!(g.dirty_pages().count(), 0);
     g.undo().unwrap();
-    assert_eq!(text(&g, a), "- one ^abc123\n- two\n");
+    assert_eq!(outline(&text(&g, a)), "- one ^abc123\n- two\n");
     g.redo().unwrap();
 
     // Unsaved changes win over the file.

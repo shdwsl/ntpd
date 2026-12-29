@@ -4,7 +4,7 @@
 """
 import datetime, os, sys, tempfile, time, pathlib
 sys.path.insert(0, os.path.dirname(__file__))
-from wd import Session
+from wd import Session, outline
 
 G = pathlib.Path(tempfile.mkdtemp(prefix="ntpd-e2e-"))
 (G / "journals").mkdir()
@@ -20,7 +20,7 @@ def check(name, cond, detail=""):
 
 def saved(expected, wait=1.6):
     time.sleep(wait)
-    return day.read_text() == expected
+    return outline(day) == expected
 
 s = Session(str(G))
 sel = lambda: s.js("return [...document.querySelectorAll('.row.selected .rendered')].map(e => e.innerText)")

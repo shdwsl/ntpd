@@ -30,6 +30,8 @@ pub struct PageView {
 pub struct BlockView {
     pub key: BlockKey,
     pub id: Option<BlockId>,
+    pub created: Option<String>,
+    pub updated: Option<String>,
     pub content: String,
     pub properties: Vec<(String, String)>,
     pub children: Vec<BlockView>,
@@ -111,6 +113,8 @@ pub(crate) fn block(g: &Graph, s: &Schema, key: BlockKey) -> Result<BlockView> {
     Ok(BlockView {
         key,
         id: b.id.clone(),
+        created: b.created.clone(),
+        updated: b.updated.clone(),
         content: b.content.clone(),
         properties: b.properties.clone(),
         children: b
@@ -174,6 +178,8 @@ pub struct ItemView {
     pub kind: &'static str,
     pub page: String,
     pub block: Option<BlockKey>,
+    pub created: Option<String>,
+    pub updated: Option<String>,
     /// Page name, or the block's first line without its marker.
     pub name: String,
     pub content: String,
@@ -245,6 +251,8 @@ pub(crate) fn item(g: &Graph, s: &Schema, r: ntpd_query::ItemRef) -> Option<Item
                 kind: "page",
                 page: p.name.clone(),
                 block: None,
+                created: None,
+                updated: None,
                 name: p.name.clone(),
                 content: String::new(),
                 status: None,
@@ -264,6 +272,8 @@ pub(crate) fn item(g: &Graph, s: &Schema, r: ntpd_query::ItemRef) -> Option<Item
                 kind: "block",
                 page: g.page(b.page).map(|p| p.name.clone()).unwrap_or_default(),
                 block: Some(bk),
+                created: b.created.clone(),
+                updated: b.updated.clone(),
                 name: text.lines().next().unwrap_or("").to_owned(),
                 content: b.content.clone(),
                 status,

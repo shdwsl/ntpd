@@ -96,7 +96,7 @@ pub fn import(db_path: &Path, root: &Path) -> Result<Report, Error> {
             blocks,
             path: None,
         };
-        match g.transact(vec![op]) {
+        match g.transact_import(vec![op]) {
             Ok(()) => {
                 report.blocks += count;
                 match p.kind {
