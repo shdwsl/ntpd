@@ -750,6 +750,7 @@ pub fn run() {
             board,
             stroke_outlines,
             keymap::keymap,
+            keymap::save_user_keymap,
             plugins::plugins,
             plugins::trust_plugins,
             plugins::distrust_plugin,

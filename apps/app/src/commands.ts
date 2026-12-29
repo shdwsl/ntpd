@@ -25,10 +25,17 @@ export interface Command {
   run: () => unknown;
 }
 
+export interface CommandMeta {
+  id: string;
+  context: Context;
+  title: string | (() => string);
+}
+
 export const cmdTitle = (c: { title: string | (() => string) }): string =>
   typeof c.title === "function" ? c.title() : c.title;
 
 const [registry, setRegistry] = createSignal<Command[]>([]);
+const [metaRegistry, setMetaRegistry] = createSignal<CommandMeta[]>([]);
 export const commands = registry;
 const slot = (c: { id: string; context: Context }) => `${c.context}:${c.id}`;
 
@@ -39,8 +46,40 @@ export function registerCommands(cs: Command[]): () => void {
   return () => setRegistry((list) => list.filter((c) => !cs.includes(c)));
 }
 
+/** Static metadata for screen-scoped commands (e.g. board) so they appear in shortcuts even when
+ *  that screen isn't mounted and don't trigger unknown-command warnings. */
+export function registerCommandMeta(cs: CommandMeta[]) {
+  const keys = new Set(cs.map(slot));
+  setMetaRegistry((list) => [...list.filter((c) => !keys.has(slot(c))), ...cs]);
+}
+
 export function command(context: Context, id: string): Command | undefined {
   return registry().find((c) => c.context === context && c.id === id);
+}
+
+export function knownCommand(context: Context, id: string): CommandMeta | undefined {
+  return command(context, id) ?? metaRegistry().find((c) => c.context === context && c.id === id);
+}
+
+/** All known commands across all contexts (live commands + static metadata). */
+export function allCommands(): CommandMeta[] {
+  const seen = new Set<string>();
+  const out: CommandMeta[] = [];
+  for (const c of registry()) {
+    const s = slot(c);
+    if (!seen.has(s)) {
+      seen.add(s);
+      out.push(c);
+    }
+  }
+  for (const c of metaRegistry()) {
+    const s = slot(c);
+    if (!seen.has(s)) {
+      seen.add(s);
+      out.push(c);
+    }
+  }
+  return out;
 }
 
 // --- keys ---
@@ -100,8 +139,8 @@ export function keyLabel(binding: string): string {
     .map((ch) => {
       const parts = ch.split("+");
       const key = parts.pop()!;
-      const k = glyph[key] ?? (key.length === 1 ? key.toUpperCase() : key);
-      if (!parts.length) return glyph[key] ?? key;
+      const k = glyph[key] ?? (key.length === 1 || /^f\d+$/i.test(key) ? key.toUpperCase() : key);
+      if (!parts.length) return glyph[key] ?? (/^f\d+$/i.test(key) ? key.toUpperCase() : key);
       if (isMac) return parts.map((p) => ({ mod: "⌘", ctrl: "⌃", alt: "⌥", shift: "⇧" })[p]).join("") + k;
       return [...parts.map((p) => ({ mod: "Ctrl", ctrl: "Ctrl", alt: "Alt", shift: "Shift" })[p]), k].join("+");
     })
@@ -117,6 +156,8 @@ const DEFAULTS: Keymap = {
     "mod+k": "search.open",
     "mod+f": "page.find",
     "mod+shift+p": "palette.open",
+    "mod+/": "shortcuts.open",
+    "shift+/": "shortcuts.open",
     "mod+s": "graph.save",
     [isMac ? "mod+[" : "alt+left"]: "nav.back",
     [isMac ? "mod+]" : "alt+right"]: "nav.forward",
@@ -251,9 +292,12 @@ const [pluginLayers, setPluginLayers] = createSignal<KeymapLayer[]>([]);
 export { setPluginLayers };
 /** Problems in the graph's or user's keymap: shown in the palette. */
 const [layerErrors, setLayerErrors] = createSignal<string[]>([]);
-export function setKeymapLayers(ls: KeymapLayer[], errors: string[] = []) {
+const [userKeymapPath, setUserKeymapPath] = createSignal<string | null>(null);
+export { userKeymapPath };
+export function setKeymapLayers(ls: KeymapLayer[], errors: string[] = [], userPath?: string | null) {
   setLayers(ls);
   setLayerErrors(errors);
+  if (userPath !== undefined) setUserKeymapPath(userPath);
 }
 
 /** The default command on a key in a context, or in `global` (active everywhere). */
@@ -262,9 +306,7 @@ function taken(ctx: Context, key: string): string | undefined {
   return d(ctx) ?? d("global");
 }
 
-/** Context → key → command id, all layers applied (the user's last: it always wins). Plugins
- * come under the defaults: a plugin gets only keys that are free here and in `global`. */
-function bindings(): Map<Context, Map<string, string>> {
+function applyLayers(extraLayers: KeymapLayer[]): Map<Context, Map<string, string>> {
   const out = new Map<Context, Map<string, string>>();
   const apply = (km: Keymap, plugin: boolean) => {
     for (const [ctx, keys] of Object.entries(km) as [Context, Record<string, string | false>][]) {
@@ -279,18 +321,149 @@ function bindings(): Map<Context, Map<string, string>> {
   };
   apply(DEFAULTS, false);
   for (const l of pluginLayers()) apply(l.keymap, true);
-  for (const l of layers()) apply(l.keymap, false);
+  for (const l of extraLayers) apply(l.keymap, false);
   return out;
 }
-let cache: { layers: KeymapLayer[]; plugins: KeymapLayer[]; map: Map<Context, Map<string, string>> } | null = null;
+
+/** Context → key → command id, all layers applied (the user's last: it always wins). Plugins
+ * come under the defaults: a plugin gets only keys that are free here and in `global`. */
+let cache: { layers: KeymapLayer[]; plugins: KeymapLayer[]; map: Map<Context, Map<string, string>>; base: Map<Context, Map<string, string>> } | null = null;
+function resolved() {
+  const ls = layers();
+  const ps = pluginLayers();
+  if (cache?.layers !== ls || cache.plugins !== ps) {
+    cache = {
+      layers: ls,
+      plugins: ps,
+      map: applyLayers(ls),
+      base: applyLayers(ls.filter((l) => l.source !== "user")),
+    };
+  }
+  return cache;
+}
 function keymap() {
-  if (cache?.layers !== layers() || cache.plugins !== pluginLayers()) cache = { layers: layers(), plugins: pluginLayers(), map: bindings() };
-  return cache.map;
+  return resolved().map;
+}
+function baseKeymap() {
+  return resolved().base;
 }
 
 /** The keys of a command in a context, as written in keymaps. */
 export function keysOf(context: Context, id: string): string[] {
   return [...(keymap().get(context) ?? [])].filter(([, v]) => v === id).map(([k]) => k);
+}
+
+/** First key of a command formatted for tooltips, or null if unbound. */
+export function keyHint(context: Context, id: string): string | null {
+  const k = keysOf(context, id)[0];
+  return k ? keyLabel(k) : null;
+}
+
+/** Keys of a command before user overrides (defaults + plugins + graph keymap). */
+export function baseKeysOf(context: Context, id: string): string[] {
+  return [...(baseKeymap().get(context) ?? [])].filter(([, v]) => v === id).map(([k]) => k);
+}
+
+/** Normalized copy of the current user keymap layer. */
+export function userLayerKeymap(): Keymap {
+  const out: Keymap = {};
+  for (const l of layers()) {
+    if (l.source !== "user") continue;
+    for (const [ctx, entries] of Object.entries(l.keymap) as [Context, Record<string, string | false>][]) {
+      const m = (out[ctx] ??= {});
+      for (const [k, v] of Object.entries(entries ?? {})) {
+        const nk = normalize(k);
+        if (nk && (v === false || typeof v === "string")) m[nk] = v;
+      }
+    }
+  }
+  return out;
+}
+
+function pruneKeymap(km: Keymap): Keymap {
+  const out: Keymap = {};
+  for (const [ctx, entries] of Object.entries(km) as [Context, Record<string, string | false>][]) {
+    if (entries && Object.keys(entries).length > 0) out[ctx] = entries;
+  }
+  return out;
+}
+
+export function hasUserOverrides(): boolean {
+  return Object.keys(pruneKeymap(userLayerKeymap())).length > 0;
+}
+
+export function isCommandModified(context: Context, id: string): boolean {
+  const cur = keysOf(context, id).slice().sort();
+  const base = baseKeysOf(context, id).slice().sort();
+  return cur.length !== base.length || cur.some((k, i) => k !== base[i]);
+}
+
+/** Returns a new user keymap with `binding` unbound in `context`. */
+export function withUnboundKey(context: Context, binding: string): Keymap {
+  const nk = normalize(binding);
+  if (!nk) return userLayerKeymap();
+  const next = userLayerKeymap();
+  const ctxMap = (next[context] ??= {});
+  if (baseKeymap().get(context)?.has(nk)) ctxMap[nk] = false;
+  else delete ctxMap[nk];
+  return pruneKeymap(next);
+}
+
+/** Returns a new user keymap binding `binding` to `(context, id)` (optionally replacing `replaceOldKey`). */
+export function withBoundKey(context: Context, id: string, binding: string, replaceOldKey?: string): Keymap {
+  const nk = normalize(binding);
+  if (!nk) return userLayerKeymap();
+  const oldNk = replaceOldKey ? normalize(replaceOldKey) : null;
+  if (oldNk === nk) return userLayerKeymap();
+  const next = oldNk ? withUnboundKey(context, oldNk) : userLayerKeymap();
+  const ctxMap = (next[context] ??= {});
+  if (baseKeymap().get(context)?.get(nk) === id) delete ctxMap[nk];
+  else ctxMap[nk] = id;
+  return pruneKeymap(next);
+}
+
+/** Returns a new user keymap resetting `(context, id)` back to defaults/graph layer. */
+export function withResetCommand(context: Context, id: string): Keymap {
+  const next = userLayerKeymap();
+  const ctxMap = next[context];
+  if (!ctxMap) return pruneKeymap(next);
+  for (const [k, v] of Object.entries(ctxMap)) {
+    if (v === id || baseKeymap().get(context)?.get(k) === id) delete ctxMap[k];
+  }
+  return pruneKeymap(next);
+}
+
+export interface KeyConflict {
+  key: string;
+  id: string;
+  kind: "exact" | "shadows" | "shadowed";
+}
+
+export function findConflicts(
+  context: Context,
+  binding: string,
+  targetId: string,
+): { sameContext: KeyConflict[]; otherContexts: { context: Context; key: string; id: string }[] } {
+  const nk = normalize(binding);
+  if (!nk) return { sameContext: [], otherContexts: [] };
+  const km = keymap();
+  const sameContext: KeyConflict[] = [];
+  for (const [k, id] of km.get(context) ?? []) {
+    if (k === nk) {
+      if (id !== targetId) sameContext.push({ key: k, id, kind: "exact" });
+    } else if (k.startsWith(nk + " ")) {
+      sameContext.push({ key: k, id, kind: "shadows" });
+    } else if (nk.startsWith(k + " ")) {
+      sameContext.push({ key: k, id, kind: "shadowed" });
+    }
+  }
+  const otherContexts: { context: Context; key: string; id: string }[] = [];
+  const checkCtxs: Context[] = context === "global" ? ["selection", "editing", "board", "ink"] : ["global"];
+  for (const ctx of checkCtxs) {
+    const id = km.get(ctx)?.get(nk);
+    if (id && id !== targetId) otherContexts.push({ context: ctx, key: nk, id });
+  }
+  return { sameContext, otherContexts };
 }
 
 /** What's wrong with the keymap: unreadable keys, unknown commands, keys shadowing sequences. */
@@ -307,7 +480,7 @@ export function keymapProblems(): string[] {
     for (const [ctx, keys] of Object.entries(l.keymap))
       for (const [k, id] of Object.entries(keys ?? {})) {
         if (!normalize(k)) out.push(tr(`${l.path}: [${ctx}] "${k}" is not a valid key`, `${l.path}: [${ctx}] «${k}» — не клавиша`));
-        else if (id !== false && !command(ctx as Context, id)) out.push(tr(`${l.path}: [${ctx}] "${k}" → ${id} — unknown command`, `${l.path}: [${ctx}] «${k}» → ${id} — нет такой команды`));
+        else if (id !== false && !knownCommand(ctx as Context, id)) out.push(tr(`${l.path}: [${ctx}] "${k}" → ${id} — unknown command`, `${l.path}: [${ctx}] «${k}» → ${id} — нет такой команды`));
       }
   for (const [ctx, m] of keymap())
     for (const k of m.keys())

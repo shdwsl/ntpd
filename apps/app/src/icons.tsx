@@ -85,6 +85,19 @@ export const IconHelp = () => (
   </Svg>
 );
 
+export const IconKeyboard = () => (
+  <Svg>
+    <path d="M2 6m0 2a2 2 0 0 1 2 -2h16a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2z" />
+    <path d="M6 10l0 .01" />
+    <path d="M10 10l0 .01" />
+    <path d="M14 10l0 .01" />
+    <path d="M18 10l0 .01" />
+    <path d="M6 14l0 .01" />
+    <path d="M18 14l0 .01" />
+    <path d="M10 14l4 .01" />
+  </Svg>
+);
+
 export const IconGit = () => (
   <Svg>
     <path d="M7 18m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0" />

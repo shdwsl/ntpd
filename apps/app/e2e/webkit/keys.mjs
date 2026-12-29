@@ -115,4 +115,70 @@ const keys = async (page, ...ks) => {
   check(errors.length === 0, "no errors in the page" + (errors.length ? ": " + errors.join(" | ") : ""));
   await page.close();
 }
+
+{
+  // Shortcuts dialog: open via ?, filter, inspect board shortcuts from journals, rebind,
+  // record a 2-key sequence, see conflicts, unbind, reset, and execute the new binding.
+  const { page, errors } = await open(undefined);
+  await keys(page, "Shift+Slash");
+  check(await page.locator(".shortcuts-dialog").isVisible(), "? opens the shortcuts dialog");
+  check((await page.locator('.shortcut-row[data-shortcut-ctx="board"][data-shortcut-id="board.tool.pen"]').count()) === 1, "board shortcuts are listed even when not on a board");
+
+  // Search filters by action name or key.
+  await page.locator(".shortcuts-search").fill("удалить блоки");
+  check((await page.locator(".shortcut-row:not(.fixed)").count()) === 1, "search filters shortcuts");
+
+  // Add a custom key `x` to `selection:block.delete`.
+  const delRow = page.locator('.shortcut-row[data-shortcut-ctx="selection"][data-shortcut-id="block.delete"]');
+  await delRow.locator(".shortcut-add-btn").click();
+  await keys(page, "x");
+  await delRow.locator(".shortcut-recorder .view-button.primary").click();
+  await page.waitForTimeout(100);
+  check(await delRow.locator(".shortcut-pill kbd", { hasText: "x" }).isVisible(), "added binding shows up in row");
+
+  // Unbind `d d` from `selection:block.delete`.
+  await delRow.locator('.shortcut-pill:has(kbd:text-is("d d")) .shortcut-remove-btn').click();
+  await page.waitForTimeout(100);
+  check((await delRow.locator('.shortcut-pill kbd:text-is("d d")').count()) === 0, "d d removed from row");
+
+  // Close dialog and test the new bindings live!
+  await keys(page, "Escape");
+  check((await page.locator(".shortcuts-dialog").count()) === 0, "Esc closes shortcuts dialog");
+  await keys(page, "j", "d", "d");
+  check((await page.evaluate(() => window.__cmds.filter((c) => c.cmd === "delete").length)) === 0, "unbound d d no longer deletes");
+  await keys(page, "x");
+  check((await last(page))?.cmd === "delete", "rebound x deletes the selected block");
+
+  // Open via mod+/, test conflict warning, sequence recording, and reset.
+  await keys(page, "Meta+Slash");
+  check(await page.locator(".shortcuts-dialog").isVisible(), "mod+/ opens the shortcuts dialog");
+  await page.locator(".shortcuts-search").fill("все страницы");
+  const pagesRow = page.locator('.shortcut-row[data-shortcut-ctx="global"][data-shortcut-id="nav.pages"]');
+  await pagesRow.locator('.shortcut-pill:has(kbd:text-is("g a")) .shortcut-key-btn').click();
+  // Press a conflicting key (mod+k -> search.open) to verify live conflict warning.
+  await keys(page, "Meta+k");
+  check(await pagesRow.locator(".shortcut-conflict.warn").isVisible(), "conflict warning shown for mod+k");
+  // Record a 2-key sequence: `g p`.
+  await keys(page, "g");
+  await pagesRow.locator('.shortcut-recorder button:has-text("+ клавиша")').click();
+  await keys(page, "p");
+  await pagesRow.locator(".shortcut-recorder .view-button.primary").click();
+  await page.waitForTimeout(100);
+  check(await pagesRow.locator('.shortcut-pill kbd:text-is("g")').count() === 0 && (await pagesRow.locator('.shortcut-pill kbd:text-is("g p")').isVisible()), "2-key sequence g p saved");
+
+  // Reset the command back to default (`g a`).
+  await pagesRow.locator(".shortcut-reset-btn").click();
+  await page.waitForTimeout(100);
+  check(await pagesRow.locator('.shortcut-pill kbd:text-is("g a")').isVisible(), "reset restores g a");
+
+  // Reset all (two-click confirm) restores `d d` and removes `x`.
+  await page.locator(".shortcuts-head-actions .view-button").click();
+  await page.locator(".shortcuts-head-actions .view-button.danger").click();
+  await page.waitForTimeout(100);
+  check((await page.locator(".shortcuts-head-actions .view-button").count()) === 0, "reset all clears all user overrides");
+
+  await page.screenshot({ path: `${outDir}/shortcuts.png` });
+  check(errors.length === 0, "no errors in shortcuts flow" + (errors.length ? ": " + errors.join(" | ") : ""));
+  await page.close();
+}
 await browser.close();

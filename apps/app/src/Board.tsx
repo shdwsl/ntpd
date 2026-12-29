@@ -40,7 +40,7 @@ import {
   strokeInLasso,
   wetOutline,
 } from "./ink";
-import { type Command, keyLabel, keysOf, registerCommands, setScreenContexts } from "./commands";
+import { type Command, keyLabel, keysOf, registerCommandMeta, registerCommands, setScreenContexts } from "./commands";
 import { tr } from "./i18n";
 import { shortcut } from "./platform";
 import { exec, graphRoot, navigate, openInSidebar, openPage, refMode, refresh, setError, setRefMode, version } from "./state";
@@ -96,6 +96,43 @@ const TOOLS: { tool: Tool; label: () => string }[] = [
   { tool: "asset", label: () => tr("Image from assets/", "Изображение из assets/") },
 ];
 const toolByName = new Map(TOOLS.map((t) => [t.tool, t]));
+const BOARD_COMMAND_TITLES: Record<string, () => string> = {
+  "edit.undo": () => tr("Undo", "Отменить"),
+  "edit.redo": () => tr("Redo", "Повторить"),
+  "board.select-all": () => tr("Select all", "Выделить всё"),
+  "board.copy": () => tr("Copy", "Копировать"),
+  "board.cut": () => tr("Cut", "Вырезать"),
+  "board.paste": () => tr("Paste", "Вставить"),
+  "board.duplicate": () => tr("Duplicate", "Дублировать"),
+  "board.zoom-in": () => tr("Zoom in", "Приблизить"),
+  "board.zoom-out": () => tr("Zoom out", "Отдалить"),
+  "board.zoom-reset": () => tr("Zoom 100%", "Масштаб 100%"),
+  "board.fit": () => tr("Fit all", "Показать всё"),
+  "board.to-front": () => tr("Bring to front", "На передний план"),
+  "board.to-back": () => tr("Send to back", "На задний план"),
+  "board.focus": () => tr("Focus on selection", "Фокус на выделенном"),
+  "board.pack": () => tr("Pack references", "Упаковать референсы (Pack)"),
+  "board.same-height": () => tr("Same height", "Выровнять по одной высоте"),
+  "board.lock": () => tr("Lock / unlock", "Заблокировать / разблокировать"),
+  "board.group": () => tr("Group", "Сгруппировать"),
+  "board.ungroup": () => tr("Ungroup", "Разгруппировать"),
+  "board.wrap-frame": () => tr("Wrap in frame", "Обернуть в рамку"),
+  "board.detach-ink": () => tr("Detach ink strokes", "Отвязать штрихи"),
+  "board.rename": () => tr("Rename board", "Переименовать доску"),
+  "board.delete": () => tr("Delete selection", "Удалить выделенное"),
+  "board.deselect": () => tr("Clear selection", "Снять выделение"),
+  "board.edit": () => tr("Edit text", "Редактировать текст"),
+  "board.nudge-left": () => tr("Nudge left", "Сдвинуть влево"),
+  "board.nudge-right": () => tr("Nudge right", "Сдвинуть вправо"),
+  "board.nudge-up": () => tr("Nudge up", "Сдвинуть вверх"),
+  "board.nudge-down": () => tr("Nudge down", "Сдвинуть вниз"),
+  "board.nudge-left-10": () => tr("Nudge left by 10", "Сдвинуть влево на 10"),
+  "board.nudge-right-10": () => tr("Nudge right by 10", "Сдвинуть вправо на 10"),
+  "board.nudge-up-10": () => tr("Nudge up by 10", "Сдвинуть вверх на 10"),
+  "board.nudge-down-10": () => tr("Nudge down by 10", "Сдвинуть вниз на 10"),
+  ...Object.fromEntries(TOOLS.map((t) => [`board.tool.${t.tool}`, () => tr(`Tool: ${t.label()}`, `Инструмент: ${t.label()}`)])),
+};
+registerCommandMeta(Object.entries(BOARD_COMMAND_TITLES).map(([id, title]) => ({ id, context: "board", title })));
 const toolTitle = (t: (typeof TOOLS)[number]) => {
   const k = keysOf("board", `board.tool.${t.tool}`)[0];
   const label = t.label();
@@ -1971,45 +2008,45 @@ export function BoardScreen(props: { name: string; focus?: string }) {
     } else if (t === "eraser" && tool() === "eraser") setInk({ ...ink(), partial: !ink().partial });
     else setTool(t);
   };
-  const bc = (id: string, title: string | (() => string), run: () => unknown, more: Partial<Command> = {}): Command => ({ id, context: "board", title, run, ...more });
+  const bc = (id: string, run: () => unknown, more: Partial<Command> = {}): Command => ({ id, context: "board", title: BOARD_COMMAND_TITLES[id] ?? id, run, ...more });
   onCleanup(
     registerCommands([
-      bc("edit.undo", () => tr("Undo", "Отменить"), () => void exec("undo")),
-      bc("edit.redo", () => tr("Redo", "Повторить"), () => void exec("redo")),
-      bc("board.select-all", () => tr("Select all", "Выделить всё"), () => (setSelected(new Set(elements().map((x) => x.id))), setInkSel(new Set(strokes().map((x) => x.id))))),
-      bc("board.copy", () => tr("Copy", "Копировать"), copy, { enabled: hasSel, nativeKey: "mod+c" }),
-      bc("board.cut", () => tr("Cut", "Вырезать"), () => (copy(), void removeSelection()), { enabled: () => hasSel() || inkSel().size > 0, nativeKey: "mod+x" }),
-      bc("board.paste", () => tr("Paste", "Вставить"), paste, { nativeKey: "mod+v" }),
-      bc("board.duplicate", () => tr("Duplicate", "Дублировать"), () => (copy(false), pasteElements()), { enabled: hasSel }),
-      bc("board.zoom-in", () => tr("Zoom in", "Приблизить"), () => zoomAt(ZOOM_IN)),
-      bc("board.zoom-out", () => tr("Zoom out", "Отдалить"), () => zoomAt(ZOOM_OUT)),
-      bc("board.zoom-reset", () => tr("Zoom 100%", "Масштаб 100%"), () => setCam({ ...cam(), z: 1 })),
-      bc("board.fit", () => tr("Fit all", "Показать всё"), () => fit()),
-      bc("board.to-front", () => tr("Bring to front", "На передний план"), () => setZ(true), { enabled: hasSel }),
-      bc("board.to-back", () => tr("Send to back", "На задний план"), () => setZ(false), { enabled: hasSel }),
-      bc("board.focus", () => tr("Focus on selection", "Фокус на выделенном"), () => focusSelection(), { enabled: () => selectedBoxes().length > 0 || !!prevFocusCam }),
-      bc("board.pack", () => tr("Pack references", "Упаковать референсы (Pack)"), () => packSelection()),
-      bc("board.same-height", () => tr("Same height", "Выровнять по одной высоте"), () => sameHeightSelection(), { enabled: () => layoutBoxes().length >= 2 }),
-      bc("board.lock", () => tr("Lock / unlock", "Заблокировать / разблокировать"), () => toggleLocked(), { enabled: hasSel }),
-      bc("board.group", () => tr("Group", "Сгруппировать"), () => void groupSelection(), { enabled: canGroup }),
-      bc("board.ungroup", () => tr("Ungroup", "Разгруппировать"), () => void ungroupSelection(), { enabled: canUngroup }),
-      bc("board.wrap-frame", () => tr("Wrap in frame", "Обернуть в рамку"), () => void wrapInFrame(), { enabled: canWrapFrame }),
-      bc("board.detach-ink", () => tr("Detach ink strokes", "Отвязать штрихи"), () => detachInk(), { enabled: hasAttachedInk }),
-      bc("board.rename", () => tr("Rename board", "Переименовать доску"), () => setRenaming(props.name)),
-      bc("board.delete", () => tr("Delete selection", "Удалить выделенное"), () => void removeSelection(), { enabled: () => hasSel() || inkSel().size > 0 }),
-      bc("board.deselect", () => tr("Clear selection", "Снять выделение"), () => (setSelected(new Set<string>()), setInkSel(new Set<string>()), setTool("select")), { hidden: true }),
-      bc("board.edit", () => tr("Edit text", "Редактировать текст"), () => setEditingId([...selected()][0]), {
+      bc("edit.undo", () => void exec("undo")),
+      bc("edit.redo", () => void exec("redo")),
+      bc("board.select-all", () => (setSelected(new Set(elements().map((x) => x.id))), setInkSel(new Set(strokes().map((x) => x.id))))),
+      bc("board.copy", copy, { enabled: hasSel, nativeKey: "mod+c" }),
+      bc("board.cut", () => (copy(), void removeSelection()), { enabled: () => hasSel() || inkSel().size > 0, nativeKey: "mod+x" }),
+      bc("board.paste", paste, { nativeKey: "mod+v" }),
+      bc("board.duplicate", () => (copy(false), pasteElements()), { enabled: hasSel }),
+      bc("board.zoom-in", () => zoomAt(ZOOM_IN)),
+      bc("board.zoom-out", () => zoomAt(ZOOM_OUT)),
+      bc("board.zoom-reset", () => setCam({ ...cam(), z: 1 })),
+      bc("board.fit", () => fit()),
+      bc("board.to-front", () => setZ(true), { enabled: hasSel }),
+      bc("board.to-back", () => setZ(false), { enabled: hasSel }),
+      bc("board.focus", () => focusSelection(), { enabled: () => selectedBoxes().length > 0 || !!prevFocusCam }),
+      bc("board.pack", () => packSelection()),
+      bc("board.same-height", () => sameHeightSelection(), { enabled: () => layoutBoxes().length >= 2 }),
+      bc("board.lock", () => toggleLocked(), { enabled: hasSel }),
+      bc("board.group", () => void groupSelection(), { enabled: canGroup }),
+      bc("board.ungroup", () => void ungroupSelection(), { enabled: canUngroup }),
+      bc("board.wrap-frame", () => void wrapInFrame(), { enabled: canWrapFrame }),
+      bc("board.detach-ink", () => detachInk(), { enabled: hasAttachedInk }),
+      bc("board.rename", () => setRenaming(props.name)),
+      bc("board.delete", () => void removeSelection(), { enabled: () => hasSel() || inkSel().size > 0 }),
+      bc("board.deselect", () => (setSelected(new Set<string>()), setInkSel(new Set<string>()), setTool("select")), { hidden: true }),
+      bc("board.edit", () => setEditingId([...selected()][0]), {
         enabled: () => selected().size === 1 && isTextual(byId().get([...selected()][0])!),
       }),
-      bc("board.nudge-left", () => tr("Nudge left", "Сдвинуть влево"), nudgeBy(-1, 0), { enabled: hasSel, hidden: true }),
-      bc("board.nudge-right", () => tr("Nudge right", "Сдвинуть вправо"), nudgeBy(1, 0), { enabled: hasSel, hidden: true }),
-      bc("board.nudge-up", () => tr("Nudge up", "Сдвинуть вверх"), nudgeBy(0, -1), { enabled: hasSel, hidden: true }),
-      bc("board.nudge-down", () => tr("Nudge down", "Сдвинуть вниз"), nudgeBy(0, 1), { enabled: hasSel, hidden: true }),
-      bc("board.nudge-left-10", () => tr("Nudge left by 10", "Сдвинуть влево на 10"), nudgeBy(-10, 0), { enabled: hasSel, hidden: true }),
-      bc("board.nudge-right-10", () => tr("Nudge right by 10", "Сдвинуть вправо на 10"), nudgeBy(10, 0), { enabled: hasSel, hidden: true }),
-      bc("board.nudge-up-10", () => tr("Nudge up by 10", "Сдвинуть вверх на 10"), nudgeBy(0, -10), { enabled: hasSel, hidden: true }),
-      bc("board.nudge-down-10", () => tr("Nudge down by 10", "Сдвинуть вниз на 10"), nudgeBy(0, 10), { enabled: hasSel, hidden: true }),
-      ...TOOLS.map((t) => bc(`board.tool.${t.tool}`, () => tr(`Tool: ${t.label()}`, `Инструмент: ${t.label()}`), () => pickTool(t.tool))),
+      bc("board.nudge-left", nudgeBy(-1, 0), { enabled: hasSel, hidden: true }),
+      bc("board.nudge-right", nudgeBy(1, 0), { enabled: hasSel, hidden: true }),
+      bc("board.nudge-up", nudgeBy(0, -1), { enabled: hasSel, hidden: true }),
+      bc("board.nudge-down", nudgeBy(0, 1), { enabled: hasSel, hidden: true }),
+      bc("board.nudge-left-10", nudgeBy(-10, 0), { enabled: hasSel, hidden: true }),
+      bc("board.nudge-right-10", nudgeBy(10, 0), { enabled: hasSel, hidden: true }),
+      bc("board.nudge-up-10", nudgeBy(0, -10), { enabled: hasSel, hidden: true }),
+      bc("board.nudge-down-10", nudgeBy(0, 10), { enabled: hasSel, hidden: true }),
+      ...TOOLS.map((t) => bc(`board.tool.${t.tool}`, () => pickTool(t.tool))),
     ]),
   );
   const onKey = (e: KeyboardEvent) => {

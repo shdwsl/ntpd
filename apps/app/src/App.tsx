@@ -10,16 +10,17 @@ import { Gestures, openGestures } from "./Gestures";
 import { ContextMenu, menuOpen } from "./Menu";
 import { MermaidViewer, mermaidViewerOpen } from "./MermaidViewer";
 import { GraphDialog, type GraphDialogMode, GraphMenu, graphName } from "./Graphs";
-import { chordOf, type Command, type Context, dispatch, registerCommands, screenContexts, setKeymapLayers } from "./commands";
+import { chordOf, type Command, type Context, dispatch, keyHint, registerCommands, screenContexts, setKeymapLayers } from "./commands";
 import { lang, setLang, toggleLang, tr } from "./i18n";
 import { resetNormalMode, visual } from "./keys";
 import { openPageFind, PageFind } from "./PageFind";
 import { Palette } from "./Palette";
 import { asking, loadPlugins, setAsking } from "./plugins";
 import { PluginsDialog } from "./PluginsDialog";
-import { isMac, narrow, shortcut } from "./platform";
+import { narrow } from "./platform";
 import { isIOS } from "./viewport";
-import { IconBack, IconBoard, IconCalendar, IconFolder, IconGit, IconHand, IconHelp, IconMic, IconPages, IconSearch, IconSidebar, IconSidebarRight, IconSync } from "./icons";
+import { IconBack, IconBoard, IconCalendar, IconFolder, IconGit, IconHand, IconHelp, IconKeyboard, IconMic, IconPages, IconSearch, IconSidebar, IconSidebarRight, IconSync } from "./icons";
+import { ShortcutsDialog } from "./ShortcutsDialog";
 import { AllPages, BlockScreen, Journals, PageScreen, RightSidebar } from "./Page";
 import { GuideScreen } from "./Guide";
 import { BoardList, BoardScreen, dropAssetsOnBoard } from "./Board";
@@ -76,10 +77,11 @@ export default function App() {
   const [searching, setSearching] = createSignal(false);
   /** The palette, with the contexts it was opened in (and the block being edited, to go back to). */
   const [managing, setManaging] = createSignal(false);
+  const [shortcutsOpen, setShortcutsOpen] = createSignal(false);
   const [palette, setPalette] = createSignal<{ contexts: Context[]; editing: Editing | null } | null>(null);
   const loadKeymap = () =>
     api.keymap().then(
-      (k) => setKeymapLayers(k.layers, k.errors),
+      (k) => setKeymapLayers(k.layers, k.errors, k.user_path),
       (e) => setKeymapLayers([], [String(e)]),
     );
   const [graphMenu, setGraphMenu] = createSignal(false);
@@ -290,6 +292,7 @@ export default function App() {
         route().kind === "board" ||
         searching() ||
         palette() ||
+        shortcutsOpen() ||
         mermaidViewerOpen() ||
         (e.target as HTMLElement | null)?.closest("input, textarea, select, [contenteditable]")
       ) {
@@ -378,6 +381,7 @@ export default function App() {
           { id: "search.open", title: () => tr("Search", "Поиск"), run: () => setSearching(true) },
           { id: "page.find", title: () => tr("Find in page", "Поиск по странице"), enabled: () => !!graph() && route().kind !== "board", run: openPageFind },
           { id: "palette.open", title: () => tr("Commands", "Команды"), hidden: true, run: () => setPalette({ contexts: contexts(), editing: editing() }) },
+          { id: "shortcuts.open", title: () => tr("Keyboard shortcuts", "Горячие клавиши"), run: () => setShortcutsOpen(true) },
           { id: "nav.back", title: () => tr("Back", "Назад"), run: back },
           { id: "nav.forward", title: () => tr("Forward", "Вперёд"), run: forward },
           { id: "keymap.reload", title: () => tr("Reload keymap", "Перечитать раскладку клавиш"), run: () => void loadKeymap() },
@@ -423,7 +427,7 @@ export default function App() {
     requestAnimationFrame(() => requestAnimationFrame(() => c.run()));
   };
   const onKey = (e: KeyboardEvent) => {
-    if (e.isComposing || e.defaultPrevented || searching() || palette() || menuOpen() || mermaidViewerOpen()) return;
+    if (e.isComposing || e.defaultPrevented || searching() || palette() || shortcutsOpen() || menuOpen() || mermaidViewerOpen()) return;
     // In a text field, only global chords with a modifier: letters are typing.
     if ((e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) {
       if (/^(mod|ctrl|alt)\+/.test(chordOf(e) ?? "") && dispatch(e, ["global"])) e.preventDefault();
@@ -538,6 +542,18 @@ export default function App() {
               <IconHelp />
               {tr("Guide", "Справка")}
             </a>
+            <a
+              class="nav-item"
+              classList={{ active: shortcutsOpen() }}
+              title={(() => {
+                const k = keyHint("global", "shortcuts.open");
+                return k ? `${tr("Keyboard shortcuts", "Горячие клавиши")} (${k})` : tr("Keyboard shortcuts", "Горячие клавиши");
+              })()}
+              onClick={() => (narrow() && setLeftOpen(false), setShortcutsOpen(true))}
+            >
+              <IconKeyboard />
+              {tr("Shortcuts", "Клавиши")}
+            </a>
             <Show when={matchMedia("(pointer: coarse)").matches}>
               <a class="nav-item" onClick={() => (narrow() && setLeftOpen(false), openGestures())}>
                 <IconHand />
@@ -570,10 +586,24 @@ export default function App() {
           </nav>
           <div class="main-col">
             <header class="header">
-              <button class="icon-button" title={tr("Left sidebar (t l)", "Левая панель (t l)")} onClick={() => setLeftOpen(!leftOpen())}>
+              <button
+                class="icon-button"
+                title={(() => {
+                  const k = keyHint("global", "ui.toggle-left");
+                  return k ? `${tr("Left sidebar", "Левая панель")} (${k})` : tr("Left sidebar", "Левая панель");
+                })()}
+                onClick={() => setLeftOpen(!leftOpen())}
+              >
                 <IconSidebar />
               </button>
-              <button class="icon-button" title={`${tr("Search", "Поиск")} (${shortcut("K")})`} onClick={() => setSearching(true)}>
+              <button
+                class="icon-button"
+                title={(() => {
+                  const k = keyHint("global", "search.open");
+                  return k ? `${tr("Search", "Поиск")} (${k})` : tr("Search", "Поиск");
+                })()}
+                onClick={() => setSearching(true)}
+              >
                 <IconSearch />
               </button>
               <button
@@ -598,10 +628,24 @@ export default function App() {
                   <IconSync />
                 </button>
               </Show>
-              <button class="icon-button" title={`${tr("Back", "Назад")} (${isMac ? "⌘[" : "Alt+←"})`} onClick={back}>
+              <button
+                class="icon-button"
+                title={(() => {
+                  const k = keyHint("global", "nav.back");
+                  return k ? `${tr("Back", "Назад")} (${k})` : tr("Back", "Назад");
+                })()}
+                onClick={back}
+              >
                 <IconBack />
               </button>
-              <button class="icon-button" title={tr("Right sidebar (t r)", "Правая панель (t r)")} onClick={() => setRightOpen(!rightOpen())}>
+              <button
+                class="icon-button"
+                title={(() => {
+                  const k = keyHint("global", "ui.toggle-right");
+                  return k ? `${tr("Right sidebar", "Правая панель")} (${k})` : tr("Right sidebar", "Правая панель");
+                })()}
+                onClick={() => setRightOpen(!rightOpen())}
+              >
                 <IconSidebarRight />
               </button>
             </header>
@@ -646,6 +690,9 @@ export default function App() {
             <RightSidebar />
           </Show>
           <Show when={palette()}>{(p) => <Palette contexts={p().contexts} onClose={() => setPalette(null)} onRun={runFromPalette} />}</Show>
+          <Show when={shortcutsOpen()}>
+            <ShortcutsDialog activeContexts={contexts()} onClose={() => setShortcutsOpen(false)} />
+          </Show>
           <Show when={searching()}>
             <Search onClose={() => setSearching(false)} />
           </Show>

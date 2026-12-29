@@ -1,6 +1,6 @@
 // Typed wrappers over the Tauri commands in src-tauri/src/lib.rs (views from crates/api).
 
-import type { KeymapLayer } from "./commands";
+import type { Keymap, KeymapLayer } from "./commands";
 import { invoke } from "@tauri-apps/api/core";
 
 export type BlockKey = number;
@@ -484,7 +484,8 @@ export const api = {
   page: (name: string) => invoke<PageView>("page", { name }),
   boards: () => invoke<BoardSummary[]>("boards"),
   board: (name: string) => invoke<BoardView>("board", { name }),
-  keymap: () => invoke<{ layers: KeymapLayer[]; errors: string[] }>("keymap"),
+  keymap: () => invoke<{ layers: KeymapLayer[]; errors: string[]; user_path?: string | null }>("keymap"),
+  saveUserKeymap: (keymap: Keymap) => invoke<{ layers: KeymapLayer[]; errors: string[]; user_path?: string | null }>("save_user_keymap", { keymap }),
   plugins: () => invoke<PluginInfo[]>("plugins"),
   /** Trusts plugins with the files they have now: `[id, hash]` as listed. */
   trustPlugins: (plugins: [string, string][]) => invoke<PluginInfo[]>("trust_plugins", { plugins }),

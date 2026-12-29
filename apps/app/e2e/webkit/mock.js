@@ -170,7 +170,16 @@
     page: ({ name }) => structuredClone(pages[name] ?? { name, kind: "page", exists: false, blocks: [], types: [], properties: [] }),
     backlinks: () => [],
     recent_graphs: () => [],
-    keymap: () => window.__keymap ?? { layers: [], errors: [] },
+    keymap: () => window.__keymap ?? { layers: [], errors: [], user_path: "~/.config/ntpd/keymap.toml" },
+    save_user_keymap: ({ keymap }) => {
+      const cur = window.__keymap ?? { layers: [], errors: [], user_path: "~/.config/ntpd/keymap.toml" };
+      const rest = (cur.layers ?? []).filter((l) => l.source !== "user");
+      const hasAny = Object.values(keymap ?? {}).some((m) => m && Object.keys(m).length > 0);
+      const layers = hasAny ? [...rest, { source: "user", path: cur.user_path ?? "~/.config/ntpd/keymap.toml", keymap }] : rest;
+      window.__keymap = { layers, errors: cur.errors ?? [], user_path: cur.user_path ?? "~/.config/ntpd/keymap.toml" };
+      log.push({ cmd: "save_user_keymap", keymap });
+      return window.__keymap;
+    },
     // Plugins as the app core lists them: commands only for enabled ones (plugins.mjs).
     plugins: () => (window.__seedPlugins ?? []).map(({ all, ...p }) => ({ ...p, commands: p.enabled ? all : [] })),
     trust_plugins: ({ plugins: list }) => {
