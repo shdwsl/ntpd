@@ -442,7 +442,176 @@ end
 | \`checkbox\` | подпись | \`checked\`; \`item = obj, bind = "ключ"\` — ставит свойство сам; или \`on_change\` |
 | \`button\` | подпись | \`on_click\` |
 
-У всех: \`class\` (для CSS) и \`muted\`.
+У всех: \`class\` (строка или список классов \`{ "a", "b" }\` для CSS) и \`muted\` (\`true\` — приглушённый цвет).
+
+### Примеры всех элементов
+
+**Контейнеры и раскладка (\`card\`, \`stack\`, \`row\`, \`grid\`, \`divider\`):**
+
+\`\`\`lua
+-- Вертикальный столбец с отступом 8 px (простой список { … } работает так же)
+ui.stack{ gap = 8,
+  ui.row{ gap = 6, ui.title("Заголовок"), ui.badge("3", { color = "blue" }) },
+  ui.divider(),
+  -- Сетка из 3 колонок (от 1 до 12)
+  ui.grid{ columns = 3, gap = 10,
+    ui.card{ class = "box", ui.text("Ячейка 1") },
+    ui.card{ class = { "box", "accent" }, ui.text("Ячейка 2") },
+    -- Условие: если false/nil, элемент пропускается
+    show_third and ui.card{ ui.text("Ячейка 3") },
+  },
+}
+\`\`\`
+
+Динамический список из запроса передаётся первым аргументом в \`grid\`, \`stack\` или \`row\`:
+
+\`\`\`lua
+ui.grid(q:map(function(item)
+  return ui.card{ ui.title(item.name) }
+end), { columns = 2, gap = 8 })
+\`\`\`
+
+**Текст, Markdown, иконки и значки (\`title\`, \`text\`, \`md\`, \`icon\`, \`badge\`):**
+
+\`\`\`lua
+ui.stack{ gap = 6,
+  ui.row{
+    ui.icon("Book"),             -- иконка типа Book (из его frontmatter icon:)
+    ui.icon("🔥"),               -- или любой эмодзи напрямую
+    ui.title("Дюна"),            -- жирный заголовок
+  },
+  ui.text("Фрэнк Герберт, 1965", { muted = true }),
+  -- Полноценный Markdown: форматирование, списки, [[ссылки]] работают кликом
+  ui.md("Связано с [[Фантастика]] — **классика** жанра."),
+  -- Цвета badge: red, orange, yellow, green, teal, blue, purple, pink, gray или #hex
+  ui.row{
+    ui.badge("Читаю", { color = "blue" }),
+    ui.badge("Любимое", { color = "purple" }),
+    ui.badge("Черновик"),        -- без color — нейтральный серый
+  },
+}
+\`\`\`
+
+**Картинки и шкала прогресса (\`image\`, \`progress\`):**
+
+\`\`\`lua
+ui.stack{ gap = 6,
+  -- Обложка из свойства или файла в assets/, обрезается по высоте (fit = "cover" по умолчанию)
+  obj.cover and ui.image(obj.cover, { h = 150 }),
+  -- Вписать целиком без обрезки
+  ui.image("assets/schema.png", { h = 120, fit = "contain" }),
+  -- Прогресс: value и max (по умолчанию max = 100); при наведении видно «value / max»
+  ui.row{
+    ui.text("Готово 3 из 5", { muted = true }),
+    ui.progress(3, { max = 5 }),
+  },
+}
+\`\`\`
+
+**Ссылки (\`link\`):**
+
+\`\`\`lua
+ui.row{ gap = 10,
+  -- На объект (открывает страницу или зум в блок)
+  ui.link(obj.name, { item = obj }),
+  -- На страницу по имени
+  ui.link("Все проекты", { page = "Проекты" }),
+  -- На внешний адрес (http/https/mailto)
+  ui.link("Сайт", { url = "https://example.com" }),
+  -- Составная ссылка с детьми (текст можно не задавать)
+  ui.link{ item = obj, ui.icon("📄"), " Открыть" },
+}
+\`\`\`
+
+**Редактируемое свойство по схеме (\`prop\`):**
+
+\`\`\`lua
+-- Короткая запись: ui.prop(объект, "имя_свойства")
+-- Показывает виджет из схемы (звёзды, выбор enum, дату, ссылки) и позволяет менять прямо в карточке
+ui.row{
+  ui.prop(obj, "rating"),
+  ui.prop(obj, "status"),
+  ui.prop{ item = obj, key = "deadline" }, -- эквивалентная табличная запись
+}
+\`\`\`
+
+**Чекбоксы и кнопки (\`checkbox\`, \`button\`):**
+
+\`\`\`lua
+ui.stack{ gap = 6,
+  -- Чекбокс с bind сам записывает "true" / "false" в свойство объекта (без Lua-обработчика)
+  ui.checkbox("В избранном", {
+    checked = obj.favorite == "true",
+    item = obj,
+    bind = "favorite",
+  }),
+  -- Чекбокс с on_change для своей логики (v — новое состояние true/false)
+  ui.checkbox{
+    label = obj.name,
+    checked = obj.category == "done",
+    on_change = function(v) set_status(obj, v and "DONE" or "TODO") end,
+  },
+  -- Кнопка с обработчиком on_click
+  ui.row{
+    ui.button("В работу", { on_click = function() set_status(obj, "DOING") end }),
+    ui.button{
+      class = "accent-btn",
+      on_click = function() add_tag(obj, "важно") end,
+      ui.icon("⭐"), " Отметить",
+    },
+  },
+}
+\`\`\`
+
+**Витрина всех элементов сразу:** можно создать страницу и подключить к любому запросу (\`\` \`\`\`query view=ВитринаЭлементов \`\`), чтобы посмотреть все 16 элементов вживую.
+
+\`\`\`view name=ВитринаЭлементов
+return function(q, ctx)
+  local list = q:limit(6)
+  local done = q:where{ category = "done" }:count()
+  local total = q:count()
+  return ui.stack{ gap = 10,
+    ui.card{ class = "summary",
+      ui.row{ gap = 8,
+        ui.icon("🧩"),
+        ui.title("Витрина элементов (" .. total .. ")"),
+        ui.badge("collection", { color = "teal" }),
+        ui.badge("Lua UI", { color = "purple" }),
+      },
+      ui.text("Показаны первые " .. list:count() .. " из " .. total, { muted = true }),
+      ui.progress(done, { max = math.max(total, 1) }),
+      ui.divider(),
+      ui.md("Поддерживается **Markdown**, \`код\` и кликабельные ссылки."),
+    },
+    ui.grid(list:map(function(item)
+      return ui.card{ class = "demo-card", gap = 6,
+        item.cover and ui.image(item.cover, { h = 110 }),
+        ui.row{ gap = 6,
+          ui.icon(item.types[1] or "📝"),
+          ui.link(item.name, { item = item }),
+          item.status and ui.badge(item.status, { color = item.category == "done" and "green" or "blue" }),
+        },
+        ui.text(item.page, { muted = true }),
+        item.rating and ui.prop(item, "rating"),
+        ui.divider(),
+        ui.row{ gap = 8,
+          ui.checkbox{
+            label = "Готово",
+            checked = item.category == "done",
+            on_change = function(v) set_status(item, v and "DONE" or "TODO") end,
+          },
+          ui.button("★", {
+            on_click = function() set(item, "rating", 5) end,
+          }),
+        },
+      }
+    end), { columns = 2, gap = 10 }),
+  }
+end
+/* css */
+.summary { border-left: 3px solid var(--accent); }
+.demo-card { display: flex; flex-direction: column; gap: 6px; }
+\`\`\`
 
 ## Обработчики
 
@@ -1063,7 +1232,176 @@ equivalent to \`ui.stack\`. \`cond and ui.badge(x)\` renders nothing when \`cond
 | \`checkbox\` | label | \`checked\`; \`item = obj, bind = "key"\` updates the property automatically; or \`on_change\` |
 | \`button\` | label | \`on_click\` |
 
-All elements accept \`class\` (for CSS) and \`muted\`.
+All elements accept \`class\` (a string or a list of class names \`{ "a", "b" }\` for CSS) and \`muted\` (\`true\` for muted text color).
+
+### Examples of all elements
+
+**Containers and layout (\`card\`, \`stack\`, \`row\`, \`grid\`, \`divider\`):**
+
+\`\`\`lua
+-- Vertical column with 8 px gap (a plain list { … } works the same way)
+ui.stack{ gap = 8,
+  ui.row{ gap = 6, ui.title("Heading"), ui.badge("3", { color = "blue" }) },
+  ui.divider(),
+  -- 3-column grid (1 to 12 columns)
+  ui.grid{ columns = 3, gap = 10,
+    ui.card{ class = "box", ui.text("Cell 1") },
+    ui.card{ class = { "box", "accent" }, ui.text("Cell 2") },
+    -- Conditional element: false/nil is safely skipped
+    show_third and ui.card{ ui.text("Cell 3") },
+  },
+}
+\`\`\`
+
+A dynamic list from a query can be passed as the first argument to \`grid\`, \`stack\`, or \`row\`:
+
+\`\`\`lua
+ui.grid(q:map(function(item)
+  return ui.card{ ui.title(item.name) }
+end), { columns = 2, gap = 8 })
+\`\`\`
+
+**Text, Markdown, icons, and badges (\`title\`, \`text\`, \`md\`, \`icon\`, \`badge\`):**
+
+\`\`\`lua
+ui.stack{ gap = 6,
+  ui.row{
+    ui.icon("Book"),             -- icon of the Book type (from its icon: frontmatter)
+    ui.icon("🔥"),               -- or any emoji directly
+    ui.title("Dune"),            -- bold heading
+  },
+  ui.text("Frank Herbert, 1965", { muted = true }),
+  -- Full Markdown: formatting, lists, and clickable [[links]]
+  ui.md("Related to [[Sci-Fi]] — a **classic** novel."),
+  -- Badge colors: red, orange, yellow, green, teal, blue, purple, pink, gray, or #hex
+  ui.row{
+    ui.badge("Reading", { color = "blue" }),
+    ui.badge("Favorite", { color = "purple" }),
+    ui.badge("Draft"),           -- neutral gray when color is omitted
+  },
+}
+\`\`\`
+
+**Images and progress bar (\`image\`, \`progress\`):**
+
+\`\`\`lua
+ui.stack{ gap = 6,
+  -- Cover from a property or assets/ file, cropped to height (fit = "cover" by default)
+  obj.cover and ui.image(obj.cover, { h = 150 }),
+  -- Fit entire image without cropping
+  ui.image("assets/diagram.png", { h = 120, fit = "contain" }),
+  -- Progress bar: value and max (default max = 100); hover tooltip shows "value / max"
+  ui.row{
+    ui.text("3 of 5 done", { muted = true }),
+    ui.progress(3, { max = 5 }),
+  },
+}
+\`\`\`
+
+**Links (\`link\`):**
+
+\`\`\`lua
+ui.row{ gap = 10,
+  -- To an object (opens its page or zooms into the block)
+  ui.link(obj.name, { item = obj }),
+  -- To a page by name
+  ui.link("All projects", { page = "Projects" }),
+  -- To an external URL (http/https/mailto)
+  ui.link("Website", { url = "https://example.com" }),
+  -- Link with child elements (text is optional)
+  ui.link{ item = obj, ui.icon("📄"), " Open" },
+}
+\`\`\`
+
+**Schema-driven editable property (\`prop\`):**
+
+\`\`\`lua
+-- Shorthand: ui.prop(object, "property_key")
+-- Uses the schema widget (stars, enum picker, date, refs) and edits inline
+ui.row{
+  ui.prop(obj, "rating"),
+  ui.prop(obj, "status"),
+  ui.prop{ item = obj, key = "deadline" }, -- equivalent table form
+}
+\`\`\`
+
+**Checkboxes and buttons (\`checkbox\`, \`button\`):**
+
+\`\`\`lua
+ui.stack{ gap = 6,
+  -- Checkbox with bind writes "true" / "false" directly to the property (no Lua handler needed)
+  ui.checkbox("Favorite", {
+    checked = obj.favorite == "true",
+    item = obj,
+    bind = "favorite",
+  }),
+  -- Checkbox with on_change for custom logic (v is the new true/false state)
+  ui.checkbox{
+    label = obj.name,
+    checked = obj.category == "done",
+    on_change = function(v) set_status(obj, v and "DONE" or "TODO") end,
+  },
+  -- Button with on_click handler
+  ui.row{
+    ui.button("Start", { on_click = function() set_status(obj, "DOING") end }),
+    ui.button{
+      class = "accent-btn",
+      on_click = function() add_tag(obj, "important") end,
+      ui.icon("⭐"), " Highlight",
+    },
+  },
+}
+\`\`\`
+
+**All-in-one showcase:** create this view page and attach it to any query (\`\` \`\`\`query view=ElementsShowcase \`\`) to see all 16 elements live.
+
+\`\`\`view name=ElementsShowcase
+return function(q, ctx)
+  local list = q:limit(6)
+  local done = q:where{ category = "done" }:count()
+  local total = q:count()
+  return ui.stack{ gap = 10,
+    ui.card{ class = "summary",
+      ui.row{ gap = 8,
+        ui.icon("🧩"),
+        ui.title("Elements showcase (" .. total .. ")"),
+        ui.badge("collection", { color = "teal" }),
+        ui.badge("Lua UI", { color = "purple" }),
+      },
+      ui.text("Showing first " .. list:count() .. " of " .. total, { muted = true }),
+      ui.progress(done, { max = math.max(total, 1) }),
+      ui.divider(),
+      ui.md("Supports **Markdown**, \`code\`, and clickable links."),
+    },
+    ui.grid(list:map(function(item)
+      return ui.card{ class = "demo-card", gap = 6,
+        item.cover and ui.image(item.cover, { h = 110 }),
+        ui.row{ gap = 6,
+          ui.icon(item.types[1] or "📝"),
+          ui.link(item.name, { item = item }),
+          item.status and ui.badge(item.status, { color = item.category == "done" and "green" or "blue" }),
+        },
+        ui.text(item.page, { muted = true }),
+        item.rating and ui.prop(item, "rating"),
+        ui.divider(),
+        ui.row{ gap = 8,
+          ui.checkbox{
+            label = "Done",
+            checked = item.category == "done",
+            on_change = function(v) set_status(item, v and "DONE" or "TODO") end,
+          },
+          ui.button("★", {
+            on_click = function() set(item, "rating", 5) end,
+          }),
+        },
+      }
+    end), { columns = 2, gap = 10 }),
+  }
+end
+/* css */
+.summary { border-left: 3px solid var(--accent); }
+.demo-card { display: flex; flex-direction: column; gap: 6px; }
+\`\`\`
 
 ## Handlers
 
