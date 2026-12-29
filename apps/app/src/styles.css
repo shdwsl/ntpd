@@ -587,6 +587,8 @@ code.inline-code.copied {
 }
 .code-block pre {
   margin: 0;
+  /* Empty fences still need room for the 28px copy button and its 7px insets. */
+  min-height: 42px;
   padding-right: 42px;
 }
 .code-copy {

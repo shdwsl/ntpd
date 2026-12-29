@@ -29,6 +29,8 @@ try {
         types: [],
         properties: [],
         blocks: [
+          block(8, "```lua\n\n```"),
+          block(9, "```css\n\n```"),
           block(10, "```sh\nls -la\npwd\n```"),
           block(11, "Запусти `git status --short` и проверь [`docs`](https://example.com)"),
           block(12, "```mermaid\ngraph TD\n  A --> B\n```"),
@@ -51,6 +53,16 @@ try {
   await page.goto("http://localhost:1420/");
   const copyBtn = page.locator('[data-block="10"] .code-block button.code-copy');
   await copyBtn.waitFor();
+
+  // Empty fences from the Lua and CSS slash commands must not spill into the next row.
+  for (const key of [8, 9]) {
+    const block = page.locator(`[data-block="${key}"] .code-block`);
+    const pre = await block.locator("pre").boundingBox();
+    const button = await block.locator(".code-copy").boundingBox();
+    const next = await page.locator(`[data-block="${key + 1}"] .code-block`).boundingBox();
+    assert.ok(button.y + button.height <= pre.y + pre.height, "copy button fits inside an empty code block");
+    assert.ok(pre.y + pre.height < next.y, "adjacent code blocks have a visible gap");
+  }
 
   // 1. Clicking copy button on a code block copies without trailing newline and doesn't enter edit mode.
   await copyBtn.click();
