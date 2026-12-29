@@ -1710,6 +1710,22 @@ mark {
 .query-list li {
   padding: 1px 0;
 }
+.query-list li.is-task {
+  list-style: none;
+  margin-left: -18px;
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+.query-list li.is-task.done .item-name,
+.query-list li.is-task.canceled .item-name {
+  text-decoration: line-through;
+  color: var(--fg-muted);
+}
+.query-list li.is-task .item-page {
+  margin-left: auto;
+  flex: none;
+}
 .list-group-head {
   font-weight: 600;
   font-size: 0.9em;

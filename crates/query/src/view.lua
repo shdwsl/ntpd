@@ -27,6 +27,7 @@ local MAIN = {
 	divider = false,
 	checkbox = "label",
 	button = "label",
+	status = "item",
 }
 
 for kind, main in pairs(MAIN) do
@@ -70,6 +71,14 @@ for kind, main in pairs(MAIN) do
 		end
 		if kind == "prop" and type(n.props.item) == "table" and n.props.key ~= nil then
 			n.props.value = n.props.item[n.props.key]
+		end
+		if kind == "status" and type(n.props.item) == "table" then
+			if n.props.status == nil then
+				n.props.status = n.props.item.status
+			end
+			if n.props.content == nil then
+				n.props.content = n.props.item.content
+			end
 		end
 		return n
 	end

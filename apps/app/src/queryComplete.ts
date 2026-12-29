@@ -120,6 +120,7 @@ const UI_PRIMITIVES: Fn[] = [
   ["divider", "divider()", 9, "horizontal divider", "разделитель"],
   ["checkbox", 'checkbox{ label = "", checked = , on_change = function(v)  end }', 19, "checkbox (bind or on_change)", "флажок (bind или on_change)"],
   ["button", 'button{ label = "", on_click = function()  end }', 17, "button with click handler", "кнопка с обработчиком"],
+  ["status", "status()", 7, "interactive task status button", "кнопка статуса задачи (ЛКМ/ПКМ)"],
 ];
 
 const OPT_CLASS: Fn = ["class", 'class = ""', 9, "CSS class or list of classes", "CSS-класс или список классов"];
@@ -188,6 +189,11 @@ const UI_OPTIONS: Record<string, Fn[]> = {
   button: [
     OPT_LABEL,
     ["on_click", "on_click = function()  end", 22, "click handler", "обработчик нажатия"],
+    OPT_CLASS,
+  ],
+  status: [
+    OPT_ITEM,
+    ["label", "label = true", 12, "show status word next to icon", "показать текст статуса рядом с иконкой"],
     OPT_CLASS,
   ],
 };
@@ -322,6 +328,7 @@ const CSS_CLASSES: Entry[] = [
   ["ui-divider", "ui.divider hr", "разделитель (ui.divider)"],
   ["ui-check", "ui.checkbox label", "флажок (ui.checkbox)"],
   ["ui-button", "ui.button button", "кнопка (ui.button)"],
+  ["ui-status", "ui.status task button", "кнопка статуса задачи (ui.status)"],
   ["ui-host", "view root wrapper", "корень представления"],
 ];
 

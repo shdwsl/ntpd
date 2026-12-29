@@ -436,6 +436,7 @@ end
 | \`icon\` | имя типа (его иконка) или эмодзи | |
 | \`badge\` | текст | \`color\` — имя цвета (\`green\`, \`red\`…) |
 | \`prop\` | \`ui.prop(obj, "ключ")\` | рисует и правит свойство по схеме: звёзды, enum, даты |
+| \`status\` | \`ui.status(obj)\` | кнопка статуса задачи как на обычном блоке (ЛКМ — завершить/вернуть, ПКМ — все статусы); \`label = true\` — с подписью |
 | \`link\` | текст | \`item = obj\`, \`page = "Имя"\` или \`url = "https://…"\` |
 | \`progress\` | число | \`max\` (100) |
 | \`divider\` | | |
@@ -535,6 +536,21 @@ ui.row{
 }
 \`\`\`
 
+**Кнопка статуса задачи (\`status\`):**
+
+\`\`\`lua
+-- Нативный переключатель статуса блока: ЛКМ завершает/возвращает по workflow типа,
+-- ПКМ открывает меню всех статусов (TODO, DOING, DONE, CANCELED и кастомные статусы типа)
+ui.row{ gap = 6,
+  ui.status(t),                    -- иконка статуса, как на обычном блоке задачи
+  ui.link(t.name, { item = t }),   -- клик открывает блок задачи
+  ui.link(t.page, { page = t.page, muted = true }),
+}
+
+-- С текстовой подписью статуса рядом с иконкой (удобно для кастомных workflow)
+ui.status(t, { label = true })
+\`\`\`
+
 **Чекбоксы и кнопки (\`checkbox\`, \`button\`):**
 
 \`\`\`lua
@@ -563,7 +579,7 @@ ui.stack{ gap = 6,
 }
 \`\`\`
 
-**Витрина всех элементов сразу:** можно создать страницу и подключить к любому запросу (\`\` \`\`\`query view=ВитринаЭлементов \`\`), чтобы посмотреть все 16 элементов вживую.
+**Витрина всех элементов сразу:** можно создать страницу и подключить к любому запросу (\`\` \`\`\`query view=ВитринаЭлементов \`\`), чтобы посмотреть все 17 элементов вживую.
 
 \`\`\`view name=ВитринаЭлементов
 return function(q, ctx)
@@ -587,7 +603,7 @@ return function(q, ctx)
       return ui.card{ class = "demo-card", gap = 6,
         item.cover and ui.image(item.cover, { h = 110 }),
         ui.row{ gap = 6,
-          ui.icon(item.types[1] or "📝"),
+          item.status and ui.status(item) or ui.icon(item.types[1] or "📝"),
           ui.link(item.name, { item = item }),
           item.status and ui.badge(item.status, { color = item.category == "done" and "green" or "blue" }),
         },
@@ -1226,6 +1242,7 @@ equivalent to \`ui.stack\`. \`cond and ui.badge(x)\` renders nothing when \`cond
 | \`icon\` | type name (its icon) or emoji | |
 | \`badge\` | text | \`color\` — color name (\`green\`, \`red\`…) |
 | \`prop\` | \`ui.prop(obj, "key")\` | renders and edits a property using its schema: stars, enum, dates |
+| \`status\` | \`ui.status(obj)\` | native task status button (click toggles, right-click opens all workflow statuses); \`label = true\` shows the status text |
 | \`link\` | text | \`item = obj\`, \`page = "Name"\`, or \`url = "https://…"\` |
 | \`progress\` | number | \`max\` (100) |
 | \`divider\` | | |
@@ -1325,6 +1342,21 @@ ui.row{
 }
 \`\`\`
 
+**Task status button (\`status\`):**
+
+\`\`\`lua
+-- Native task status control: click toggles done/reopen using the type's workflow,
+-- right-click opens a menu with every status (TODO, DOING, DONE, CANCELED, or custom workflow)
+ui.row{ gap = 6,
+  ui.status(t),                    -- same status icon as on a regular task block
+  ui.link(t.name, { item = t }),   -- click opens the task block
+  ui.link(t.page, { page = t.page, muted = true }),
+}
+
+-- With the status word shown next to the icon (useful for custom workflows)
+ui.status(t, { label = true })
+\`\`\`
+
 **Checkboxes and buttons (\`checkbox\`, \`button\`):**
 
 \`\`\`lua
@@ -1353,7 +1385,7 @@ ui.stack{ gap = 6,
 }
 \`\`\`
 
-**All-in-one showcase:** create this view page and attach it to any query (\`\` \`\`\`query view=ElementsShowcase \`\`) to see all 16 elements live.
+**All-in-one showcase:** create this view page and attach it to any query (\`\` \`\`\`query view=ElementsShowcase \`\`) to see all 17 elements live.
 
 \`\`\`view name=ElementsShowcase
 return function(q, ctx)
@@ -1377,7 +1409,7 @@ return function(q, ctx)
       return ui.card{ class = "demo-card", gap = 6,
         item.cover and ui.image(item.cover, { h = 110 }),
         ui.row{ gap = 6,
-          ui.icon(item.types[1] or "📝"),
+          item.status and ui.status(item) or ui.icon(item.types[1] or "📝"),
           ui.link(item.name, { item = item }),
           item.status and ui.badge(item.status, { color = item.category == "done" and "green" or "blue" }),
         },

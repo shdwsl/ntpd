@@ -493,8 +493,21 @@ fn views_build_ui_trees_and_run_handlers() {
     );
 
     let list = r#"return function(q) return ui.stack(q:sort("name"):map(function(b) return ui.text(b.name) end)) end"#;
-    let t = render_view(&env, list, &ViewInput::Collection(books), Limits::default()).unwrap();
+    let t = render_view(&env, list, &ViewInput::Collection(books.clone()), Limits::default()).unwrap();
     assert_eq!(t[0]["children"][0]["props"]["text"], "Dune");
+
+    // `ui.status(obj)` carries the block ref, current status, and block content for inline edits.
+    let task_ref = books
+        .iter()
+        .copied()
+        .find(|r| matches!(r, ItemRef::Block(_)))
+        .expect("block book");
+    let status_view = r#"return function(t) return ui.row{ ui.status(t), ui.status(t, { label = true }) } end"#;
+    let st = render_view(&env, status_view, &ViewInput::Each(vec![task_ref]), Limits::default()).unwrap();
+    assert_eq!(st[0]["children"][0]["t"], "status");
+    assert_eq!(st[0]["children"][0]["props"]["item"]["kind"], "block");
+    assert!(st[0]["children"][0]["props"]["content"].is_string());
+    assert_eq!(st[0]["children"][1]["props"]["label"], true);
 
     let bad = |src: &str| {
         render_view(&env, src, &ViewInput::Collection(vec![]), Limits::default()).unwrap_err()

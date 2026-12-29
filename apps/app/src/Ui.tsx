@@ -12,6 +12,7 @@ import { tr } from "./i18n";
 import { clickLink, enhanceCode } from "./html";
 import { render } from "./markdown";
 import { colorOf, PropsBox } from "./Props";
+import { TaskStatusButton } from "./TaskStatus";
 import { exec, navigate, openPage, setError, typeIcon, version, viewEvent } from "./state";
 
 interface Node {
@@ -37,6 +38,7 @@ const BASE = `
 .ui-divider { border: none; border-top: 1px solid var(--line); margin: 4px 0; width: 100%; }
 .ui-button { font: inherit; border: 1px solid var(--line); background: var(--bg-secondary); color: var(--fg); border-radius: 4px; padding: 2px 10px; cursor: pointer; }
 .ui-button:hover { border-color: var(--fg-faint); }
+.ui-status-labeled { width: auto; display: inline-flex; align-items: center; gap: 5px; font: 600 12px/1 var(--font); }
 .ui-check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .ui-md p { margin: 0; }
 .ui-error { color: var(--danger); font: 12px var(--mono); white-space: pre-wrap; }
@@ -196,6 +198,18 @@ function UiNode(props: { node: Node | string; target: ViewTarget }): JSX.Element
           {str(p.label)}
           <Children node={n} target={props.target} />
         </button>
+      </Match>
+      <Match when={n.t === "status" && isItem(p.item) && p.item.kind === "block" && p.item}>
+        {(item) => (
+          <TaskStatusButton
+            block={(item() as UiItem).key}
+            content={str(p.content)}
+            types={(item() as UiItem).types}
+            class={cls("ui-status")}
+            label={!!p.label}
+            allowEmpty
+          />
+        )}
       </Match>
     </Switch>
   );

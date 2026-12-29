@@ -1,10 +1,10 @@
 import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, useContext } from "solid-js";
 import { api, type BlockKey, type BlockView } from "./api";
+import { TaskStatusButton } from "./TaskStatus";
 import { dragging, drop, startDrag, takeSuppressedClick } from "./dnd";
 import { codeNewlineIndent, fenceForEnter, fenceForIndent, hasCodeFence, highlightBlockCode, indentLines } from "./highlight";
 import { lang, tr } from "./i18n";
 import {
-  type Category,
   isCheckedText,
   isChecklistProps,
   markerInfo,
@@ -14,7 +14,6 @@ import {
   subtaskProgress,
   type TaskProgress,
   toggleCheckedText,
-  toggleMarker,
 } from "./markdown";
 import { copyText, type MenuEntry, openMenu } from "./Menu";
 import { copyRich, outlineHtml, outlineText, stripChecklistMarks } from "./clipboard";
@@ -23,8 +22,8 @@ import { dispatch } from "./commands";
 import { findCommands, type SlashCommand } from "./slash";
 import { importAudioDialog, openVoiceRecorder } from "./VoiceRecorder";
 import { clickLink, Html } from "./html";
-import { colorOf, emptyFields, hiddenCount, PROPERTY_LINE, PropsBox, withProperty } from "./Props";
-import { mod as modKey, shortcut } from "./platform";
+import { emptyFields, hiddenCount, PROPERTY_LINE, PropsBox, withProperty } from "./Props";
+import { mod as modKey } from "./platform";
 import { isQuery, QueryBlock } from "./Query";
 import { luaComplete, openFence, type LuaSuggestion } from "./queryComplete";
 import { completeLink } from "./linkComplete";
@@ -296,40 +295,6 @@ function bulletMenu(b: BlockView, page: string, readonly: boolean, inChecklist: 
   return items.filter((it, i, all) => it !== "separator" || (i > 0 && all[i - 1] !== "separator" && i < all.length - 1));
 }
 
-/** Task status icons by category, as in Logseq (Tabler circle family). */
-function StatusIcon(props: { category: Category }) {
-  return (
-    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-      {props.category === "active" ? (
-        <>
-          <path d="M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0 -18z" />
-          <path d="M12 3v18a9 9 0 0 0 0 -18z" fill="currentColor" />
-        </>
-      ) : props.category === "done" ? (
-        <>
-          <path d="M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0 -18z" fill="currentColor" stroke="none" />
-          <path d="M8.5 12.5l2.5 2.5l4.5 -5" stroke="var(--bg)" />
-        </>
-      ) : props.category === "canceled" ? (
-        <>
-          <path d="M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0 -18z" />
-          <path d="M9.5 9.5l5 5m0 -5l-5 5" />
-        </>
-      ) : (
-        <path d="M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0 -18z" />
-      )}
-    </svg>
-  );
-}
-
-const categoryName = (c: Category): string =>
-  ({
-    todo: tr("to do", "сделать"),
-    active: tr("in progress", "в работе"),
-    done: tr("done", "готово"),
-    canceled: tr("canceled", "отменено"),
-  })[c];
-
 function ProgressBadge(props: { progress: TaskProgress; checklist?: boolean }) {
   const pct = () => (props.progress.total > 0 ? Math.round((props.progress.done / props.progress.total) * 100) : 0);
   const complete = () => props.progress.total > 0 && props.progress.done === props.progress.total;
@@ -418,32 +383,6 @@ function Rendered(props: { block: BlockView; readonly?: boolean; inChecklist?: b
     }
     return items;
   };
-  const toggle = (e: Event) => {
-    e.stopPropagation();
-    if (props.readonly) return;
-    void exec({ cmd: "set_content", block: props.block.key, content: toggleMarker(props.block.content, wf()) });
-  };
-  const setMarker = (word: string | null) => {
-    const rest = parts()[1];
-    const content = word ? (rest ? `${word} ${rest}` : word) : rest;
-    void exec({ cmd: "set_content", block: props.block.key, content }, null);
-  };
-  /** Right click on the status icon: every status of the block's workflow. */
-  const statusMenu = (): MenuEntry[] => [
-    ...wf().values.map((v) => ({
-      label: v.name,
-      hint: categoryName(markerInfo(v.name, wf()).category),
-      checked: v.name === parts()[0],
-      icon: (
-        <span class={`task status-${markerInfo(v.name, wf()).category}`} style={v.color ? { color: colorOf(v.color) } : undefined}>
-          <StatusIcon category={markerInfo(v.name, wf()).category} />
-        </span>
-      ),
-      run: () => setMarker(v.name),
-    })),
-    "separator",
-    { label: tr("Remove status", "Убрать статус"), run: () => setMarker(null) },
-  ];
   const edit = () => !props.readonly && (select(null), setEditing({ block: props.block.key, caret: props.block.content.length, pane }));
   const onClick = (e: MouseEvent) => {
     if (clickLink(e) || props.readonly) return;
@@ -455,23 +394,7 @@ function Rendered(props: { block: BlockView; readonly?: boolean; inChecklist?: b
   };
   return (
     <div class="rendered" classList={{ done: info()?.category === "done" || checked(), canceled: info()?.category === "canceled" }} onClick={onClick}>
-      <Show when={parts()[0]}>
-        {(m) => (
-          <button
-            class={`task status-${info()!.category}`}
-            style={info()!.color ? { color: colorOf(info()!.color) } : undefined}
-            title={tr(
-              `${m()} (${categoryName(info()!.category)}) — click to ${info()!.category === "done" ? "reopen" : "complete"} (${shortcut("Enter")} to cycle)`,
-              `${m()} (${categoryName(info()!.category)}) — нажмите, чтобы ${info()!.category === "done" ? "вернуть" : "завершить"} (${shortcut("Enter")} — по кругу)`,
-            )}
-            disabled={props.readonly}
-            onClick={toggle}
-            onContextMenu={(e) => !props.readonly && openMenu(e, statusMenu())}
-          >
-            <StatusIcon category={info()!.category} />
-          </button>
-        )}
-      </Show>
+      <TaskStatusButton block={props.block.key} content={props.block.content} types={props.block.types} readonly={props.readonly} showShortcut />
       <Show when={isChecklist()}>
         <button
           class="checklist-icon"

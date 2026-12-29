@@ -7,6 +7,7 @@ import { tr } from "./i18n";
 import { openMenuAt, Picker } from "./Menu";
 import { pluginViews } from "./plugins";
 import { UiRoot } from "./Ui";
+import { TaskStatusButton } from "./TaskStatus";
 import { clickLink, Html } from "./html";
 import { formatProgress, markerInfo, render, splitMarker } from "./markdown";
 import { colorOf, withProperty } from "./Props";
@@ -505,14 +506,21 @@ function List(props: { items: ItemView[] }) {
   return (
     <ul class="query-list">
       <For each={props.items}>
-        {(i) => (
-          <li>
-            <Name item={i} />
-            <Show when={i.kind === "block"}>
-              <span class="item-page">{i.page}</span>
-            </Show>
-          </li>
-        )}
+        {(i) => {
+          const isTask = () => i.kind === "block" && i.block !== null && !!i.status;
+          const cat = () => (isTask() ? markerInfo(i.status!, workflowFor(i.types)).category : null);
+          return (
+            <li classList={{ "is-task": isTask(), done: cat() === "done", canceled: cat() === "canceled" }}>
+              <Show when={isTask()}>
+                <TaskStatusButton block={i.block!} content={i.content} types={i.types} />
+              </Show>
+              <Name item={i} noStatus={isTask()} />
+              <Show when={i.kind === "block"}>
+                <span class="item-page">{i.page}</span>
+              </Show>
+            </li>
+          );
+        }}
       </For>
     </ul>
   );

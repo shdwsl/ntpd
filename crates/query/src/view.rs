@@ -17,7 +17,7 @@ pub(crate) const PRELUDE: &str = include_str!("view.lua");
 
 const KINDS: &[&str] = &[
     "card", "stack", "row", "grid", "text", "title", "md", "image", "icon", "badge", "prop",
-    "link", "progress", "divider", "checkbox", "button",
+    "link", "progress", "divider", "checkbox", "button", "status",
 ];
 const MAX_NODES: usize = 5000;
 const MAX_DEPTH: usize = 32;
