@@ -26,7 +26,7 @@ import { clickLink, Html } from "./html";
 import { colorOf, emptyFields, hiddenCount, PROPERTY_LINE, PropsBox, withProperty } from "./Props";
 import { mod as modKey, shortcut } from "./platform";
 import { isQuery, QueryBlock } from "./Query";
-import { luaComplete, type LuaSuggestion } from "./queryComplete";
+import { luaComplete, openFence, type LuaSuggestion } from "./queryComplete";
 import { completeLink } from "./linkComplete";
 import { isTransform, TransformBlock } from "./Transform";
 import { codeLangs } from "./plugins";
@@ -46,6 +46,7 @@ import {
   openPage,
   pageOf,
   PaneContext,
+  schema,
   select,
   selection,
   setCollapsedFor,
@@ -138,7 +139,7 @@ export function Block(props: { block: BlockView; page: string; readonly?: boolea
             )}
           </Show>
           <Show when={isEditing()} fallback={<Rendered block={props.block} readonly={props.readonly} inChecklist={props.inChecklist} />}>
-            <Editor block={props.block} />
+            <Editor block={props.block} page={props.page} />
           </Show>
           <PropsBox
             entries={props.block.properties.filter(([k]) => k !== "conflict" && k !== "checklist")}
@@ -554,6 +555,12 @@ interface Suggestion {
   lua?: LuaSuggestion;
 }
 
+interface PopupPos {
+  left: number;
+  top?: number;
+  bottom?: number;
+}
+
 interface Autocomplete {
   /** `propkey`: a line `::query` (as Logseq's `::`); `propvalue`: a line `key:: query`. */
   kind: "page" | "board" | "block" | "tag" | "slash" | "template" | "propkey" | "propvalue" | "lua";
@@ -563,6 +570,43 @@ interface Autocomplete {
   sel: number;
   /** Comma-separated property value (`tags::` or `many: true`). */
   multi?: boolean;
+  /** Caret-anchored position inside a multi-line code editor. */
+  pos?: PopupPos;
+}
+
+/** Measures the caret position inside `ta` relative to its offset parent so code popups
+ *  appear next to the line being edited rather than below a long block. */
+function caretPopupPos(ta: HTMLTextAreaElement, offset: number): PopupPos | undefined {
+  if (!ta.isConnected || ta.clientWidth <= 0) return undefined;
+  const cs = getComputedStyle(ta);
+  const mirror = document.createElement("div");
+  mirror.style.cssText =
+    "position:fixed;top:-9999px;left:-9999px;visibility:hidden;pointer-events:none;white-space:pre-wrap;overflow-wrap:break-word;word-break:break-word;";
+  mirror.style.boxSizing = cs.boxSizing;
+  mirror.style.width = `${ta.clientWidth}px`;
+  mirror.style.font = cs.font;
+  mirror.style.lineHeight = cs.lineHeight;
+  mirror.style.letterSpacing = cs.letterSpacing;
+  mirror.style.padding = cs.padding;
+  mirror.style.border = cs.border;
+  mirror.style.tabSize = cs.tabSize;
+  mirror.append(document.createTextNode(ta.value.slice(0, offset)));
+  const mark = document.createElement("span");
+  mark.textContent = "\u200b";
+  mirror.append(mark);
+  document.body.append(mirror);
+  const markTop = mark.offsetTop;
+  const markHeight = mark.offsetHeight || parseFloat(cs.lineHeight) || 20;
+  const markLeft = mark.offsetLeft;
+  mirror.remove();
+
+  const left = Math.max(0, Math.min(markLeft, Math.max(0, ta.clientWidth - 260)));
+  const below = markTop + markHeight + 4;
+  const rect = ta.getBoundingClientRect();
+  if (rect.top + below + 220 > window.innerHeight && markTop > 180) {
+    return { left, bottom: Math.max(0, ta.offsetHeight - markTop + 4) };
+  }
+  return { left, top: below };
 }
 
 /** What the core keeps of typed text (`normalize_content`, without closing fences): no
@@ -577,12 +621,13 @@ const TAG_REST = new RegExp(`^${TAG_CHARS}`);
 const tagRef = (name: string) =>
   new RegExp(`^${TAG_CHARS}$`).test(name) && !/[.:]$/.test(name) ? `#${name}` : `#[[${name}]]`;
 
-function Editor(props: { block: BlockView }) {
+function Editor(props: { block: BlockView; page: string }) {
   let ta!: HTMLTextAreaElement;
   const key = props.block.key;
   const [text, setText] = createSignal(props.block.content);
   const [ac, setAc] = createSignal<Autocomplete | null>(null);
   let acRequest = 0;
+  const isViewPage = () => props.page.toLowerCase() in schema().views;
 
   const resize = () => {
     ta.style.height = "auto";
@@ -632,12 +677,23 @@ function Editor(props: { block: BlockView }) {
 
   const suggest = async () => {
     const before = ta.value.slice(0, ta.selectionStart);
-    // A query's code: the API, types, keys and values (queryComplete.ts); nothing else there.
-    if (/^```(query|transform)\b/.test(ta.value)) {
+    // Code fences: ```query / ```transform everywhere, plus ```lua / ```css on `kind: view` pages.
+    const viewPage = isViewPage();
+    if (openFence(before, viewPage)) {
       const req = ++acRequest;
-      const c = await luaComplete(before);
+      const c = await luaComplete(before, { viewPage, page: props.page });
       if (req !== acRequest) return;
-      return setAc(c ? { kind: "lua", start: c.start, items: c.items.map((lua) => ({ label: lua.label, detail: lua.detail, lua })), sel: c.eager ? 0 : -1 } : null);
+      return setAc(
+        c
+          ? {
+              kind: "lua",
+              start: c.start,
+              items: c.items.map((lua) => ({ label: lua.label, detail: lua.detail, lua })),
+              sel: c.eager ? 0 : -1,
+              pos: caretPopupPos(ta, c.start),
+            }
+          : null,
+      );
     }
     // `/template <query>` or `/шаблон <query>` opens the live template picker.
     const tpl = /(?:^|\s)\/(?:template|шаблон)\s+([^\n]*)$/i.exec(before);
@@ -1018,7 +1074,18 @@ function Editor(props: { block: BlockView }) {
       />
       <Show when={ac()}>
         {(a) => (
-          <div class="popup">
+          <div
+            class="popup"
+            style={
+              a().pos
+                ? {
+                    left: `${a().pos!.left}px`,
+                    top: a().pos!.top !== undefined ? `${a().pos!.top}px` : "auto",
+                    bottom: a().pos!.bottom !== undefined ? `${a().pos!.bottom}px` : undefined,
+                  }
+                : undefined
+            }
+          >
             <For each={a().items}>
               {(item, i) => (
                 <div
