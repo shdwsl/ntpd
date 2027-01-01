@@ -74,25 +74,29 @@ jobs:
           key: bot-debian13
           cache-on-failure: false
 
-      - name: Test ntpd-bot
-        run: cargo test --locked -p ntpd-bot
+      - name: Test ntpd-bot and ntpd-cli
+        run: cargo test --locked -p ntpd-bot -p ntpd-cli
 
-      - name: Build release binary
+      - name: Build release binaries
         run: |
           set -euo pipefail
-          cargo build --locked -p ntpd-bot --release
-          strip target/release/ntpd-bot
+          cargo build --locked -p ntpd-bot -p ntpd-cli --release
+          strip target/release/ntpd-bot target/release/ntpd
 
           ARCH=$(dpkg --print-architecture)
           mkdir -p dist
-          BIN="dist/ntpd-bot-debian13-${ARCH}"
-          cp target/release/ntpd-bot "$BIN"
-          chmod +x "$BIN"
+          BOT_BIN="dist/ntpd-bot-debian13-${ARCH}"
+          CLI_BIN="dist/ntpd-cli-debian13-${ARCH}"
+          cp target/release/ntpd-bot "$BOT_BIN"
+          cp target/release/ntpd "$CLI_BIN"
+          chmod +x "$BOT_BIN" "$CLI_BIN"
           (cd dist && sha256sum "ntpd-bot-debian13-${ARCH}" > "ntpd-bot-debian13-${ARCH}.sha256")
+          (cd dist && sha256sum "ntpd-cli-debian13-${ARCH}" > "ntpd-cli-debian13-${ARCH}.sha256")
 
           ls -lh dist/
-          ldd "$BIN"
-          "$BIN" --version
+          ldd "$BOT_BIN" "$CLI_BIN"
+          "$BOT_BIN" --version
+          "$CLI_BIN" --version
 
       - name: Upload to GitHub Release
         shell: bash
