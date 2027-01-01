@@ -52,29 +52,37 @@ await page.waitForSelector(".voice-pill");
 await page.click('.voice-pill button:has-text("Открыть")');
 await page.waitForSelector(".voice-recorder");
 
-// 5. Stop & save -> inserts structured #voice block with inline <audio> player.
+// 5. Stop & save -> inserts structured #voice block with inline Web Audio player (no <audio> tag).
 await page.click(".voice-primary.stop");
-await page.waitForSelector(".audio-embed audio");
+await page.waitForSelector(".audio-embed .audio-player");
+assert.equal(await page.locator("audio").count(), 0, "must not render native <audio> elements");
 
-const audioSrc = await page.locator(".audio-embed audio").first().getAttribute("src");
+const audioSrc = await page.locator(".audio-embed").first().getAttribute("data-audio-src");
 assert.ok(audioSrc?.includes("assets/voice-20261227-190000.m4a"), `unexpected audio src: ${audioSrc}`);
 
 // Clicking inside the audio player must NOT switch the block into textarea edit mode.
-await page.click(".audio-embed audio");
+await page.click(".audio-embed .audio-player");
 assert.equal(await page.locator("textarea.editing").count(), 0);
 
-// Track DOM stability of an <audio> element across typing / refresh cycles.
-const watchAudio = (selector = ".audio-embed audio") =>
+// Speed & mute controls work without triggering edit mode.
+await page.click(".audio-embed .audio-rate");
+assert.equal(await page.locator(".audio-embed .audio-rate").first().innerText(), "1.25×");
+await page.click(".audio-embed .audio-mute");
+assert.equal(await page.locator(".audio-embed .audio-mute.is-muted").count(), 1);
+assert.equal(await page.locator("textarea.editing").count(), 0);
+
+// Track DOM stability of an inline audio player across typing / refresh cycles.
+const watchAudio = (selector = ".audio-embed .audio-player") =>
   page.evaluate((sel) => {
     const el = document.querySelector(sel);
-    if (!el) throw new Error(`missing audio element: ${sel}`);
+    if (!el) throw new Error(`missing audio player element: ${sel}`);
     window.__audioRef = el;
     window.__audioRebuilds = 0;
     window.__audioObs?.disconnect();
     const obs = new MutationObserver((muts) => {
       for (const m of muts) {
         for (const n of m.addedNodes) {
-          if (n instanceof Element && (n.matches("audio") || n.querySelector("audio"))) {
+          if (n instanceof Element && (n.matches(".audio-player") || n.querySelector(".audio-player"))) {
             window.__audioRebuilds++;
           }
         }
@@ -84,14 +92,14 @@ const watchAudio = (selector = ".audio-embed audio") =>
     window.__audioObs = obs;
   }, selector);
 
-const assertAudioStable = async (label, selector = ".audio-embed audio") => {
+const assertAudioStable = async (label, selector = ".audio-embed .audio-player") => {
   const res = await page.evaluate((sel) => ({
     sameNode: document.querySelector(sel) === window.__audioRef,
     rebuilds: window.__audioRebuilds,
     connected: window.__audioRef?.isConnected ?? false,
   }), selector);
-  assert.equal(res.sameNode, true, `${label}: <audio> node was replaced`);
-  assert.equal(res.connected, true, `${label}: original <audio> node was detached`);
+  assert.equal(res.sameNode, true, `${label}: audio player node was replaced`);
+  assert.equal(res.connected, true, `${label}: original audio player node was detached`);
   assert.equal(res.rebuilds, 0, `${label}: expected 0 audio rebuilds, got ${res.rebuilds}`);
 };
 
@@ -150,12 +158,12 @@ await page.evaluate(() => {
 });
 await page.keyboard.press("Escape");
 await page.locator('a.ref[data-page="Dune"]').first().click();
-await page.waitForSelector(".backlinks .audio-embed audio");
-await watchAudio(".backlinks .audio-embed audio");
+await page.waitForSelector(".backlinks .audio-embed .audio-player");
+await watchAudio(".backlinks .audio-embed .audio-player");
 await page.locator('.outline .row[data-block="1"] .rendered').click();
 await page.keyboard.type(" — правка");
 await page.waitForTimeout(600);
-await assertAudioStable("typing on page with voice backlink", ".backlinks .audio-embed audio");
+await assertAudioStable("typing on page with voice backlink", ".backlinks .audio-embed .audio-player");
 
 // 10. Typing in a card on a board next to a page ref containing a voice note must not
 //     recreate the ref's <audio> player.
@@ -175,13 +183,13 @@ await page.evaluate(async () => {
 await page.keyboard.press("Escape");
 await page.getByText("Доски", { exact: true }).first().click();
 await page.getByText("VoiceBoard", { exact: true }).first().click();
-await page.waitForSelector(".board-ref .audio-embed audio");
-await watchAudio(".board-ref .audio-embed audio");
+await page.waitForSelector(".board-ref .audio-embed .audio-player");
+await watchAudio(".board-ref .audio-embed .audio-player");
 await page.locator(".board-card").dblclick();
 await page.waitForSelector("textarea.board-editing");
 await page.keyboard.type(" готовы");
 await page.waitForTimeout(700);
-await assertAudioStable("typing in board card next to ref with voice", ".board-ref .audio-embed audio");
+await assertAudioStable("typing in board card next to ref with voice", ".board-ref .audio-embed .audio-player");
 
 await browser.close();
 console.log("voice.mjs: ok");

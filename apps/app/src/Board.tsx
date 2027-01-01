@@ -1095,7 +1095,7 @@ export function BoardScreen(props: { name: string; focus?: string }) {
   function onPointerDown(e: PointerEvent) {
     const target = e.target as HTMLElement;
     if (target.closest(".board-ui")) return;
-    if (target.closest("audio, .audio-btn")) return;
+    if (target.closest(".audio-embed, audio, .audio-btn")) return;
     if (toolMenu()) setToolMenu(null);
     if (editingId() && target.closest(".board-editing")) return;
     if (editingId()) setEditingId(null);

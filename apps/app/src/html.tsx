@@ -1,9 +1,10 @@
 // Rendered Markdown in blocks and properties: block refs filled in, links followed safely,
 // code blocks get a copy button and inline code copies on click.
 
-import { createEffect, createMemo, on } from "solid-js";
+import { createEffect, createMemo, on, onCleanup } from "solid-js";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type BlockView } from "./api";
+import { enhanceAudio, stopAudioIn } from "./audioPlayer";
 import { tr } from "./i18n";
 import { splitMarker } from "./markdown";
 import { copyText } from "./Menu";
@@ -35,12 +36,15 @@ export function Html(props: { html: string; class: string; onClick: (e: MouseEve
   const html = createMemo(() => props.html);
   createEffect(
     on(html, (h) => {
+      stopAudioIn(el);
       el.innerHTML = h;
       fillBlockRefs(el);
       enhanceCode(el);
+      enhanceAudio(el);
       if (el.querySelector(".mermaid")) drawDiagrams(el, dark());
     }),
   );
+  onCleanup(() => stopAudioIn(el));
   createEffect(
     on(
       dark,

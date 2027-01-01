@@ -16,11 +16,21 @@ const esc = (s: string) =>
 function renderAudioEmbed(href: string, label: string): string {
   const src = convertFileSrc(`${graphRoot()}/${decodeURI(href)}`);
   const name = label.trim() || decodeURI(href.slice("assets/".length));
+  const playLabel = tr("Play", "Воспроизвести");
+  const seekLabel = tr("Seek", "Перемотка");
+  const rateTitle = tr("Playback speed", "Скорость воспроизведения");
+  const muteLabel = tr("Mute", "Выключить звук");
   const transcribeLabel = tr("Transcribe", "Транскрипт");
   const transcribeTitle = tr("Transcribe via configured Whisper / STT", "Транскрибировать через настроенный Whisper / STT");
   return (
-    `<span class="audio-embed" data-asset="${esc(href)}">` +
-    `<audio controls preload="metadata" src="${esc(src)}"></audio>` +
+    `<span class="audio-embed" data-asset="${esc(href)}" data-audio-src="${esc(src)}">` +
+    `<span class="audio-player" role="group" aria-label="${esc(name)}">` +
+    `<button type="button" class="audio-play" aria-label="${esc(playLabel)}" title="${esc(playLabel)}"></button>` +
+    `<span class="audio-time"><span class="audio-cur">00:00</span><span class="audio-sep">/</span><span class="audio-dur">--:--</span></span>` +
+    `<input type="range" class="audio-seek" min="0" max="1000" value="0" step="1" disabled aria-label="${esc(seekLabel)}" />` +
+    `<button type="button" class="audio-rate" title="${esc(rateTitle)}">1×</button>` +
+    `<button type="button" class="audio-mute" aria-label="${esc(muteLabel)}" title="${esc(muteLabel)}"></button>` +
+    `</span>` +
     `<span class="audio-bar">` +
     `<span class="audio-name" title="${esc(href)}">${esc(name)}</span>` +
     `<button type="button" class="audio-btn" data-audio-action="transcribe" title="${esc(transcribeTitle)}">${esc(transcribeLabel)}</button>` +

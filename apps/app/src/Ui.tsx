@@ -8,6 +8,7 @@ import { createResource, createSignal, For, Match, onCleanup, onMount, Show, Swi
 import { render as mount } from "solid-js/web";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type BlockView, type UiItem, type ViewTarget } from "./api";
+import { enhanceAudio, stopAudioIn } from "./audioPlayer";
 import { tr } from "./i18n";
 import { clickLink, enhanceCode } from "./html";
 import { render } from "./markdown";
@@ -220,8 +221,10 @@ function Markdown(props: { class: string; text: string; style?: JSX.CSSPropertie
   onMount(() => {
     el.innerHTML = render(props.text);
     enhanceCode(el);
+    enhanceAudio(el);
     if (props.h) for (const img of el.querySelectorAll("img")) Object.assign(img.style, { height: `${props.h}px`, objectFit: props.fit ?? "cover" });
   });
+  onCleanup(() => stopAudioIn(el));
   return <div ref={el} class={props.class} style={props.style} on:click={(e) => clickLink(e)} />;
 }
 
