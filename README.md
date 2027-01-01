@@ -27,12 +27,22 @@
 
 ### Arch Linux / CachyOS
 
+**One-time GPG key setup** (to verify signed release packages with `pacman -U`):
+```sh
+curl -fsSL https://raw.githubusercontent.com/shdwsl/ntpd/main/packaging/arch/signing-key.asc | sudo pacman-key --add -
+sudo pacman-key --lsign-key 9FAA853B6D215ADFC7FDE6FD61ABB35D35027EE4
+```
+
 **From GitHub Releases (install or update):**
 ```sh
-gh release download -R shdwsl/ntpd -p 'ntpd-[0-9]*.pkg.tar.zst' -D /tmp/ntpd-pkg --clobber
+sudo pacman -U "https://github.com/shdwsl/ntpd/releases/download/vX.Y.Z/ntpd-X.Y.Z.r0.gXXXXXXX-1-x86_64.pkg.tar.zst"
+```
+Or via `gh` CLI (automatically grabs the latest release):
+```sh
+gh release download -R shdwsl/ntpd -p 'ntpd-[0-9]*.pkg.tar.zst*' -D /tmp/ntpd-pkg --clobber
 sudo pacman -U /tmp/ntpd-pkg/ntpd-[0-9]*.pkg.tar.zst
 ```
-Or download `ntpd-*.pkg.tar.zst` from the Releases page and run `sudo pacman -U ntpd-*.pkg.tar.zst`. To remove: `sudo pacman -R ntpd`.
+To remove: `sudo pacman -R ntpd`.
 
 **From source:**
 ```sh

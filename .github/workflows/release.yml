@@ -128,7 +128,7 @@ jobs:
           pacman -Syu --noconfirm --needed \
             webkit2gtk-4.1 gtk3 libsoup3 glib2 cairo pango gdk-pixbuf2 \
             openssl libssh2 zlib dbus hicolor-icon-theme \
-            rust nodejs npm git pkgconf github-cli
+            rust nodejs npm git pkgconf gnupg github-cli
 
       - uses: actions/checkout@v4
         with:
@@ -160,6 +160,34 @@ jobs:
           mkdir -p dist
           cp packaging/arch/ntpd-*.pkg.tar.zst dist/
           (cd dist && for f in *.pkg.tar.zst; do sha256sum "$f" > "${f}.sha256"; done)
+          ls -lh dist/
+
+      - name: Sign Arch package
+        env:
+          ARCH_GPG_PRIVATE_KEY: ${{ secrets.ARCH_GPG_PRIVATE_KEY }}
+          ARCH_GPG_PASSPHRASE: ${{ secrets.ARCH_GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ARCH_GPG_PRIVATE_KEY}" ]]; then
+            echo "ARCH_GPG_PRIVATE_KEY secret is not set; skipping package signing."
+            exit 0
+          fi
+
+          GNUPGHOME=$(mktemp -d)
+          chmod 700 "$GNUPGHOME"
+          trap 'rm -rf "$GNUPGHOME"' EXIT
+          export GNUPGHOME
+
+          printf '%s\n' "$ARCH_GPG_PRIVATE_KEY" | gpg --batch --import
+
+          for f in dist/*.pkg.tar.zst; do
+            if [[ -n "${ARCH_GPG_PASSPHRASE}" ]]; then
+              printf '%s' "$ARCH_GPG_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --detach-sign --output "${f}.sig" "$f"
+            else
+              gpg --batch --yes --pinentry-mode loopback --detach-sign --output "${f}.sig" "$f"
+            fi
+            gpg --verify "${f}.sig" "$f"
+          done
           ls -lh dist/
 
       - name: Upload to GitHub Release
